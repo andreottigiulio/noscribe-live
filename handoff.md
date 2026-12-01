@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 17:25
+Ultimo aggiornamento: 2026-12-01 17:35
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -60,7 +60,9 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 
 ## Git
 
-Repository inizializzato (`git init -b main`), ancora senza commit.
+Repository **pubblico**: https://github.com/andreottigiulio/noscribe-live (branch `main`, remote `origin`).
+Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.exe`
+(account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
 
@@ -69,3 +71,4 @@ Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, han
 - 2026-11-30/12-01: setup iniziale progetto, runtime portatile, fix DLL VC++, engine/audio/streaming/UI, bootstrap, test.
 - 2026-12-01: modello auto con guard RAM/VRAM, turbo su GPU, diagnostica, README, cleanup artefatti, sample in `devtest/samples/`.
 - 2026-12-01: inizializzato repository git (branch `main`), esteso `.gitignore` con `__pycache__/` e `*.pyc`.
+- 2026-12-01: commit iniziale e pubblicazione su https://github.com/andreottigiulio/noscribe-live.
