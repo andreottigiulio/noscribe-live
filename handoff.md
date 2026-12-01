@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 00:45
+Ultimo aggiornamento: 2026-12-02 01:10
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,9 +19,10 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.1** pubblicata su GitHub con zip leggero self-bootstrap e launcher;
-build da clone pulito e primo avvio del launcher verificati (runtime, dipendenze e modello
-scaricati, app avviata).
+Release **v1.0.2** pubblicata su GitHub: zip leggero self-bootstrap con launcher
+(`noScribeLive.exe`) e le nuove finestre sovrapposta/statistiche/tray. Build da clone
+pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd` installa
+anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
 (CPU/RAM/GPU/VRAM/prestazioni) e **chiusura nella tray** (l'app resta in ascolto con
 l'icona di Windows), stato salvato in `config.json`.
@@ -282,6 +283,10 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - `noScribeLive.exe` non è firmato: SmartScreen/antivirus possono avvisare; è solo un launcher
   (non un bundle autonomo) e richiede .NET Framework 4 per essere compilato in fase di build.
   Su un PC di build senza `csc.exe` il pacchetto viene creato senza exe (resta `start.cmd`).
+- `gh` 2.106 (Go 1.27.4) in questo ambiente va in crash (`fatal error: unsafe.Slice: len out of range`)
+  sui comandi autenticati (`release`, `auth status`); la v1.0.2 è stata pubblicata via REST API
+  usando il token dal Credential Manager (`gh:github.com:andreottigiulio`). Se ricapita, usare
+  lo stesso approccio; `git push` continua a funzionare tramite `gh auth git-credential`.
 
 ## Prossimi passi suggeriti
 
@@ -299,9 +304,12 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `9a667b8` (chiusura in tray; statistiche in `41d8f16`, overlay in `1f2a007`, launcher in `93961fc`).
+Ultimo commit pubblicato: `a093f3b` (hash handoff; tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`, launcher in `93961fc`).
+Release **v1.0.2**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.2
+con asset `noscribe-live-20261202-0011.zip` (649 KB, `noScribeLive.exe` + bootstrap +
+overlay/statistiche/tray; `setup.cmd` aggiunge `pystray`/`pillow`).
 Release **v1.0.1**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.1
-con asset `noscribe-live-20261201-1904.zip` (641 KB, `noScribeLive.exe` + bootstrap).
+con asset `noscribe-live-20261201-1904.zip` (641 KB, senza overlay/statistiche/tray).
 Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
 
 ## Cronologia modifiche
@@ -326,3 +334,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-01: **finestra sovrapposta** opzionale (`Testo sovrapposto`): testo che scorre in Toplevel topmost, opacità 30–100% (menu destro/Ctrl+rotella), dimensione libera con geometria e alpha salvati in `config.json`, ripristino default; smoke UI esteso; README aggiornato.
 - 2026-12-01/02: **finestra statistiche** opzionale (`Statistiche`): `app/stats.py` (psutil + `nvidia-smi` per GPU/VRAM), Toplevel topmost aggiornata ogni 1 s (CPU, RAM, processo, GPU, stato sessione, latenza/ultima frase, media, frasi scartate), `stats_enabled` in `config.json`; test `stats_test.py` e smoke UI; README aggiornato.
 - 2026-12-02: **chiusura in tray** opzionale (`Chiudi in tray` nella barra di stato): `app/tray.py` (pystray + Pillow, icona generata, menu Mostra/Esci), X nasconde la finestra e la trascrizione continua, callback verso `ui_q`, `_quit` con stop sessione/icona, `close_to_tray` in `config.json`; dipendenze `pystray`/`pillow`; test `tray_test.py`, smoke UI e prova reale end-to-end; fix layout: `Text` con `height=8` (la barra di stato non viene più tagliata a 125% DPI); README aggiornato.
+- 2026-12-02: pubblicata release **v1.0.2** (`noscribe-live-20261202-0011.zip`, 649 KB) con overlay, statistiche e tray; launcher compilato (`noScribeLive.exe`); pubblicazione via REST API per crash di `gh`.
