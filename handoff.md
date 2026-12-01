@@ -28,7 +28,7 @@ scaricati, app avviata).
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
@@ -87,6 +87,22 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
   valida, 456 = quota esaurita. Solo il testo trascritto lascia il PC.
 - Un errore di traduzione per-segmento disattiva il traduttore e mostra un avviso,
   la trascrizione continua. Header sessione: `Traduzione: <provider> → <lingua>`.
+
+## Finestra sovrapposta (opzionale)
+
+Casella **Testo sovrapposto** nella barra in alto (`overlay_var`): apre un `Toplevel`
+sempre in primo piano con la trascrizione che scorre (traduzione in blu corsivo).
+
+- Trasparenza: tasto destro → *Opacità 100–30%*, oppure `Ctrl+rotella` (±0,05);
+  clamp 0,3–1,0, applicata con `attributes("-alpha")`.
+- Dimensione/posizione: libere (drag); `minsize(320, 90)`; geometria salvata con
+  debounce 600 ms (`overlay_geometry`), *Ripristina* torna a `720x230+120+520`.
+- Stato (`overlay_enabled`), geometria e opacità (`overlay_alpha`) in `config.json`;
+  alla riapertura la finestra ricompare com'era (apertura ritardata di 400 ms all'avvio).
+- Contenuto: testo del widget nero senza timestamp, auto-scroll, trim a 300 righe;
+  all'apertura ripopola le ultime 60 frasi di `self.transcript`. Aggiornata dal messaggio
+  `line` insieme alla UI principale (solo per la sessione in corso, errore/metadati esclusi).
+- Chiusura con la X → deseleziona la casella e salva `overlay_enabled=False`.
 
 ## Esportazione con tempi e sottotitoli
 
@@ -182,7 +198,7 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
@@ -259,3 +275,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-01: fix distribuzione: `app/hf_download.py` (fallback copia/spostamento se i symlink non sono consentiti, WinError 1314) usato da UI e setup; `setup.ps1` verifica `$LASTEXITCODE` dopo pip e download; test `hf_download_test.py`; build da clone pulito verificata.
 - 2026-12-01: pubblicata release **v1.0.0** con zip sorgenti self-bootstrap (`start.cmd` scarica tutto al primo avvio); README con link release.
 - 2026-12-01: avvio con **noScribeLive.exe**: launcher C# (`launcher/launcher.cs`, .NET Framework) compilato da `build.ps1` con `csc.exe` e incluso nello zip; al primo avvio esegue `setup.ps1` e poi apre l'app senza console; README riscritto (requisiti, privacy, exe, SmartScreen); release **v1.0.1**.
+- 2026-12-01: **finestra sovrapposta** opzionale (`Testo sovrapposto`): testo che scorre in Toplevel topmost, opacità 30–100% (menu destro/Ctrl+rotella), dimensione libera con geometria e alpha salvati in `config.json`, ripristino default; smoke UI esteso; README aggiornato.

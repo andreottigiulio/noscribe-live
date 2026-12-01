@@ -20,6 +20,9 @@ DEFAULTS = {
     "language": "auto",
     "compute": "auto",
     "always_on_top": False,
+    "overlay_enabled": False,
+    "overlay_geometry": "",
+    "overlay_alpha": 0.9,
     "translate_provider": "none",  # none | local | deepl
     "translate_target": "IT",
     "deepl_api_key": "",

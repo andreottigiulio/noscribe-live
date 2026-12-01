@@ -121,6 +121,10 @@ class App(tk.Tk):
         self._rendering = False
         self._render_last_progress = 0.0
         self._ffmpeg_downloading = False
+        self.overlay = None
+        self.overlay_text = None
+        self._overlay_geo_after = None
+        self.overlay_var = tk.BooleanVar(value=bool(self.cfg.get("overlay_enabled")))
 
         self.title("noScribe Live")
         self.geometry("780x600")
@@ -131,6 +135,8 @@ class App(tk.Tk):
         self._init_engine_choices()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._pump_ui)
+        if self.overlay_var.get():
+            self.after(400, self._open_overlay)
 
     # ---------- UI ----------
 
@@ -153,6 +159,8 @@ class App(tk.Tk):
         self.on_top_var = tk.BooleanVar(value=bool(self.cfg.get("always_on_top")))
         ttk.Checkbutton(header, text="In primo piano", variable=self.on_top_var,
                         command=self._toggle_topmost).pack(side="right")
+        ttk.Checkbutton(header, text="Testo sovrapposto", variable=self.overlay_var,
+                        command=self._toggle_overlay).pack(side="right", padx=(0, 10))
         if self.on_top_var.get():
             self.attributes("-topmost", True)
 
@@ -724,6 +732,146 @@ class App(tk.Tk):
         self.text.see("end")
         self.text.configure(state="disabled")
 
+    # ---------- overlay ----------
+
+    OVERLAY_DEFAULT_GEOMETRY = "720x230+120+520"
+
+    def _toggle_overlay(self):
+        if self.overlay_var.get():
+            self.cfg["overlay_enabled"] = True
+            config.save(self.cfg)
+            self._open_overlay()
+        else:
+            self._close_overlay()
+
+    def _open_overlay(self):
+        if self.overlay is not None and self.overlay.winfo_exists():
+            self.overlay.lift()
+            return
+        try:
+            alpha = float(self.cfg.get("overlay_alpha") or 0.9)
+        except (TypeError, ValueError):
+            alpha = 0.9
+        top = tk.Toplevel(self)
+        top.title("noScribe Live — testo")
+        top.configure(bg="#101215")
+        top.attributes("-topmost", True)
+        top.geometry(self.cfg.get("overlay_geometry") or self.OVERLAY_DEFAULT_GEOMETRY)
+        top.minsize(320, 90)
+        self.overlay_text = tk.Text(
+            top, wrap="word", state="disabled", bg="#101215", fg="#f3f4f6",
+            font=("Segoe UI", 15), relief="flat", bd=0, padx=14, pady=10,
+            insertwidth=0, selectbackground="#33415c",
+        )
+        self.overlay_text.pack(fill="both", expand=True)
+        self.overlay_text.tag_configure("tr", foreground="#8ab4f8",
+                                        font=("Segoe UI", 15, "italic"))
+        self.overlay_text.bind("<Button-3>", self._overlay_menu)
+        self.overlay_text.bind("<Control-MouseWheel>", self._overlay_alpha_wheel)
+        top.bind("<Configure>", self._overlay_on_configure)
+        top.protocol("WM_DELETE_WINDOW", self._close_overlay)
+        self.overlay = top
+        self._overlay_set_alpha(alpha, save=False)
+        self._overlay_populate()
+        log.info("finestra sovrapposta aperta")
+
+    def _close_overlay(self):
+        if self._overlay_geo_after is not None:
+            try:
+                self.after_cancel(self._overlay_geo_after)
+            except tk.TclError:
+                pass
+            self._overlay_geo_after = None
+        if self.overlay is not None and self.overlay.winfo_exists():
+            self.overlay.destroy()
+        self.overlay = None
+        self.overlay_text = None
+        self.overlay_var.set(False)
+        self.cfg["overlay_enabled"] = False
+        config.save(self.cfg)
+
+    def _overlay_set_alpha(self, alpha, save=True):
+        alpha = min(1.0, max(0.3, float(alpha)))
+        if self.overlay is not None and self.overlay.winfo_exists():
+            try:
+                self.overlay.attributes("-alpha", alpha)
+            except tk.TclError:
+                pass
+        self.cfg["overlay_alpha"] = round(alpha, 2)
+        if save:
+            config.save(self.cfg)
+
+    def _overlay_alpha_wheel(self, event):
+        delta = 0.05 if event.delta > 0 else -0.05
+        try:
+            current = float(self.cfg.get("overlay_alpha") or 0.9)
+        except (TypeError, ValueError):
+            current = 0.9
+        self._overlay_set_alpha(current + delta)
+        return "break"
+
+    def _overlay_menu(self, event):
+        try:
+            alpha = round(float(self.cfg.get("overlay_alpha") or 0.9), 2)
+        except (TypeError, ValueError):
+            alpha = 0.9
+        var = tk.DoubleVar(value=alpha)
+        menu = tk.Menu(self, tearoff=0)
+        for pct in (100, 90, 80, 70, 60, 50, 40, 30):
+            menu.add_radiobutton(
+                label="Opacità %d%%" % pct, variable=var, value=pct / 100.0,
+                command=lambda a=pct / 100.0: self._overlay_set_alpha(a),
+            )
+        menu.add_separator()
+        menu.add_command(label="Ripristina posizione/dimensione",
+                         command=self._overlay_reset_geometry)
+        menu.add_command(label="Chiudi finestra", command=self._close_overlay)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _overlay_on_configure(self, event):
+        if self.overlay is None or event.widget is not self.overlay:
+            return
+        if self._overlay_geo_after is not None:
+            try:
+                self.after_cancel(self._overlay_geo_after)
+            except tk.TclError:
+                pass
+        self._overlay_geo_after = self.after(600, self._overlay_save_geometry)
+
+    def _overlay_save_geometry(self):
+        self._overlay_geo_after = None
+        if self.overlay is not None and self.overlay.winfo_exists():
+            self.cfg["overlay_geometry"] = self.overlay.geometry()
+            config.save(self.cfg)
+
+    def _overlay_reset_geometry(self):
+        if self.overlay is not None and self.overlay.winfo_exists():
+            self.overlay.geometry(self.OVERLAY_DEFAULT_GEOMETRY)
+
+    def _overlay_populate(self):
+        for _ts, text, translated in self.transcript[-60:]:
+            self._overlay_add(text, translated)
+
+    def _overlay_add(self, text, translation=None):
+        if self.overlay is None or not self.overlay.winfo_exists():
+            return
+        self._overlay_write(text, "body")
+        if translation:
+            self._overlay_write("→ " + translation, "tr")
+
+    def _overlay_write(self, text, tag):
+        widget = self.overlay_text
+        widget.configure(state="normal")
+        widget.insert("end", text + "\n", (tag,))
+        lines = int(widget.index("end-1c").split(".")[0])
+        if lines > 300:
+            widget.delete("1.0", "%d.0" % (lines - 300))
+        widget.see("end")
+        widget.configure(state="disabled")
+
     def _write_session_header(self, eng, provider_label=None, target_label=None):
         try:
             dev_name = next(
@@ -1048,6 +1196,7 @@ class App(tk.Tk):
             if translated:
                 self._insert(None, "    → " + translated, "tr")
                 self._append_session("      → " + translated)
+            self._overlay_add(text, translated)
             self.latencies.append(elapsed)
             self.engine_lbl.set(
                 "%s · ultimo %.1fs / %.1fs audio" % (self.engine_desc, elapsed, duration)

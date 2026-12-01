@@ -80,6 +80,21 @@ build.cmd
    `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
    timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/`.
 
+### Finestra sovrapposta (opzionale)
+
+La casella **Testo sovrapposto** nella barra in alto apre una seconda finestra sempre in
+primo piano con la trascrizione che scorre (traduzione inclusa, se attiva):
+
+- **trascina i bordi** per ridimensionarla e la barra del titolo per spostarla;
+- **tasto destro** sulla finestra → *Opacità* (100%–30%), *Ripristina posizione/dimensione*,
+  *Chiudi*;
+- **Ctrl + rotella** per regolare la trasparenza al volo; l'ultima frase resta sempre visibile;
+- posizione, dimensione e opacità vengono salvate in `config.json` (`overlay_geometry`,
+  `overlay_alpha`) insieme allo stato `overlay_enabled`: alla riapertura ritrovi tutto com'era.
+
+Utile per proiettare i sottotitoli sopra altre applicazioni (presentazioni, videochiamate)
+senza toccare l'app principale.
+
 ## Esportazione con tempi e sottotitoli
 
 `Esporta…` scrive le frasi con inizio/fine (tempi relativi all'inizio della sessione, al

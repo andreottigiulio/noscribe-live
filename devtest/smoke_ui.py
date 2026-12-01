@@ -145,5 +145,30 @@ assert str(app.btn_video.cget("state")) == "normal"
 os.remove(out_video)
 os.remove(video)
 
+app.overlay_var.set(True)
+app._toggle_overlay()
+for _ in range(3):
+    app.update()
+assert app.overlay is not None and app.overlay.winfo_exists()
+assert app.cfg["overlay_enabled"] is True
+app._overlay_add("Ciao overlay", "Hello overlay")
+for _ in range(3):
+    app.update()
+overlay_body = app.overlay_text.get("1.0", "end")
+print("overlay:", overlay_body.replace("\n", " | ").replace("→", "->"),
+      "| alpha:", app.cfg["overlay_alpha"])
+assert "Ciao overlay" in overlay_body and "→ Hello overlay" in overlay_body
+app._overlay_set_alpha(0.65)
+assert abs(float(app.overlay.attributes("-alpha")) - 0.65) < 0.01
+app.overlay.geometry("500x150+200+300")
+deadline = time.time() + 3
+while time.time() < deadline and app._overlay_geo_after is not None:
+    app.update()
+    time.sleep(0.02)
+print("overlay geometry:", app.cfg.get("overlay_geometry"), "| alpha:", app.cfg["overlay_alpha"])
+assert app.cfg["overlay_geometry"]
+app._close_overlay()
+assert app.overlay is None and app.cfg["overlay_enabled"] is False
+
 app.destroy()
 print("UI smoke OK")
