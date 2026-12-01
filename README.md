@@ -115,6 +115,20 @@ Lo stato aperto/chiuso è salvato in `config.json` (`stats_enabled`): alla riape
 dell'app la finestra riappare se era aperta. Nessuna dipendenza aggiuntiva: usa `psutil`
 (già presente) e `nvidia-smi` se disponibile.
 
+### Chiusura nella tray (opzionale)
+
+La casella **Chiudi in tray** in basso apre un'icona nella tray di Windows quando si
+preme la X: la finestra principale viene nascosta e la trascrizione **continua** (utile
+mentre si registra). L'icona offre:
+
+- **Mostra** (o doppio clic) — riapre la finestra principale;
+- **Esci** — chiude davvero l'app, fermando l'eventuale sessione.
+
+La scelta è salvata in `config.json` (`close_to_tray`); attivando l'opzione l'icona
+compare subito e alla chiusura la finestra principale viene nascosta (la finestra
+sovrapposta, se attiva, resta visibile). Richiede `pystray` (installato dal setup; su
+installazioni esistenti esegui `setup.cmd` per aggiornare le dipendenze).
+
 ## Esportazione con tempi e sottotitoli
 
 `Esporta…` scrive le frasi con inizio/fine (tempi relativi all'inizio della sessione, al
@@ -224,6 +238,8 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
 - *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa
   `setup.cmd -Ffmpeg` o un ffmpeg già nel PATH.
+- *«Chiudi in tray» non disponibile*: manca la dipendenza `pystray`; esegui `setup.cmd` per
+  aggiornare le dipendenze (la trascrizione continua a funzionare senza).
 - *Runtime VC++*: non serve installarlo, l'app usa copie portabili in `runtime\python` solo se
   il PC non ha già il runtime Microsoft (controllo automatico in `setup.ps1`).
 - *Download modelli fallito con "WinError 1314"*: Windows non consente i symlink della cache

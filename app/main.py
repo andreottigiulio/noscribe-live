@@ -18,6 +18,7 @@ import export as export_mod
 import ffmpeg as ffmpeg_mod
 import stats as stats_mod
 import translate as translate_mod
+import tray as tray_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
 )
@@ -131,6 +132,10 @@ class App(tk.Tk):
         self._stats_after = None
         self.stats_var = tk.BooleanVar(value=bool(self.cfg.get("stats_enabled")))
         self.last_perf = {"elapsed": None, "duration": None}
+        self.tray = None
+        self._in_tray = False
+        self._closing = False
+        self.tray_var = tk.BooleanVar(value=bool(self.cfg.get("close_to_tray")))
 
         self.title("noScribe Live")
         self.geometry("780x600")
@@ -272,7 +277,7 @@ class App(tk.Tk):
         body.pack(fill="both", expand=True, padx=14, pady=(6, 0))
         scroll = ttk.Scrollbar(body, orient="vertical")
         self.text = tk.Text(body, wrap="word", state="disabled", font=("Consolas", 10),
-                            relief="flat", bd=0, padx=10, pady=8, bg="#ffffff",
+                            height=8, relief="flat", bd=0, padx=10, pady=8, bg="#ffffff",
                             fg="#202124", insertwidth=0, yscrollcommand=scroll.set,
                             selectbackground="#cfe3ff")
         scroll.configure(command=self.text.yview)
@@ -290,6 +295,8 @@ class App(tk.Tk):
         ttk.Label(statusbar, textvariable=self.engine_lbl, style="Status.TLabel").pack(side="left")
         self.session_lbl = tk.StringVar(value="")
         ttk.Label(statusbar, textvariable=self.session_lbl, style="Status.TLabel").pack(side="right")
+        ttk.Checkbutton(statusbar, text="Chiudi in tray", variable=self.tray_var,
+                        command=self._toggle_close_to_tray).pack(side="right", padx=(0, 12))
 
         provider = self.cfg.get("translate_provider") or "none"
         pcodes = [code for _, code in TRANSLATE_PROVIDERS]
@@ -1229,6 +1236,8 @@ class App(tk.Tk):
                 self._handle_ui_msg(self.ui_q.get_nowait())
         except queue.Empty:
             pass
+        if self._closing:
+            return
 
         self._draw_level()
         if self._downloading and time.time() - self._dl_last_update > 0.8:
@@ -1243,6 +1252,12 @@ class App(tk.Tk):
 
     def _handle_ui_msg(self, msg):
         kind = msg[0]
+        if kind == "tray_show":
+            self._show_from_tray()
+            return
+        if kind == "tray_quit":
+            self._quit()
+            return
         if kind == "started":
             self.state = "running"
             self.engine_desc = msg[1]
@@ -1348,12 +1363,74 @@ class App(tk.Tk):
         if enabled:
             self._update_translate_status()
 
+    def _toggle_close_to_tray(self):
+        enabled = bool(self.tray_var.get())
+        if enabled and self.tray is None:
+            if not self._ensure_tray():
+                self.tray_var.set(False)
+                enabled = False
+        elif not enabled:
+            self._stop_tray()
+        self.cfg["close_to_tray"] = enabled
+        config.save(self.cfg)
+
+    def _ensure_tray(self):
+        if self.tray is not None:
+            return True
+        if not tray_mod.available():
+            messagebox.showwarning(
+                "Tray non disponibile",
+                "La chiusura nella tray richiede il pacchetto 'pystray'.\n"
+                "Esegui setup.cmd per aggiornare le dipendenze.",
+                parent=self,
+            )
+            return False
+        try:
+            self.tray = tray_mod.Tray(
+                on_show=lambda: self.ui_q.put(("tray_show", None)),
+                on_quit=lambda: self.ui_q.put(("tray_quit", None)),
+            )
+            self.tray.start()
+            return True
+        except Exception as exc:
+            log.exception("creazione icona tray fallita")
+            messagebox.showwarning(
+                "Tray non disponibile",
+                "Impossibile creare l'icona nella tray:\n%s" % exc,
+                parent=self,
+            )
+            self.tray = None
+            return False
+
+    def _stop_tray(self):
+        if self.tray is not None:
+            self.tray.stop()
+            self.tray = None
+
+    def _hide_to_tray(self):
+        self._in_tray = True
+        self.withdraw()
+
+    def _show_from_tray(self):
+        self._in_tray = False
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+
     def _on_close(self):
+        if self.tray_var.get() and self._ensure_tray():
+            self._hide_to_tray()
+            return
+        self._quit()
+
+    def _quit(self):
+        self._closing = True
         try:
             if self.active_stop is not None:
                 self.active_stop.set()
             self.audio.stop()
         finally:
+            self._stop_tray()
             config.save(self.cfg)
             self.destroy()
 

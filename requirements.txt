@@ -6,3 +6,5 @@ av==19.0.2
 psutil==7.2.2
 transformers==4.57.6
 sentencepiece==0.2.3
+pystray==0.19.5
+pillow==13.0.0

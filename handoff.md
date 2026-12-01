@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 00:15
+Ultimo aggiornamento: 2026-12-02 00:45
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -22,17 +22,19 @@ su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili
 Release **v1.0.1** pubblicata su GitHub con zip leggero self-bootstrap e launcher;
 build da clone pulito e primo avvio del launcher verificati (runtime, dipendenze e modello
 scaricati, app avviata).
-Finestre opzionali: **testo sovrapposto** (opacità/dimensione) e **statistiche**
-(CPU/RAM/GPU/VRAM/prestazioni), stato salvato in `config.json`.
+Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
+(CPU/RAM/GPU/VRAM/prestazioni) e **chiusura nella tray** (l'app resta in ascolto con
+l'icona di Windows), stato salvato in `config.json`.
 
 ## Struttura
 
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, finestra statistiche opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
+| `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
 | `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
@@ -50,7 +52,7 @@ Finestre opzionali: **testo sovrapposto** (opacità/dimensione) e **statistiche*
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -124,6 +126,26 @@ ridimensionabile (430x290+40+80) aggiornato ogni secondo (`STATS_INTERVAL_MS = 1
   `self.last_perf` e `self.latencies` (mostrata la media delle ultime 10).
 - Stato in `config.json` (`stats_enabled`), riapertura ritardata di 500 ms all'avvio;
   chiusura con la X → deseleziona e salva `stats_enabled=False`.
+
+## Chiusura in tray (opzionale)
+
+Casella **Chiudi in tray** nella barra di stato (`tray_var`, in basso a destra): con
+l'opzione attiva la X nasconde la finestra principale (`withdraw`) e l'app resta in
+ascolto; la finestra sovrapposta, se attiva, resta visibile.
+
+- `app/tray.py`: `Tray` crea un `pystray.Icon` (immagine 64×64 generata con Pillow,
+  "nS" + pallino blu) con menu *Mostra* (default, doppio clic) ed *Esci*; `icon.run()`
+  in thread demone, `stop()` ferma e joina. `available()` verifica pystray/Pillow.
+- I callback del tray girano nel thread dell'icona: mettono solo `("tray_show")`/
+  `("tray_quit")` in `self.ui_q`, gestiti sul thread Tk da `_handle_ui_msg`
+  (`_show_from_tray`/`_quit`); `_pump_ui` si ferma se `_closing`.
+- `_on_close` → se l'opzione è attiva crea l'icona (`_ensure_tray`, con avviso se la
+  dipendenza manca) e nasconde; altrimenti `_quit` (stop sessione, stop icona, save,
+  destroy). Attivando la casella l'icona compare subito; disattivandola viene rimossa.
+- Stato in `config.json` (`close_to_tray`, default `False`); nessuna icona all'avvio
+  finché non si attiva l'opzione o si chiude.
+- Dependency: `pystray==0.19.5` + `pillow==13.0.0` in `requirements.txt` (installate da
+  `setup.ps1`); su installazioni esistenti serve `setup.cmd` per aggiornarle.
 
 ## Esportazione con tempi e sottotitoli
 
@@ -219,8 +241,10 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
+- `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
+- **tray reale end-to-end** (demo script): toggle → icona creata, X → `withdrawn` con processo vivo, *Mostra* → `normal`, *Esci* → mainloop terminato e icona rimossa; screenshot UI con barra di stato e casella "Chiudi in tray" visibili
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
@@ -243,6 +267,8 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - Su questa macchina 0 dispositivi audio: test audio solo via FakeSource/jfk.wav.
 - Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
+- Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
+  `app/tray.py`); se mancano l'opzione mostra un avviso e resta disattivata, il resto funziona.
 - PyAV 19 impacchettato va con faster-whisper 1.2.1 solo su input numpy (l'app fa così); `av.open()` su file dà `unexpected keyword argument 'metadata_errors'`.
 - Traduzione locale: `transformers==4.57.6` + `sentencepiece==0.2.3` (transformers 4.57 richiede `huggingface-hub<1.0`, installato 0.36.2; faster-whisper continua a funzionare). La 5.x esiste ma API diversa: non aggiornare senza test.
 - `AutoTokenizer` su NLLB emette un warning "incorrect regex pattern" (falso positivo per Metaspace); il flag `fix_mistral_regex=True` suggerito **va in errore** su questo tokenizer → warning filtrato in `translate.py`.
@@ -299,3 +325,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-01: avvio con **noScribeLive.exe**: launcher C# (`launcher/launcher.cs`, .NET Framework) compilato da `build.ps1` con `csc.exe` e incluso nello zip; al primo avvio esegue `setup.ps1` e poi apre l'app senza console; README riscritto (requisiti, privacy, exe, SmartScreen); release **v1.0.1**.
 - 2026-12-01: **finestra sovrapposta** opzionale (`Testo sovrapposto`): testo che scorre in Toplevel topmost, opacità 30–100% (menu destro/Ctrl+rotella), dimensione libera con geometria e alpha salvati in `config.json`, ripristino default; smoke UI esteso; README aggiornato.
 - 2026-12-01/02: **finestra statistiche** opzionale (`Statistiche`): `app/stats.py` (psutil + `nvidia-smi` per GPU/VRAM), Toplevel topmost aggiornata ogni 1 s (CPU, RAM, processo, GPU, stato sessione, latenza/ultima frase, media, frasi scartate), `stats_enabled` in `config.json`; test `stats_test.py` e smoke UI; README aggiornato.
+- 2026-12-02: **chiusura in tray** opzionale (`Chiudi in tray` nella barra di stato): `app/tray.py` (pystray + Pillow, icona generata, menu Mostra/Esci), X nasconde la finestra e la trascrizione continua, callback verso `ui_q`, `_quit` con stop sessione/icona, `close_to_tray` in `config.json`; dipendenze `pystray`/`pillow`; test `tray_test.py`, smoke UI e prova reale end-to-end; fix layout: `Text` con `height=8` (la barra di stato non viene più tagliata a 125% DPI); README aggiornato.

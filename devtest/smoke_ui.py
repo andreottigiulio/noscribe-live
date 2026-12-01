@@ -187,5 +187,54 @@ assert app.stats_vars["gpu"].get()
 app._close_stats()
 assert app.stats_win is None and app.cfg["stats_enabled"] is False
 
-app.destroy()
+
+class FakeTray:
+    def __init__(self, on_show, on_quit, title="noScribe Live"):
+        self.on_show = on_show
+        self.on_quit = on_quit
+        self.started = False
+        self.stopped = False
+        self.visible = True
+        FakeTray.last = self
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+        self.visible = False
+
+
+main.tray_mod.available = lambda: True
+main.tray_mod.Tray = FakeTray
+app.tray_var.set(True)
+app._toggle_close_to_tray()
+assert app.tray is not None and app.tray.started
+assert app.cfg["close_to_tray"] is True
+app._on_close()
+for _ in range(3):
+    app.update()
+print("tray: hidden ->", app.wm_state(), "| in_tray:", app._in_tray)
+assert app._in_tray and app.wm_state() == "withdrawn"
+app.tray.on_show()
+deadline = time.time() + 3
+while time.time() < deadline and app._in_tray:
+    app.update()
+    time.sleep(0.02)
+print("tray: shown ->", app.wm_state(), "| in_tray:", app._in_tray)
+assert not app._in_tray and app.wm_state() == "normal"
+tray = app.tray
+tray.on_quit()
+deadline = time.time() + 3
+while time.time() < deadline and app.tray is not None:
+    try:
+        app.update()
+    except main.tk.TclError:
+        break
+    time.sleep(0.02)
+print("tray: quit -> stopped:", tray.stopped)
+assert app.tray is None and tray.stopped
+cfg = main.config.load()
+cfg["close_to_tray"] = False
+main.config.save(cfg)
 print("UI smoke OK")
