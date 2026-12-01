@@ -93,6 +93,7 @@ out = os.path.join(os.environ["TEMP"], "noscribe_export_smoke.vtt")
 if os.path.exists(out):
     os.remove(out)
 main.filedialog.asksaveasfilename = lambda **k: out
+main.simpledialog.askstring = lambda *a, **k: "00:00:10"
 app.cues = [
     {"start": 0.0, "end": 1.5, "text": "Ciao", "translation": "Hello"},
     {"start": 1.6, "end": 3.0, "text": "Mondo", "translation": ""},
@@ -102,8 +103,9 @@ with open(out, encoding="utf-8") as fh:
     vtt = fh.read()
 print("export vtt:", vtt.replace("\n", " | "))
 assert vtt.startswith("WEBVTT\n\n")
-assert "00:00:00.000 --> 00:00:01.500\nCiao\nHello" in vtt
-assert app.status_var.get() == "Esportato: noscribe_export_smoke.vtt"
+assert "00:00:10.000 --> 00:00:11.500\nCiao\nHello" in vtt
+assert app.cfg["export_offset"] == "00:00:10.000"
+assert app.status_var.get() == "Esportato: noscribe_export_smoke.vtt (offset 00:00:10.000)"
 os.remove(out)
 
 app.destroy()

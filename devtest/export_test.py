@@ -42,4 +42,30 @@ assert export.build(".unknown", cues) == srt
 assert export.build_srt([]) == ""
 assert export.build_vtt([]) == "WEBVTT\n\n"
 
+assert export.parse_time("") == 0.0
+assert export.parse_time("10") == 10.0
+assert export.parse_time("1:05") == 65.0
+assert export.parse_time("1:00:05.5") == 3605.5
+assert export.parse_time("00:00:05,250") == 5.25
+assert export.parse_time("-2") == -2.0
+assert export.parse_time("+01:00") == 60.0
+for bad in ("abc", "1:2:3:4", "1::2", ":"):
+    try:
+        export.parse_time(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("parse_time accetta %r" % bad)
+
+assert export.fmt_offset(5.0) == "00:00:05.000"
+assert export.fmt_offset(-1.5) == "-00:00:01.500"
+
+assert export.build(".srt", cues, 10.0).startswith(
+    "1\n00:00:10,000 --> 00:00:12,340\nCiao mondo")
+assert "00:00:00,000 --> 00:00:01,340" in export.build(".srt", cues, -1.0)
+one = [{"start": 0.2, "end": 1.0, "text": "Prima", "translation": ""}]
+assert export.build(".srt", one, -0.5).startswith("1\n00:00:00,000 --> 00:00:00,500")
+assert export.build(".srt", one, -2.0) == ""
+assert export.build(".txt", cues, 10.0).startswith("[00:00:10.000 → 00:00:12.340]  Ciao mondo")
+
 print("export OK")

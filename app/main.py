@@ -786,6 +786,9 @@ class App(tk.Tk):
         if not self.cues:
             self.status_var.set("Niente da esportare")
             return
+        offset = self._ask_export_offset()
+        if offset is None:
+            return
         path = filedialog.asksaveasfilename(
             parent=self,
             initialdir=config.TRANSCRIPTS_DIR,
@@ -802,13 +805,40 @@ class App(tk.Tk):
             return
         extension = os.path.splitext(path)[1].lower()
         try:
-            content = export_mod.build(extension, self.cues)
+            content = export_mod.build(extension, self.cues, offset)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(content)
-            self.status_var.set("Esportato: %s" % os.path.basename(path))
-            log.info("esportati %d sottotitoli in %s", len(self.cues), path)
+            message = "Esportato: %s" % os.path.basename(path)
+            if offset:
+                message += " (offset %s)" % export_mod.fmt_offset(offset)
+            self.status_var.set(message)
+            log.info("esportati %d sottotitoli in %s (offset %s)",
+                     len(self.cues), path, export_mod.fmt_offset(offset))
         except OSError as exc:
             messagebox.showerror("Errore", "Esportazione non riuscita:\n%s" % exc, parent=self)
+
+    def _ask_export_offset(self):
+        text = simpledialog.askstring(
+            "Sincronizzazione",
+            "Inizio dei sottotitoli nel video.\n"
+            "Formato HH:MM:SS.mmm (anche MM:SS, secondi o negativo):",
+            initialvalue=self.cfg.get("export_offset") or "00:00:00",
+            parent=self,
+        )
+        if text is None:
+            return None
+        try:
+            offset = export_mod.parse_time(text)
+        except ValueError:
+            messagebox.showwarning(
+                "Sincronizzazione", "Tempo non valido: %s" % text, parent=self
+            )
+            return None
+        saved = export_mod.fmt_offset(offset)
+        if self.cfg.get("export_offset") != saved:
+            self.cfg["export_offset"] = saved
+            config.save(self.cfg)
+        return offset
 
     # ---------- loop ----------
 

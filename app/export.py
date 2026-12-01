@@ -24,6 +24,40 @@ def fmt_plain(seconds):
     return "%02d:%02d:%02d.%03d" % (hours, minutes, secs, millis)
 
 
+def fmt_offset(seconds):
+    return ("-" if seconds < 0 else "") + fmt_plain(abs(seconds))
+
+
+def parse_time(text):
+    """Parse "SS", "MM:SS" or "HH:MM:SS[.mmm]" (comma decimals allowed, sign optional)."""
+    text = (text or "").strip().replace(",", ".")
+    if not text:
+        return 0.0
+    sign = -1.0 if text.startswith("-") else 1.0
+    if text[0] in "+-":
+        text = text[1:].strip()
+    parts = text.split(":")
+    if len(parts) > 3:
+        raise ValueError("formato tempo non valido")
+    seconds = 0.0
+    for part in parts:
+        seconds = seconds * 60 + float(part)
+    return sign * seconds
+
+
+def _shift(cues, offset):
+    if not offset:
+        return cues
+    shifted = []
+    for cue in cues:
+        start = max(0.0, cue["start"] + offset)
+        end = max(0.0, cue["end"] + offset)
+        if end <= 0.0:
+            continue
+        shifted.append(dict(cue, start=start, end=max(start, end)))
+    return shifted
+
+
 def _cue_lines(cue):
     text = (cue.get("text") or "").strip()
     translation = (cue.get("translation") or "").strip()
@@ -75,6 +109,6 @@ BUILDERS = {
 }
 
 
-def build(extension, cues):
+def build(extension, cues, offset=0.0):
     builder = BUILDERS.get((extension or ".srt").lower(), build_srt)
-    return builder(cues)
+    return builder(_shift(cues, offset))

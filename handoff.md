@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 19:45
+Ultimo aggiornamento: 2026-12-01 20:10
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -83,12 +83,21 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
   `max(0, fine - durata_audio)` e fine = timestamp di fine segmento (secondi relativi
   all'inizio sessione). I primi 0,25 s di pre-roll di Whisper possono anticipare la
   prima frase.
+- **Offset di sincronizzazione**: prima del salvataggio `simpledialog` chiede il tempo
+  del video in cui inizia la sessione (`HH:MM:SS.mmm`, accetta `MM:SS`, secondi, virgola
+  e valori negativi; `export.parse_time`). Il valore è sommato a tutti i cue: start/end
+  clampati a ≥0, cue interamente prima di 0 scartati, end ≥ start. Persistito in
+  `config.json` come `export_offset`; lo status mostra l'offset applicato.
 - `app/export.py` (puro, senza Tk): `fmt_srt` (`HH:MM:SS,mmm`), `fmt_vtt`
-  (`HH:MM:SS.mmm`), `build_srt` (blocchi numerati), `build_vtt` (header `WEBVTT`),
-  `build_text` (`[inizio → fine]  testo`, traduzione indentata con `→`), `BUILDERS`,
-  `build(extension, cues)`; `.srt` come fallback. Traduzione presente = seconda riga
-  del cue (sottotitoli bilingui). Scrittura UTF-8, errori `OSError` in messagebox.
-- Con ffmpeg: `ffmpeg -i video.mp4 -vf subtitles=sottotitoli.srt out.mp4`.
+  (`HH:MM:SS.mmm`), `fmt_offset` (con segno), `parse_time`, `_shift`, `build_srt`
+  (blocchi numerati), `build_vtt` (header `WEBVTT`), `build_text`
+  (`[inizio → fine]  testo`, traduzione indentata con `→`), `BUILDERS`,
+  `build(extension, cues, offset=0.0)`; `.srt` come fallback. Traduzione presente =
+  seconda riga del cue (sottotitoli bilingui). Scrittura UTF-8, errori `OSError` in
+  messagebox.
+- Con ffmpeg: burn-in `ffmpeg -i video.mp4 -vf subtitles=sottotitoli.srt out.mp4`;
+  traccia soft senza ricodifica `ffmpeg -i video.mp4 -i sottotitoli.srt -c copy
+  -c:s mov_text out.mp4` (MKV: `-c:s srt`).
 
 ## Adattamento hardware (requisito permanente)
 
@@ -112,13 +121,13 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake → VTT scritto e verificato
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
 - `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso
-- `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto
+- `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto; `parse_time` (secondi, `MM:SS`, `HH:MM:SS.mmm`, virgola, segno, input invalidi → `ValueError`); offset positivo/negativo, clamp a 0, cue scartati
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
@@ -166,3 +175,4 @@ Ultimo commit pubblicato: `df52774` (export SRT/WebVTT/testo con tempi).
 - 2026-12-01: modello locale installabile/rimovibile dalla UI (`Scarica`/`Rimuovi` con conferma, download in thread con dimensione live); funzioni `download_local_model`/`remove_local_model`/`local_model_size`, test `model_manage_test.py` e smoke UI aggiornati.
 - 2026-12-01: traduzione locale su CPU **o GPU** come la scelta Motore (compute `int8_float16`/`float16` su GPU, fallback automatico su CPU), header sessione con device reale, test di fallback GPU→CPU.
 - 2026-12-01: export con tempi e sottotitoli: `app/export.py` (SRT/WebVTT/testo, bilingue), cue per sessione dal worker, pulsante `Esporta…`, test unitari e integration/smoke aggiornati, README con esempio ffmpeg.
+- 2026-12-01: offset di sincronizzazione nell'export (dialog `HH:MM:SS.mmm`, anche `MM:SS`/secondi/negativo, persistito); README con burn-in e traccia soft ffmpeg (`mov_text`/`srt`).

@@ -47,15 +47,25 @@ millisecondo) nel formato scelto dall'estensione del file:
 - **`.vtt`** — WebVTT, stesso contenuto con l'intestazione `WEBVTT`.
 - **`.txt`** — testo leggibile con `[inizio → fine]` per ogni frase.
 
-I sottotitoli si possono bruciare in un video con ffmpeg:
+Prima di salvare viene chiesta la **sincronizzazione**: il tempo del video in cui inizia la
+sessione (`HH:MM:SS.mmm`; accetta anche `MM:SS`, secondi, virgola decimale e valori
+negativi per anticipare). Il valore viene sommato a tutti i tempi, così il sottotitolo
+si allinea a una registrazione video fatta a parte; resta memorizzato per le volte
+successive.
+
+Integrazione in un video con ffmpeg:
 
 ```
+:: sottotitoli "bruciati" nel video (ricodifica)
 ffmpeg -i video.mp4 -vf subtitles=sottotitoli.srt video_sottotitolato.mp4
+
+:: sottotitoli come traccia soft, senza ricodifica (MP4/MKV)
+ffmpeg -i video.mp4 -i sottotitoli.srt -c copy -c:s mov_text video_sottotitolato.mp4
 ```
 
-I tempi partono da quando premi **Avvia**: se monti i sottotitoli su una registrazione
-fatta in contemporanea allineano da soli; i primi 0,25 s di pre-roll di Whisper possono
-far partire leggermente prima la prima frase. Il file viene scritto in UTF-8.
+La variante soft si attiva/disattiva dal lettore (VLC, mpv, ecc.); con MKV si può usare
+`-c:s srt`. I file vengono scritti in UTF-8; i primi 0,25 s di pre-roll di Whisper possono
+far partire leggermente prima la prima frase (compensabile con un offset negativo).
 
 
 ## Traduzione (opzionale)
