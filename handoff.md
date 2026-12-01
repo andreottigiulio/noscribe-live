@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 17:35
+Ultimo aggiornamento: 2026-12-01 17:45
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -22,6 +22,7 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
 | `app/diag.py` | diagnostica hardware/audio/modelli |
 | `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ runtime, CUDA se GPU, predownload modello |
+| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`) e pulizia artefatti |
 | `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher |
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione |
@@ -36,6 +37,14 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 - `setup.ps1 -Model auto` replica la stessa scelta e predownloada il modello.
 - Preferenza CPU/GPU salvata in `config.json`; `auto` risolve a GPU quando disponibile.
 
+## Build e clean
+
+- `build.cmd` → `dist\noscribe-live-<data>.zip` con app + script + README/handoff (senza runtime/modelli/devtest).
+- `build.cmd -Full` → include anche `runtime\` e `models\` (pacchetto autonomo).
+- Se `runtime\` manca (o `models\` con `-Full`) il build esegue `setup.ps1` e scarica il necessario.
+- `clean.cmd` → rimuove `__pycache__`, file in `logs/`, `config.json`, `dist\` (non tocca `transcripts\`).
+- Il build esegue `py_compile` su `app\*.py` prima di impacchettare.
+
 ## Test (ultima esecuzione: tutti OK)
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
@@ -44,6 +53,8 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3s, testo corretto
 - `devtest/integration.py` → riga trascritta in UI + file sessione scritto
 - `setup.ps1` → parsing PowerShell OK
+- `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
+- `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
 
 ## Problemi noti / limitazioni
 
@@ -72,3 +83,5 @@ Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, han
 - 2026-12-01: modello auto con guard RAM/VRAM, turbo su GPU, diagnostica, README, cleanup artefatti, sample in `devtest/samples/`.
 - 2026-12-01: inizializzato repository git (branch `main`), esteso `.gitignore` con `__pycache__/` e `*.pyc`.
 - 2026-12-01: commit iniziale e pubblicazione su https://github.com/andreottigiulio/noscribe-live.
+- 2026-12-01: aggiunto `build.ps1`/`build.cmd`/`clean.cmd` (pacchetto `dist/`, opzione `-Full`), README e `.gitignore` aggiornati.
+- 2026-12-01: build con bootstrap automatico: se mancano runtime o modelli esegue `setup.ps1` per scaricarli.

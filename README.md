@@ -42,6 +42,15 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 L'intera cartella funziona su altri PC Windows 10/11 64-bit (anche senza AVX).
 Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare GPU/audio).
 
+## Build e clean
+
+- **build.cmd** — controlla la sintassi e crea `dist\noscribe-live-<data>.zip` con sorgenti
+  e script; sul PC di destinazione si esegue `setup.cmd`. Se `runtime\` manca, scarica
+  automaticamente il necessario eseguendo `setup.ps1`.
+- **build.cmd -Full** — include anche `runtime\` e `models\`: pacchetto autonomo, più grande
+  (scarica da solo runtime e modelli se assenti).
+- **clean.cmd** — rimuove `__pycache__`, log, `config.json` e `dist\`.
+
 ## Risoluzione problemi
 
 - *Nessuna periferica di input*: attiva la virtual cable (VB-Audio CABLE / VoiceMeeter) e premi **Ricarica**.

@@ -3,6 +3,7 @@ models/
 transcripts/
 logs/
 config.json
+dist/
 __pycache__/
 *.pyc
 !devtest/samples/
