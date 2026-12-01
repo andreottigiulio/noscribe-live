@@ -13,7 +13,9 @@ os.environ.setdefault("HF_HOME", MODELS_DIR)
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 DEFAULTS = {
+    "source_mode": "device",  # device | loopback
     "device_index": None,
+    "loopback_index": None,
     "model": "auto",
     "language": "auto",
     "compute": "auto",

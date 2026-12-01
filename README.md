@@ -15,8 +15,12 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 
 ## Uso
 
-1. **Sorgente**: seleziona la periferica virtuale (es. *CABLE Output (VB-Audio Virtual Cable)*,
-   la stessa che usa ShareX). Se presente viene selezionata da sola.
+1. **Sorgente**, due modalità:
+   - *Periferica di input*: il dispositivo d'ingresso (es. *CABLE Output (VB-Audio Virtual Cable)*,
+     la stessa che usa ShareX). Se presente viene selezionato da solo.
+   - *Audio di sistema (loopback)*: trascrive direttamente ciò che il PC riproduce tramite
+     **WASAPI loopback** (solo Windows) — non serve installare la virtual cable.
+     Viene usata l'uscita selezionata (di default quella predefinita di Windows).
 2. **Motore**: `CPU` o `GPU`. Se una GPU CUDA è utilizzabile viene scelta automaticamente;
    altrimenti resta CPU (`int8` su CPU, `float16` su GPU).
 3. **Modello**: `tiny`, `base`, `small`, `medium`, `large-v3`, `large-v3-turbo`.
@@ -53,6 +57,9 @@ Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare G
 
 ## Risoluzione problemi
 
-- *Nessuna periferica di input*: attiva la virtual cable (VB-Audio CABLE / VoiceMeeter) e premi **Ricarica**.
+- *Nessuna periferica di input*: attiva la virtual cable (VB-Audio CABLE / VoiceMeeter) e premi **Ricarica**,
+  oppure passa a *Audio di sistema (loopback)*.
+- *Loopback senza uscite*: verifica che Windows abbia un dispositivo di riproduzione attivo
+  (`diagnostica.cmd` mostra le uscite rilevate).
 - *GPU non rilevata*: aggiorna il driver NVIDIA e lancia `setup.cmd` (oppure `setup.cmd -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.

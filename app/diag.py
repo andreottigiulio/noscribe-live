@@ -34,6 +34,16 @@ def main():
     except Exception as exc:
         print("    errore:", exc)
 
+    print("  Uscite per loopback:")
+    try:
+        outputs = audio_mod.list_output_devices()
+        if not outputs:
+            print("    (nessuna)")
+        for dev in outputs:
+            print("    %s — %s" % (dev["name"], dev["api"]))
+    except Exception as exc:
+        print("    errore:", exc)
+
     print("  Modelli in cache:")
     try:
         from huggingface_hub import scan_cache_dir

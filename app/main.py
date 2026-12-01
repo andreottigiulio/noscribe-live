@@ -14,10 +14,16 @@ import numpy as np
 
 import config
 import engine as engine_mod
-from audio import AudioSource, guess_device, list_input_devices
+from audio import (
+    AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
+)
 from streaming import Segmenter
 
 MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
+SOURCE_MODES = [
+    ("Periferica di input", "device"),
+    ("Audio di sistema (loopback)", "loopback"),
+]
 LANGUAGES = [
     ("Auto", "auto"),
     ("Italiano", "it"),
@@ -130,8 +136,15 @@ class App(tk.Tk):
         row1 = ttk.Frame(controls)
         row1.pack(fill="x")
         ttk.Label(row1, text="Sorgente").pack(side="left")
-        self.dev_combo = ttk.Combobox(row1, state="readonly", width=52)
-        self.dev_combo.pack(side="left", padx=(6, 6), fill="x", expand=True)
+        mode = self.cfg.get("source_mode")
+        self.source_mode = mode if mode in ("device", "loopback") else "device"
+        self.mode_combo = ttk.Combobox(row1, state="readonly", width=26,
+                                       values=[label for label, _ in SOURCE_MODES])
+        self.mode_combo.pack(side="left", padx=(6, 6))
+        self.mode_combo.bind("<<ComboboxSelected>>", self._on_source_mode_selected)
+        self.mode_combo.current(1 if self.source_mode == "loopback" else 0)
+        self.dev_combo = ttk.Combobox(row1, state="readonly", width=40)
+        self.dev_combo.pack(side="left", padx=(0, 6), fill="x", expand=True)
         self.dev_combo.bind("<<ComboboxSelected>>", self._on_device_selected)
         self.btn_refresh = ttk.Button(row1, text="Ricarica", width=9, command=self._refresh_devices)
         self.btn_refresh.pack(side="left")
@@ -211,13 +224,14 @@ class App(tk.Tk):
         ttk.Label(statusbar, textvariable=self.session_lbl, style="Status.TLabel").pack(side="right")
 
         self._input_widgets = [
-            self.dev_combo, self.btn_refresh, self.model_combo,
+            self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.rb_cpu, self.rb_gpu,
         ]
 
     def _refresh_devices(self, initial=False):
+        loopback = self.source_mode == "loopback"
         try:
-            self.devices = list_input_devices()
+            self.devices = list_output_devices() if loopback else list_input_devices()
         except Exception as exc:
             log.exception("enumerazione dispositivi fallita")
             self.devices = []
@@ -227,18 +241,35 @@ class App(tk.Tk):
         if not names:
             self.dev_combo.set("")
             self.device_index = None
-            self.hint_var.set(
-                "Nessuna periferica di input rilevata: attiva la virtual cable (es. VB-Audio CABLE) e premi Ricarica."
-            )
+            self.hint_var.set(self._no_device_hint(loopback))
             return
         positions = {d["index"]: pos for pos, d in enumerate(self.devices)}
-        saved = self.cfg.get("device_index")
-        index = saved if saved in positions else guess_device(self.devices)
+        saved = self.cfg.get("loopback_index" if loopback else "device_index")
+        index = saved if saved in positions else (
+            default_output_index(self.devices) if loopback else guess_device(self.devices)
+        )
         self.device_index = index
         self.dev_combo.current(positions[index])
         self._on_device_selected()
         if initial:
             log.info("device auto-selezionato: %s", names[positions[index]])
+
+    def _no_device_hint(self, loopback):
+        if loopback:
+            if os.name != "nt":
+                return "L'audio di sistema (loopback) è disponibile solo su Windows."
+            return "Nessuna uscita audio rilevata: attiva un dispositivo di riproduzione e premi Ricarica."
+        return (
+            "Nessuna periferica di input rilevata: attiva la virtual cable "
+            "(es. VB-Audio CABLE) e premi Ricarica."
+        )
+
+    def _on_source_mode_selected(self, _event=None):
+        pos = self.mode_combo.current()
+        self.source_mode = SOURCE_MODES[pos][1] if 0 <= pos < len(SOURCE_MODES) else "device"
+        self.cfg["source_mode"] = self.source_mode
+        config.save(self.cfg)
+        self._refresh_devices()
 
     def _on_device_selected(self, _event=None):
         pos = self.dev_combo.current()
@@ -246,17 +277,24 @@ class App(tk.Tk):
             return
         dev = self.devices[pos]
         self.device_index = dev["index"]
-        self.cfg["device_index"] = dev["index"]
-        config.save(self.cfg)
-        name = dev["name"].lower()
-        if any(h in name for h in ("cable", "vb-audio", "voicemeeter", "virtual", "mix")):
+        if self.source_mode == "loopback":
+            self.cfg["loopback_index"] = dev["index"]
             self.hint_var.set(
-                "Periferica virtuale selezionata — è la stessa che usa ShareX per registrare l'audio di sistema."
+                "Audio di sistema: viene trascritto tutto ciò che il PC riproduce (WASAPI loopback)."
             )
         else:
-            self.hint_var.set(
-                "Suggerimento: per l'audio di sistema usa la virtual cable (es. «CABLE Output» di VB-Audio), la stessa usata da ShareX."
-            )
+            self.cfg["device_index"] = dev["index"]
+            name = dev["name"].lower()
+            if any(h in name for h in ("cable", "vb-audio", "voicemeeter", "virtual", "mix")):
+                self.hint_var.set(
+                    "Periferica virtuale selezionata — è la stessa che usa ShareX per registrare l'audio di sistema."
+                )
+            else:
+                self.hint_var.set(
+                    "Suggerimento: per l'audio di sistema usa la virtual cable (es. «CABLE Output» di VB-Audio), "
+                    "oppure passa a «Audio di sistema (loopback)»."
+                )
+        config.save(self.cfg)
 
     def _init_engine_choices(self):
         labels = [label for label, _ in LANGUAGES]
@@ -336,12 +374,13 @@ class App(tk.Tk):
 
     def _start(self):
         if self.device_index is None:
-            messagebox.showerror(
-                "Nessun dispositivo",
-                "Nessuna periferica audio di input disponibile.\n\n"
-                "Attiva la virtual cable (es. VB-Audio CABLE) e premi «Ricarica».",
-                parent=self,
-            )
+            if self.source_mode == "loopback":
+                detail = ("Nessuna uscita audio disponibile per il loopback di sistema.\n\n"
+                          "Attiva un dispositivo di riproduzione e premi «Ricarica».")
+            else:
+                detail = ("Nessuna periferica audio di input disponibile.\n\n"
+                          "Attiva la virtual cable (es. VB-Audio CABLE) e premi «Ricarica».")
+            messagebox.showerror("Nessun dispositivo", detail, parent=self)
             return
         if self.state != "idle":
             return
@@ -354,10 +393,12 @@ class App(tk.Tk):
         self.active_stop = self.stop_event
         device = "cuda" if self.compute_var.get() == "gpu" else "cpu"
         threading.Thread(
-            target=self._start_worker, args=(self.stop_event, device, model), daemon=True
+            target=self._start_worker,
+            args=(self.stop_event, device, model, self.device_index, self.source_mode == "loopback"),
+            daemon=True,
         ).start()
 
-    def _start_worker(self, stop_event, device, model):
+    def _start_worker(self, stop_event, device, model, audio_index, loopback):
         try:
             eng = engine_mod.Engine(model, device)
         except Exception as exc:
@@ -386,7 +427,7 @@ class App(tk.Tk):
         self.latencies.clear()
         self._write_session_header(eng)
         try:
-            self.audio.start(self.device_index, self._on_audio)
+            self.audio.start(audio_index, self._on_audio, loopback=loopback)
         except Exception as exc:
             log.exception("avvio audio fallito")
             self.ui_q.put(("failed", str(exc)))
@@ -478,6 +519,8 @@ class App(tk.Tk):
             dev_name = next(
                 (d["name"] for d in self.devices if d["index"] == self.device_index), "?"
             )
+            if self.source_mode == "loopback":
+                dev_name = "Audio di sistema · " + dev_name
             lang = self.cfg.get("language") or "auto"
             with open(self.session_path, "w", encoding="utf-8") as fh:
                 fh.write("noScribe Live — sessione %s\n" % time.strftime("%Y-%m-%d %H:%M"))

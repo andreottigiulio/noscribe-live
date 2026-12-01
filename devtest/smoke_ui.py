@@ -12,6 +12,16 @@ for _ in range(5):
     app.update()
 
 print("devices:", len(app.devices), "| selected:", app.device_index)
+print("source mode:", app.source_mode, "|", app.mode_combo.get())
+app.mode_combo.current(1)
+app._on_source_mode_selected()
+for _ in range(3):
+    app.update()
+print("loopback devices:", len(app.devices), "| hint:", app.hint_var.get())
+app.mode_combo.current(0)
+app._on_source_mode_selected()
+for _ in range(3):
+    app.update()
 print("compute:", app.compute_var.get(), "| cuda:", app.cuda_count, "| gpu_info:", app.gpu_info_var.get())
 print("model:", app.model_combo.get(), "| lang:", app.lang_combo.get())
 print("status:", app.status_var.get())

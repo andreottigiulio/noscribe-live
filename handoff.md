@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 17:45
+Ultimo aggiornamento: 2026-12-01 17:50
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -17,7 +17,7 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 |---|---|
 | `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
-| `app/audio.py` | input WASAPI via sounddevice, auto-selezione virtual cable, resample 16 kHz |
+| `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
 | `app/diag.py` | diagnostica hardware/audio/modelli |
@@ -28,6 +28,14 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione |
 | `models/` | cache HF (tiny 78 MB, small 486 MB già scaricati) |
 | `devtest/` | smoke_ui.py, pipeline.py, integration.py, samples/jfk.wav |
+
+## Sorgenti audio
+
+Due modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
+- `device`: periferica di input classica (virtual cable VB-Audio/VoiceMeeter, microfono). `device_index`.
+- `loopback`: audio di sistema via **WASAPI loopback** con la libreria `soundcard` (solo Windows),
+  `loopback_index` = id WASAPI del dispositivo di riproduzione. Nessuna cable necessaria.
+Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resample a 16 kHz.
 
 ## Adattamento hardware (requisito permanente)
 
@@ -55,10 +63,16 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 - `setup.ps1` → parsing PowerShell OK
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
+- smoke UI con switch modalità sorgente OK (loopback senza dispositivi → hint corretto)
+- integration OK con la nuova firma audio (device + loopback kwarg)
+- loopback con id inesistente → `RuntimeError: Uscita audio non disponibile` (percorso di errore OK)
+- `app/diag.py` mostra anche le uscite per loopback
 
 ## Problemi noti / limitazioni
 
 - Su questa macchina 0 dispositivi audio: test audio solo via FakeSource/jfk.wav.
+- Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
+- Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
 - PyAV 19 impacchettato va con faster-whisper 1.2.1 solo su input numpy (l'app fa così); `av.open()` su file dà `unexpected keyword argument 'metadata_errors'`.
 - Niente admin richiesto: VC++ runtime è copiato accanto a python.exe.
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
@@ -85,3 +99,4 @@ Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, han
 - 2026-12-01: commit iniziale e pubblicazione su https://github.com/andreottigiulio/noscribe-live.
 - 2026-12-01: aggiunto `build.ps1`/`build.cmd`/`clean.cmd` (pacchetto `dist/`, opzione `-Full`), README e `.gitignore` aggiornati.
 - 2026-12-01: build con bootstrap automatico: se mancano runtime o modelli esegue `setup.ps1` per scaricarli.
+- 2026-12-01: aggiunta sorgente "Audio di sistema (loopback)" via WASAPI (`soundcard`), con selettore in UI e diagnostica uscite.
