@@ -95,6 +95,26 @@ primo piano con la trascrizione che scorre (traduzione inclusa, se attiva):
 Utile per proiettare i sottotitoli sopra altre applicazioni (presentazioni, videochiamate)
 senza toccare l'app principale.
 
+### Finestra statistiche (opzionale)
+
+La casella **Statistiche** nella barra in alto apre una finestra sempre in primo piano
+con i valori aggiornati ogni secondo:
+
+- **CPU** — carico del sistema e numero di thread;
+- **RAM** — memoria usata / totale (percentuale);
+- **App · CPU · RAM** — carico e memoria del solo processo noScribe Live;
+- **GPU** — nome, carico e VRAM usata/totale via `nvidia-smi` (se nessuna GPU NVIDIA
+  è presente lo indica);
+- **Sessione** — ferma, in caricamento o attiva con il tempo trascorso;
+- **Ultima frase** — tempo di elaborazione, durata audio e fattore realtime (es. `0.4 s
+  per 3.0 s audio (7.5x realtime)`);
+- **Media latenza** — tempo medio di elaborazione delle frasi più recenti;
+- **Frasi · scartati** — frasi prodotte e segmenti scartati nella sessione.
+
+Lo stato aperto/chiuso è salvato in `config.json` (`stats_enabled`): alla riapertura
+dell'app la finestra riappare se era aperta. Nessuna dipendenza aggiuntiva: usa `psutil`
+(già presente) e `nvidia-smi` se disponibile.
+
 ## Esportazione con tempi e sottotitoli
 
 `Esporta…` scrive le frasi con inizio/fine (tempi relativi all'inizio della sessione, al

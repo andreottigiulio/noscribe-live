@@ -170,5 +170,22 @@ assert app.cfg["overlay_geometry"]
 app._close_overlay()
 assert app.overlay is None and app.cfg["overlay_enabled"] is False
 
+app.stats_var.set(True)
+app._toggle_stats()
+for _ in range(3):
+    app.update()
+assert app.stats_win is not None and app.stats_win.winfo_exists()
+assert app.cfg["stats_enabled"] is True
+check_deadline = time.time() + 2
+while time.time() < check_deadline and app.stats_vars["cpu"].get() == "—":
+    app.update()
+    time.sleep(0.02)
+print("stats:", {k: v.get() for k, v in app.stats_vars.items()})
+assert app.stats_vars["cpu"].get() != "—"
+assert "GB" in app.stats_vars["ram"].get()
+assert app.stats_vars["gpu"].get()
+app._close_stats()
+assert app.stats_win is None and app.cfg["stats_enabled"] is False
+
 app.destroy()
 print("UI smoke OK")

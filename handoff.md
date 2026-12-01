@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 21:05
+Ultimo aggiornamento: 2026-12-02 00:15
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -22,14 +22,17 @@ su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili
 Release **v1.0.1** pubblicata su GitHub con zip leggero self-bootstrap e launcher;
 build da clone pulito e primo avvio del launcher verificati (runtime, dipendenze e modello
 scaricati, app avviata).
+Finestre opzionali: **testo sovrapposto** (opacità/dimensione) e **statistiche**
+(CPU/RAM/GPU/VRAM/prestazioni), stato salvato in `config.json`.
 
 ## Struttura
 
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, finestra statistiche opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
+| `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
 | `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
@@ -47,7 +50,7 @@ scaricati, app avviata).
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -103,6 +106,24 @@ sempre in primo piano con la trascrizione che scorre (traduzione in blu corsivo)
   all'apertura ripopola le ultime 60 frasi di `self.transcript`. Aggiornata dal messaggio
   `line` insieme alla UI principale (solo per la sessione in corso, errore/metadati esclusi).
 - Chiusura con la X → deseleziona la casella e salva `overlay_enabled=False`.
+
+## Finestra statistiche (opzionale)
+
+Casella **Statistiche** nella barra in alto (`stats_var`): `Toplevel` topmost non
+ridimensionabile (430x290+40+80) aggiornato ogni secondo (`STATS_INTERVAL_MS = 1000`).
+
+- Righe: **CPU** (carico sistema + thread), **RAM** (usata/totale + %), **App · CPU · RAM**
+  (processo), **GPU** (nome, carico, VRAM usata/totale; più GPU → `(+n)`; nessuna
+  NVIDIA → "nessuna GPU NVIDIA"), **Sessione** (ferma/caricamento/attiva con MM:SS),
+  **Ultima frase** (elapsed, durata audio, fattore realtime), **Media latenza** (ultime N),
+  **Frasi · scartati**.
+- Dati da `app/stats.py`: `system_stats`/`process_stats` (psutil), `gpu_stats`
+  (`nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total`, timeout 3 s,
+  `CREATE_NO_WINDOW`, lista vuota se assente o in errore). Nessuna nuova dipendenza.
+- Prestazioni per frase registrate nel handler `line` (`elapsed`, `duration`) in
+  `self.last_perf` e `self.latencies` (mostrata la media delle ultime 10).
+- Stato in `config.json` (`stats_enabled`), riapertura ritardata di 500 ms all'avvio;
+  chiusura con la X → deseleziona e salva `stats_enabled=False`.
 
 ## Esportazione con tempi e sottotitoli
 
@@ -198,7 +219,8 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False
+- `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
@@ -276,3 +298,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-01: pubblicata release **v1.0.0** con zip sorgenti self-bootstrap (`start.cmd` scarica tutto al primo avvio); README con link release.
 - 2026-12-01: avvio con **noScribeLive.exe**: launcher C# (`launcher/launcher.cs`, .NET Framework) compilato da `build.ps1` con `csc.exe` e incluso nello zip; al primo avvio esegue `setup.ps1` e poi apre l'app senza console; README riscritto (requisiti, privacy, exe, SmartScreen); release **v1.0.1**.
 - 2026-12-01: **finestra sovrapposta** opzionale (`Testo sovrapposto`): testo che scorre in Toplevel topmost, opacità 30–100% (menu destro/Ctrl+rotella), dimensione libera con geometria e alpha salvati in `config.json`, ripristino default; smoke UI esteso; README aggiornato.
+- 2026-12-01/02: **finestra statistiche** opzionale (`Statistiche`): `app/stats.py` (psutil + `nvidia-smi` per GPU/VRAM), Toplevel topmost aggiornata ogni 1 s (CPU, RAM, processo, GPU, stato sessione, latenza/ultima frase, media, frasi scartate), `stats_enabled` in `config.json`; test `stats_test.py` e smoke UI; README aggiornato.

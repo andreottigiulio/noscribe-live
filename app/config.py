@@ -23,6 +23,7 @@ DEFAULTS = {
     "overlay_enabled": False,
     "overlay_geometry": "",
     "overlay_alpha": 0.9,
+    "stats_enabled": False,
     "translate_provider": "none",  # none | local | deepl
     "translate_target": "IT",
     "deepl_api_key": "",
