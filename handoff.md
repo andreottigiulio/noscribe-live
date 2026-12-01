@@ -14,16 +14,20 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 Traduzione: DeepL testato con mock HTTP e integrato nella UI; NLLB locale testato
 con modello reale (EN→IT, DE→IT) su questa CPU.
 Distribuzione: clone + `build.cmd` (bootstrap automatico) e release con zip leggero che
-al primo `start.cmd` si scarica runtime, dipendenze e modello; runtime VC++ controllato
-prima sul sistema, poi copie portabili da `vendor\vcredist`. Pannello **Video…** con
-ffmpeg portatile scaricato su richiesta (burn-in o traccia soft).
-Release **v1.0.0** pubblicata su GitHub con zip leggero self-bootstrap; build da clone
-pulito verificata (runtime, dipendenze e modello scaricati, trascrizione OK).
+al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
+**`noScribeLive.exe`** (launcher C# compilato da `build.ps1`, alternativa al doppio clic
+su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
+`vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
+(burn-in o traccia soft).
+Release **v1.0.1** pubblicata su GitHub con zip leggero self-bootstrap e launcher;
+build da clone pulito e primo avvio del launcher verificati (runtime, dipendenze e modello
+scaricati, app avviata).
 
 ## Struttura
 
 | Percorso | Contenuto |
 |---|---|
+| `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
 | `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
@@ -35,7 +39,7 @@ pulito verificata (runtime, dipendenze e modello scaricati, trascrizione OK).
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
 | `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale/ffmpeg |
 | `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg) |
-| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo |
+| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo; compila `noScribeLive.exe` con `csc.exe` di .NET Framework (se presente) |
 | `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher; se `runtime\` manca eseguono `setup.ps1` da soli |
 | `vendor/vcredist/` | 9 DLL VC++ 2015-2022 14.44.35211.0 (fallback portabile, ~1,4 MB) |
 | `.gitattributes` | CRLF per `.cmd`/`.ps1`, LF per `.py`/`.md` (clone uniforme su altri PC) |
@@ -141,10 +145,18 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 
 - **Clone + build**: `git clone` → `build.cmd`. `build.ps1` esegue `setup.ps1` se manca
   `runtime\` (o i modelli con `-Full`), poi `py_compile` e zip in `dist\`; `-Model` viene
-  passato a setup (es. `build.cmd -Model tiny` per un test veloce).
-- **Release**: zip leggero (`app`, `vendor`, script, README) allegato a una GitHub Release;
-  sul PC di destinazione `start.cmd` esegue il setup al primo avvio (Internet necessario
-  solo la prima volta). `clean.cmd`/`build.cmd` non includono `runtime`, `models`, `tools`.
+  passato a setup (es. `build.cmd -Model tiny` per un test veloce). Compila anche
+  `noScribeLive.exe` da `launcher\launcher.cs` con `csc.exe` (.NET Framework 4, presente
+  su Windows 10/11); se manca, il build prosegue senza exe (solo `start.cmd`).
+- **Release**: zip leggero (`app`, `launcher`, `vendor`, script, README) allegato a una
+  GitHub Release; sul PC di destinazione doppio clic su `noScribeLive.exe` (o `start.cmd`)
+  che esegue il setup al primo avvio (Internet necessario solo la prima volta).
+  `clean.cmd`/`build.cmd` non includono `runtime`, `models`, `tools`.
+- **Launcher**: exe .NET (PE32, gira su x64) `winexe` senza console; se `runtime\python\pythonw.exe`
+  manca lancia `setup.ps1` in una finestra PowerShell e attende, poi avvia
+  `pythonw app\main.py` con `HF_HOME=models`, `HF_HUB_DISABLE_SYMLINKS_WARNING=1`,
+  `PYTHONNOUSERSITE=1` e working dir della cartella; errori in MessageBox con codice.
+  Non firmato: possibile avviso SmartScreen (documentato nel README).
 - **VC++**: `setup.ps1` controlla prima le 9 DLL in `System32` (se tutte presenti non fa
   nulla); altrimenti copia il set completo da `vendor\vcredist` accanto a `python.exe`
   (versione coerente, nessun admin); se mancano anche lì → errore con istruzioni.
@@ -159,7 +171,8 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 
 ## Build e clean
 
-- `build.cmd` → `dist\noscribe-live-<data>.zip` con app + script + README/handoff (senza runtime/modelli/devtest).
+- `build.cmd` → `dist\noscribe-live-<data>.zip` con app + launcher + script + README/handoff
+  (senza runtime/modelli/devtest) e `noScribeLive.exe` compilato quando c'è `csc.exe`.
 - `build.cmd -Full` → include anche `runtime\` e `models\` (pacchetto autonomo).
 - Se `runtime\` manca (o `models\` con `-Full`) il build esegue `setup.ps1` e scarica il necessario.
 - `clean.cmd` → rimuove `__pycache__`, file in `logs/`, `config.json`, `dist\` (non tocca `transcripts\`).
@@ -179,6 +192,8 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - `devtest/ffmpeg_test.py` → `build_command` burn/soft (mov_text MP4, srt MKV), `parse_progress`, estrazione zip (solo `ffmpeg.exe`+DLL, niente ffprobe), zip-slip rifiutato, remove; `ffmpeg.render` reale: download BtbN 173 MB in 17 s, video lavfi 3 s → burn-in OK (progresso "velocità 18.7x") e traccia soft OK
 - `devtest/hf_download_test.py` → fallback symlink: con `os.symlink` forzato a `OSError 1314`, il file viene copiato (blob conservato) o spostato (`new_blob`), patch attiva nel modulo hub
 - **clone pulito** (`git clone` + `build.cmd -Model tiny`, senza runtime/modelli): setup scarica Python 3.12, dipendenze e modello tiny (6 file, fallback symlink usato) → import ctranslate2/faster-whisper OK, trascrizione jfk.wav OK (`en`, testo corretto), `dist\noscribe-live-*.zip` (635 KB) creato → "Build completata"
+- `build.ps1` con launcher → `noScribeLive.exe` 6 KB dentro lo zip (`launcher/launcher.cs` incluso); avvio con runtime presente: lancia `runtime\python\pythonw.exe app\main.py` (verificato con `Get-CimInstance`), UI visibile (screenshot)
+- **primo avvio da release** (zip estratto in cartella vuota, doppio clic su exe): il launcher esegue `setup.ps1` (finestra PowerShell), scarica runtime/dipendenze/modello `small`, poi avvia l'app senza console
 - `setup.ps1`/`build.ps1` → parsing PowerShell OK dopo le modifiche (VC++ check, `-Ffmpeg`, `-Model`, vendor)
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK

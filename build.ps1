@@ -66,6 +66,25 @@ function Ensure-Models {
     }
 }
 
+function Publish-Launcher($Stage) {
+    $script:exeBuilt = $false
+    $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    if (-not (Test-Path $csc)) {
+        $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe"
+    }
+    $src = Join-Path $root "launcher\launcher.cs"
+    if (-not (Test-Path $csc) -or -not (Test-Path $src)) {
+        Write-Host "==> noScribeLive.exe non creato (csc.exe .NET Framework assente): avvio con start.cmd."
+        return
+    }
+    Write-Host "==> Creo l'eseguibile di avvio noScribeLive.exe ..."
+    & $csc /nologo /target:winexe /optimize+ /codepage:65001 /r:System.Windows.Forms.dll "/out:$Stage\noScribeLive.exe" $src
+    if ($LASTEXITCODE -ne 0) {
+        throw "compilazione di noScribeLive.exe fallita"
+    }
+    $script:exeBuilt = $true
+}
+
 function Invoke-Build {
     Ensure-Runtime
     if ($Full) {
@@ -88,7 +107,7 @@ function Invoke-Build {
     New-Item -ItemType Directory -Force $stage | Out-Null
 
     $items = @(
-        "app", "vendor", "requirements.txt", "requirements-gpu.txt",
+        "app", "launcher", "vendor", "requirements.txt", "requirements-gpu.txt",
         "setup.ps1", "setup.cmd", "start.cmd", "start-debug.cmd", "diagnostica.cmd",
         "README.md", "handoff.md"
     )
@@ -103,6 +122,8 @@ function Invoke-Build {
         Copy-Item $item -Destination $stage -Recurse -Force
     }
 
+    Publish-Launcher $stage
+
     $zipBase = Join-Path $OutDir ("noscribe-live-" + $stamp)
     & $py -c "import shutil,sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])" $zipBase $stage
     if ($LASTEXITCODE -ne 0) {
@@ -115,8 +136,13 @@ function Invoke-Build {
     $size = if ($info.Length -ge 1MB) { "{0:N1} MB" -f ($info.Length / 1MB) } else { "{0:N0} KB" -f ($info.Length / 1KB) }
     Write-Host ""
     Write-Host "Build completata: $zip ($size)"
+    if ($script:exeBuilt) {
+        Write-Host "  Avvio sul PC di destinazione: noScribeLive.exe (oppure start.cmd)."
+    } else {
+        Write-Host "  Avvio sul PC di destinazione: start.cmd."
+    }
     if (-not $Full) {
-        Write-Host "  Pacchetto sorgenti: sul PC di destinazione avvia start.cmd (setup al primo avvio)."
+        Write-Host "  Pacchetto sorgenti: il primo avvio scarica runtime, dipendenze e modello."
     } else {
         Write-Host "  Pacchetto autonomo: runtime e modelli inclusi."
     }

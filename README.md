@@ -4,11 +4,30 @@ Trascrizione **in tempo reale** e completamente locale, con interfaccia minimale
 Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whisper via
 **faster-whisper / CTranslate2**, con modelli Whisper ufficiali.
 
+## Requisiti
+
+- Windows 10/11 64-bit, nessun privilegio di amministratore.
+- CPU x64 anche vecchia (funziona senza AVX); GPU NVIDIA sfruttata automaticamente se
+  disponibile (CUDA installata da `setup.ps1` via pip, senza toccare il sistema).
+- Internet **solo al primo avvio** per scaricare runtime, dipendenze e modello
+  (~1–1,5 GB a seconda del modello scelto). Lo spazio occupato resta nella cartella
+  dell'app (`runtime\`, `models\`), eliminabile cancellando la cartella.
+
+## Privacy
+
+L'audio non lascia mai il PC. Con traduzione **Locale (NLLB)** o disattivata l'app è
+completamente offline; con **DeepL** viene inviato solo il testo trascritto, mai l'audio.
+Le chiavi API restano in `config.json` (o nella variabile `DEEPL_API_KEY`).
+
 ## Avvio
 
-- **start.cmd** — avvia l'app. Al **primo avvio** (runtime assente) esegue da solo
-  `setup.ps1`: scarica Python portatile, dipendenze, runtime VC++ se il PC non lo ha già,
-  CUDA se c'è una GPU e il modello adatto all'hardware.
+- **noScribeLive.exe** — doppio clic per avviare l'app (incluso nel pacchetto di build/release).
+  È un launcher leggero: al **primo avvio** esegue da solo `setup.ps1` in una finestra
+  (Python portatile, dipendenze, runtime VC++ se il PC non lo ha già, CUDA se c'è una GPU
+  e il modello adatto all'hardware), poi apre l'app senza console. Se il setup fallisce
+  mostra un messaggio con il codice di errore.
+- **start.cmd** — stessa cosa in versione batch, utile se l'exe manca o per diagnostica
+  dalla console. Al primo avvio esegue `setup.ps1`.
 - **setup.cmd** — prima esecuzione manuale su un nuovo PC (stesse operazioni di sopra).
   Opzioni: `-Model tiny|base|small|medium|large-v3|large-v3-turbo|auto` (default `auto`),
   `-NoGpu` per escludere la GPU, `-TranslateLocal` per il modello di traduzione locale
@@ -22,9 +41,10 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 
 Dalla pagina **Releases** di GitHub (`https://github.com/andreottigiulio/noscribe-live/releases`)
 scarica `noscribe-live-<data>.zip`, estrailo dove vuoi
-(non serve admin) e avvia **start.cmd**: al primo avvio scarica automaticamente Python
-portatile, dipendenze, runtime VC++ (solo se il PC non lo ha già) e il modello Whisper
-adatto alla macchina. Serve una connessione a Internet solo per questa prima fase.
+(non serve admin) e avvia **noScribeLive.exe** (oppure `start.cmd`): al primo avvio scarica
+automaticamente Python portatile, dipendenze, runtime VC++ (solo se il PC non lo ha già)
+e il modello Whisper adatto alla macchina. Serve una connessione a Internet solo per questa
+prima fase. L'exe non è un bundle autonomo: è il launcher che prepara e avvia l'app.
 
 In alternativa, con git installato:
 
@@ -138,20 +158,27 @@ La traduzione avviene frase per frase, usando la **lingua rilevata** da Whisper.
 ## Portabilità
 
 L'intera cartella funziona su altri PC Windows 10/11 64-bit (anche senza AVX).
-Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare GPU/audio).
+Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvio) e
+`diagnostica.cmd` per verificare GPU/audio.
 
 ## Build e clean
 
 - **build.cmd** — controlla la sintassi e crea `dist\noscribe-live-<data>.zip` con sorgenti
-  e script (incluso `vendor\vcredist`). Su un **clone pulito** scarica da solo runtime,
-  dipendenze e modello (`build.cmd -Model tiny` per un test rapido), poi crea il pacchetto.
-  Sul PC di destinazione basta avviare `start.cmd` (setup automatico al primo avvio).
+  e script (incluso `vendor\vcredist`), più **noScribeLive.exe** compilato da
+  `launcher\launcher.cs` (se sul PC di build c'è .NET Framework; altrimenti il pacchetto
+  usa solo `start.cmd`). Su un **clone pulito** scarica da solo runtime, dipendenze e modello
+  (`build.cmd -Model tiny` per un test rapido), poi crea il pacchetto.
+  Sul PC di destinazione basta avviare `noScribeLive.exe` o `start.cmd` (setup al primo avvio).
 - **build.cmd -Full** — include anche `runtime\` e `models\`: pacchetto autonomo, più grande
   (scarica da solo runtime e modelli se assenti).
 - **clean.cmd** — rimuove `__pycache__`, log, `config.json` e `dist\` (non tocca `tools\`).
 
 ## Risoluzione problemi
 
+- *Windows avvisa su noScribeLive.exe* (SmartScreen): l'exe non è firmato; scegli
+  «Ulteriori informazioni → Esegui comunque», oppure avvia `start.cmd`.
+- *noScribeLive.exe manca dopo il build*: sul PC di build non c'era .NET Framework;
+  il pacchetto funziona comunque con `start.cmd`.
 - *Nessuna periferica di input*: attiva la virtual cable (VB-Audio CABLE / VoiceMeeter) e premi **Ricarica**,
   oppure passa a *Audio di sistema (loopback)*.
 - *Loopback senza uscite*: verifica che Windows abbia un dispositivo di riproduzione attivo
