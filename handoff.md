@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 20:10
+Ultimo aggiornamento: 2026-12-01 20:25
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -143,6 +143,7 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 - `AutoTokenizer` su NLLB emette un warning "incorrect regex pattern" (falso positivo per Metaspace); il flag `fix_mistral_regex=True` suggerito **va in errore** su questo tokenizer → warning filtrato in `translate.py`.
 - NLLB-200 è CC-BY-NC-4.0: ok per uso non commerciale.
 - Niente admin richiesto: VC++ runtime è copiato accanto a python.exe.
+- `ffmpeg` non è incluso nel pacchetto: i comandi del README usano un'installazione esterna.
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
 
 ## Prossimi passi suggeriti
@@ -151,6 +152,7 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 - Prova con virtual cable attiva su PC con periferiche audio.
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
+- Eventuale pannello in-app che lancia ffmpeg (burn-in o traccia soft) con un ffmpeg portatile scaricato da setup.
 - Eventuale icona/packaging (es. cartella zippata pronta).
 
 ## Git
@@ -160,7 +162,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `e6b24df` (offset di sincronizzazione nell'export).
+Ultimo commit pubblicato: `4c58345` (handoff con hash dell'export sincronizzato; funzionalità in `e6b24df`).
 
 ## Cronologia modifiche
 
