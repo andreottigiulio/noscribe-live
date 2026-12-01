@@ -1,0 +1,8 @@
+runtime/
+models/
+transcripts/
+logs/
+config.json
+__pycache__/
+*.pyc
+!devtest/samples/

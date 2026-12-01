@@ -1,0 +1,82 @@
+param(
+    [switch]$Cuda,
+    [switch]$NoGpu,
+    [string]$Model = "auto"
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $root
+
+$pyUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz"
+
+if (-not (Test-Path "runtime\python\python.exe")) {
+    Write-Host "==> Scarico Python portatile 3.12 ..."
+    New-Item -ItemType Directory -Force "runtime" | Out-Null
+    Invoke-WebRequest -Uri $pyUrl -OutFile "runtime\python.tar.gz"
+    tar -xzf "runtime\python.tar.gz" -C "runtime"
+    Remove-Item "runtime\python.tar.gz"
+}
+
+# Runtime Visual C++ portabile (necessario a CTranslate2, nessuna installazione di sistema)
+$vcNeeded = @("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "concrt140.dll",
+              "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+              "vcruntime140.dll", "vcruntime140_1.dll", "vcruntime140_threads.dll")
+$vcSrc = Join-Path $root "runtime\vcredist"
+if (Test-Path $vcSrc) {
+    foreach ($dll in $vcNeeded) {
+        $src = Join-Path $vcSrc $dll
+        $dst = Join-Path $root ("runtime\python\" + $dll)
+        if ((Test-Path $src) -and -not (Test-Path $dst)) {
+            Copy-Item $src $dst
+        }
+    }
+}
+
+$py = Join-Path $root "runtime\python\python.exe"
+Write-Host "==> Installo dipendenze base ..."
+& $py -m pip install --upgrade pip --no-warn-script-location --disable-pip-version-check | Out-Null
+& $py -m pip install --no-warn-script-location --disable-pip-version-check -r requirements.txt
+
+$hasNvidia = $null -ne (Get-Command nvidia-smi -ErrorAction SilentlyContinue)
+if ($Cuda -and -not $hasNvidia) {
+    Write-Host "==> ATTENZIONE: -Cuda richiesto ma nvidia-smi non trovato (driver NVIDIA assente?)."
+}
+$gpuReady = $hasNvidia -and -not $NoGpu
+if ($gpuReady) {
+    Write-Host "==> GPU NVIDIA rilevata: installo librerie CUDA/cuDNN ..."
+    & $py -m pip install --no-warn-script-location --disable-pip-version-check -r requirements-gpu.txt
+} else {
+    Write-Host "==> Nessuna GPU NVIDIA utilizzabile: modalita CPU."
+}
+
+$repoMap = @{
+    "tiny"           = "Systran/faster-whisper-tiny"
+    "base"           = "Systran/faster-whisper-base"
+    "small"          = "Systran/faster-whisper-small"
+    "medium"         = "Systran/faster-whisper-medium"
+    "large-v3"       = "Systran/faster-whisper-large-v3"
+    "large-v3-turbo" = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+}
+if ($Model -eq "auto") {
+    $Model = "small"
+    if ($gpuReady) {
+        $vram = 0
+        try { $vram = [int](& nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | Select-Object -First 1) } catch {}
+        if ($vram -ge 4096 -or $vram -eq 0) { $Model = "large-v3-turbo" }
+    }
+}
+if (-not $repoMap.ContainsKey($Model)) {
+    throw "Modello non valido: $Model (usa: $($repoMap.Keys -join ', ') oppure auto)"
+}
+
+Write-Host "==> Scarico il modello Whisper '$Model' ($($repoMap[$Model])) ..."
+$env:HF_HOME = Join-Path $root "models"
+$env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
+& $py -c "from huggingface_hub import snapshot_download; snapshot_download('$($repoMap[$Model])')"
+
+Write-Host ""
+Write-Host "Installazione completata."
+Write-Host ("  GPU: {0}" -f $(if ($gpuReady) { "librerie CUDA installate" } else { "non configurata (solo CPU)" }))
+Write-Host "  Modello: $Model"
+Write-Host "  Avvia con start.cmd; diagnostica con diagnostica.cmd"

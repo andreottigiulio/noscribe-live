@@ -1,0 +1,4 @@
+# Librerie CUDA/cuDNN per il motore GPU (installare solo su PC con NVIDIA)
+nvidia-cublas-cu12>=12.4
+nvidia-cudnn-cu12>=9,<10
+nvidia-cuda-runtime-cu12>=12.4

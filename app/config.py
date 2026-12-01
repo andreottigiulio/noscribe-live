@@ -1,0 +1,46 @@
+import json
+import os
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP_DIR = os.path.join(BASE_DIR, "app")
+RUNTIME_DIR = os.path.join(BASE_DIR, "runtime")
+MODELS_DIR = os.path.join(BASE_DIR, "models")
+TRANSCRIPTS_DIR = os.path.join(BASE_DIR, "transcripts")
+LOGS_DIR = os.path.join(BASE_DIR, "logs")
+CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
+
+os.environ.setdefault("HF_HOME", MODELS_DIR)
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+
+DEFAULTS = {
+    "device_index": None,
+    "model": "auto",
+    "language": "auto",
+    "compute": "auto",
+    "always_on_top": False,
+}
+
+
+def ensure_dirs():
+    for folder in (MODELS_DIR, TRANSCRIPTS_DIR, LOGS_DIR):
+        os.makedirs(folder, exist_ok=True)
+
+
+def load():
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            cfg.update(data)
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def save(cfg):
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, indent=2, ensure_ascii=False)
+    except OSError:
+        pass

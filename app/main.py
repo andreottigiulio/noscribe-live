@@ -1,0 +1,632 @@
+import logging
+import math
+import os
+import queue
+import re
+import sys
+import threading
+import time
+import tkinter as tk
+from collections import deque
+from tkinter import filedialog, messagebox, ttk
+
+import numpy as np
+
+import config
+import engine as engine_mod
+from audio import AudioSource, guess_device, list_input_devices
+from streaming import Segmenter
+
+MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
+LANGUAGES = [
+    ("Auto", "auto"),
+    ("Italiano", "it"),
+    ("English", "en"),
+    ("Deutsch", "de"),
+    ("Français", "fr"),
+    ("Español", "es"),
+    ("Português", "pt"),
+    ("Nederlands", "nl"),
+    ("Русский", "ru"),
+    ("中文", "zh"),
+    ("日本語", "ja"),
+]
+JUNK_MARKERS = (
+    "sottotitoli creati",
+    "sottotitoli e revisione",
+    "amara.org",
+    "grazie per aver guardato",
+    "thanks for watching",
+    "hanno collaborato",
+)
+
+log = logging.getLogger("app")
+
+
+def setup_logging():
+    config.ensure_dirs()
+    handlers = [logging.FileHandler(os.path.join(config.LOGS_DIR, "app.log"), encoding="utf-8")]
+    if sys.stderr:
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(
+        level=logging.INFO,
+        handlers=handlers,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+def enable_dpi_awareness():
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        config.ensure_dirs()
+        self.cfg = config.load()
+        self.state = "idle"  # idle | loading | running | stopping
+        self.engine = None
+        self.engine_desc = "Pronto"
+        self.audio = AudioSource()
+        self.segmenter = None
+        self.queue = None
+        self.ui_q = queue.Queue()
+        self.worker = None
+        self.active_stop = None
+        self.devices = []
+        self.device_index = None
+        self.transcript = []
+        self.session_path = None
+        self.session_start = 0.0
+        self.prompt_tail = ""
+        self.level = 0.0
+        self.dropped = 0
+        self.latencies = deque(maxlen=12)
+
+        self.title("noScribe Live")
+        self.geometry("780x600")
+        self.minsize(640, 460)
+        self.configure(bg="#eef0f3")
+        self._build_ui()
+        self._refresh_devices(initial=True)
+        self._init_engine_choices()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(100, self._pump_ui)
+
+    # ---------- UI ----------
+
+    def _build_ui(self):
+        style = ttk.Style(self)
+        try:
+            style.theme_use("vista")
+        except tk.TclError:
+            pass
+        style.configure("Hint.TLabel", foreground="#6b7280", font=("Segoe UI", 8))
+        style.configure("Status.TLabel", foreground="#4b5563", font=("Segoe UI", 8))
+        style.configure("Title.TLabel", font=("Segoe UI", 12, "bold"))
+        style.configure("Sub.TLabel", foreground="#6b7280", font=("Segoe UI", 8))
+
+        header = ttk.Frame(self)
+        header.pack(fill="x", padx=14, pady=(12, 2))
+        ttk.Label(header, text="noScribe Live", style="Title.TLabel").pack(side="left")
+        ttk.Label(header, text="  trascrizione in tempo reale · motore noScribe (Whisper)",
+                  style="Sub.TLabel").pack(side="left", pady=(6, 0))
+        self.on_top_var = tk.BooleanVar(value=bool(self.cfg.get("always_on_top")))
+        ttk.Checkbutton(header, text="In primo piano", variable=self.on_top_var,
+                        command=self._toggle_topmost).pack(side="right")
+        if self.on_top_var.get():
+            self.attributes("-topmost", True)
+
+        controls = ttk.Frame(self)
+        controls.pack(fill="x", padx=14, pady=(6, 0))
+
+        row1 = ttk.Frame(controls)
+        row1.pack(fill="x")
+        ttk.Label(row1, text="Sorgente").pack(side="left")
+        self.dev_combo = ttk.Combobox(row1, state="readonly", width=52)
+        self.dev_combo.pack(side="left", padx=(6, 6), fill="x", expand=True)
+        self.dev_combo.bind("<<ComboboxSelected>>", self._on_device_selected)
+        self.btn_refresh = ttk.Button(row1, text="Ricarica", width=9, command=self._refresh_devices)
+        self.btn_refresh.pack(side="left")
+
+        row2 = ttk.Frame(controls)
+        row2.pack(fill="x", pady=(6, 0))
+        ttk.Label(row2, text="Modello").pack(side="left")
+        self.model_combo = ttk.Combobox(row2, state="readonly", width=10, values=MODELS)
+        self.model_combo.pack(side="left", padx=(6, 14))
+        self.model_combo.bind("<<ComboboxSelected>>", self._on_model_selected)
+
+        ttk.Label(row2, text="Lingua").pack(side="left")
+        self.lang_combo = ttk.Combobox(row2, state="readonly", width=11,
+                                       values=[label for label, _ in LANGUAGES])
+        self.lang_combo.pack(side="left", padx=(6, 14))
+        self.lang_combo.bind("<<ComboboxSelected>>", self._on_language_selected)
+
+        ttk.Label(row2, text="Motore").pack(side="left")
+        self.compute_var = tk.StringVar(value="cpu")
+        self.rb_cpu = ttk.Radiobutton(row2, text="CPU", value="cpu", variable=self.compute_var,
+                                      command=self._on_compute_changed)
+        self.rb_cpu.pack(side="left", padx=(8, 0))
+        self.rb_gpu = ttk.Radiobutton(row2, text="GPU", value="gpu", variable=self.compute_var,
+                                      command=self._on_compute_changed)
+        self.rb_gpu.pack(side="left", padx=(6, 6))
+        self.gpu_info_var = tk.StringVar(value="")
+        ttk.Label(row2, textvariable=self.gpu_info_var, style="Hint.TLabel").pack(side="left")
+
+        actions = ttk.Frame(controls)
+        actions.pack(fill="x", pady=(10, 0))
+        self.btn_toggle = tk.Button(
+            actions, text="Avvia", command=self._toggle, bg="#1a73e8", fg="white",
+            activebackground="#1667d6", activeforeground="white", relief="flat", bd=0,
+            padx=22, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
+        )
+        self.btn_toggle.pack(side="left")
+        self.btn_copy = ttk.Button(actions, text="Copia", width=8, command=self._copy)
+        self.btn_copy.pack(side="left", padx=(8, 0))
+        self.btn_save = ttk.Button(actions, text="Salva", width=8, command=self._save)
+        self.btn_save.pack(side="left", padx=(6, 12))
+
+        self.meter = tk.Canvas(actions, width=140, height=8, bg="#dfe3e8",
+                               highlightthickness=0, bd=0)
+        self.meter.pack(side="left", pady=(6, 0))
+        self.meter_bar = self.meter.create_rectangle(0, 0, 0, 8, fill="#34a853", width=0)
+
+        self.status_var = tk.StringVar(value="Pronto")
+        ttk.Label(actions, textvariable=self.status_var, style="Status.TLabel").pack(
+            side="left", padx=(12, 0))
+
+        self.hint_var = tk.StringVar(value="")
+        ttk.Label(self, textvariable=self.hint_var, style="Hint.TLabel").pack(
+            fill="x", padx=16, pady=(6, 0))
+
+        ttk.Separator(self).pack(fill="x", padx=14, pady=(8, 0))
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=14, pady=(6, 0))
+        scroll = ttk.Scrollbar(body, orient="vertical")
+        self.text = tk.Text(body, wrap="word", state="disabled", font=("Consolas", 10),
+                            relief="flat", bd=0, padx=10, pady=8, bg="#ffffff",
+                            fg="#202124", insertwidth=0, yscrollcommand=scroll.set,
+                            selectbackground="#cfe3ff")
+        scroll.configure(command=self.text.yview)
+        scroll.pack(side="right", fill="y")
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.tag_configure("ts", foreground="#7a8494")
+        self.text.tag_configure("warn", foreground="#b45309")
+        self.text.tag_configure("err", foreground="#b91c1c")
+        self.text.tag_configure("meta", foreground="#7a8494", font=("Consolas", 9, "italic"))
+
+        statusbar = ttk.Frame(self)
+        statusbar.pack(fill="x", padx=14, pady=(4, 8))
+        self.engine_lbl = tk.StringVar(value="Pronto · CPU")
+        ttk.Label(statusbar, textvariable=self.engine_lbl, style="Status.TLabel").pack(side="left")
+        self.session_lbl = tk.StringVar(value="")
+        ttk.Label(statusbar, textvariable=self.session_lbl, style="Status.TLabel").pack(side="right")
+
+        self._input_widgets = [
+            self.dev_combo, self.btn_refresh, self.model_combo,
+            self.lang_combo, self.rb_cpu, self.rb_gpu,
+        ]
+
+    def _refresh_devices(self, initial=False):
+        try:
+            self.devices = list_input_devices()
+        except Exception as exc:
+            log.exception("enumerazione dispositivi fallita")
+            self.devices = []
+            self.status_var.set("Errore audio: %s" % exc)
+        names = ["%s — %s" % (d["name"], d["api"]) for d in self.devices]
+        self.dev_combo["values"] = names
+        if not names:
+            self.dev_combo.set("")
+            self.device_index = None
+            self.hint_var.set(
+                "Nessuna periferica di input rilevata: attiva la virtual cable (es. VB-Audio CABLE) e premi Ricarica."
+            )
+            return
+        positions = {d["index"]: pos for pos, d in enumerate(self.devices)}
+        saved = self.cfg.get("device_index")
+        index = saved if saved in positions else guess_device(self.devices)
+        self.device_index = index
+        self.dev_combo.current(positions[index])
+        self._on_device_selected()
+        if initial:
+            log.info("device auto-selezionato: %s", names[positions[index]])
+
+    def _on_device_selected(self, _event=None):
+        pos = self.dev_combo.current()
+        if pos < 0 or pos >= len(self.devices):
+            return
+        dev = self.devices[pos]
+        self.device_index = dev["index"]
+        self.cfg["device_index"] = dev["index"]
+        config.save(self.cfg)
+        name = dev["name"].lower()
+        if any(h in name for h in ("cable", "vb-audio", "voicemeeter", "virtual", "mix")):
+            self.hint_var.set(
+                "Periferica virtuale selezionata — è la stessa che usa ShareX per registrare l'audio di sistema."
+            )
+        else:
+            self.hint_var.set(
+                "Suggerimento: per l'audio di sistema usa la virtual cable (es. «CABLE Output» di VB-Audio), la stessa usata da ShareX."
+            )
+
+    def _init_engine_choices(self):
+        labels = [label for label, _ in LANGUAGES]
+        codes = [code for _, code in LANGUAGES]
+        code = self.cfg.get("language") or "auto"
+        self.lang_combo.current(codes.index(code) if code in codes else 0)
+
+        cuda = engine_mod.cuda_device_count()
+        self.cuda_count = cuda
+        self.gpu_vram = engine_mod.gpu_memory_mb() if cuda else 0
+        pref = self.cfg.get("compute")
+        if pref not in ("cpu", "gpu"):
+            pref = "auto"
+        if cuda > 0:
+            self.gpu_name = engine_mod.gpu_name()
+            info = self.gpu_name
+            if self.gpu_vram:
+                info += " · %.1f GB" % (self.gpu_vram / 1024.0)
+            self.gpu_info_var.set(info)
+            self.rb_gpu.configure(state="normal")
+            self.compute_var.set("cpu" if pref == "cpu" else "gpu")
+        else:
+            self.gpu_name = None
+            self.gpu_info_var.set("non rilevata")
+            self.rb_gpu.configure(state="disabled")
+            self.compute_var.set("cpu")
+            if pref == "gpu":
+                # GPU chosen on another machine: remember it, use CPU here
+                self.cfg["compute"] = "gpu"
+
+        model = self.cfg.get("model")
+        if model not in MODELS:
+            model = engine_mod.recommended_model(
+                cuda, self.gpu_vram, engine_mod.physical_cores(), engine_mod.total_ram_gb()
+            )
+        self.model_combo.set(model)
+        self._update_engine_label()
+
+    def _on_model_selected(self, _event=None):
+        self.cfg["model"] = self.model_combo.get()
+        config.save(self.cfg)
+
+    def _on_language_selected(self, _event=None):
+        pos = self.lang_combo.current()
+        if 0 <= pos < len(LANGUAGES):
+            self.cfg["language"] = LANGUAGES[pos][1]
+            config.save(self.cfg)
+
+    def _on_compute_changed(self):
+        if self.compute_var.get() == "gpu" and not self.cuda_count:
+            self.compute_var.set("cpu")
+            return
+        self.cfg["compute"] = self.compute_var.get()
+        config.save(self.cfg)
+        self._update_engine_label()
+
+    def _update_engine_label(self):
+        if self.engine_desc == "Pronto":
+            where = "GPU" if self.compute_var.get() == "gpu" else "CPU"
+            self.engine_lbl.set("Pronto · " + where)
+        else:
+            self.engine_lbl.set(self.engine_desc)
+
+    def _toggle_topmost(self):
+        value = bool(self.on_top_var.get())
+        self.attributes("-topmost", value)
+        self.cfg["always_on_top"] = value
+        config.save(self.cfg)
+
+    # ---------- session ----------
+
+    def _toggle(self):
+        if self.state == "idle":
+            self._start()
+        elif self.state == "running":
+            self._stop()
+
+    def _start(self):
+        if self.device_index is None:
+            messagebox.showerror(
+                "Nessun dispositivo",
+                "Nessuna periferica audio di input disponibile.\n\n"
+                "Attiva la virtual cable (es. VB-Audio CABLE) e premi «Ricarica».",
+                parent=self,
+            )
+            return
+        if self.state != "idle":
+            return
+        self.state = "loading"
+        self._set_inputs_enabled(False)
+        self.btn_toggle.configure(text="Carico…", state="disabled", bg="#93b4ea")
+        model = self.model_combo.get()
+        self.status_var.set("Carico modello %s…" % model)
+        self.stop_event = threading.Event()
+        self.active_stop = self.stop_event
+        device = "cuda" if self.compute_var.get() == "gpu" else "cpu"
+        threading.Thread(
+            target=self._start_worker, args=(self.stop_event, device, model), daemon=True
+        ).start()
+
+    def _start_worker(self, stop_event, device, model):
+        try:
+            eng = engine_mod.Engine(model, device)
+        except Exception as exc:
+            if device == "cuda":
+                log.exception("init GPU fallita, provo CPU")
+                self.ui_q.put(("warn", "GPU non disponibile — passo alla CPU"))
+                try:
+                    eng = engine_mod.Engine(model, "cpu")
+                except Exception as exc2:
+                    self.ui_q.put(("failed", str(exc2)))
+                    return
+            else:
+                self.ui_q.put(("failed", str(exc)))
+                return
+
+        session_queue = queue.Queue(maxsize=16)
+        self.engine = eng
+        self.queue = session_queue
+        self.segmenter = Segmenter(lambda audio, ts: self._enqueue(session_queue, audio, ts))
+        self.session_start = time.time()
+        self.session_path = os.path.join(
+            config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S.txt")
+        )
+        self.prompt_tail = ""
+        self.dropped = 0
+        self.latencies.clear()
+        self._write_session_header(eng)
+        try:
+            self.audio.start(self.device_index, self._on_audio)
+        except Exception as exc:
+            log.exception("avvio audio fallito")
+            self.ui_q.put(("failed", str(exc)))
+            return
+        self.worker = threading.Thread(
+            target=self._worker, args=(session_queue, stop_event, eng), daemon=True
+        )
+        self.worker.start()
+        self.ui_q.put(("started", eng.describe()))
+
+    def _worker(self, session_queue, stop_event, eng):
+        while True:
+            try:
+                audio, end_ts = session_queue.get(timeout=0.15)
+            except queue.Empty:
+                if stop_event.is_set():
+                    break
+                continue
+            if len(audio) < 8000:
+                continue
+            started = time.time()
+            try:
+                text = eng.transcribe(audio, language=self.cfg.get("language"), prompt=self.prompt_tail)
+            except Exception as exc:
+                log.exception("errore di trascrizione")
+                self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
+                continue
+            elapsed = time.time() - started
+            text = self._clean_text(text, len(audio) / 16000.0)
+            if not text:
+                continue
+            self.prompt_tail = (self.prompt_tail + " " + text)[-200:]
+            self.ui_q.put(("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0))
+
+    def _stop(self):
+        if self.state != "running":
+            return
+        self.state = "stopping"
+        if self.active_stop is not None:
+            self.active_stop.set()
+        self.audio.stop()
+        if self.segmenter is not None:
+            self.segmenter.flush()
+            self.segmenter = None
+        self.state = "idle"
+        self._set_inputs_enabled(True)
+        self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
+        self.status_var.set("Fermato")
+        self.session_lbl.set("")
+
+    def _enqueue(self, session_queue, audio, end_ts):
+        try:
+            session_queue.put_nowait((audio, end_ts))
+        except queue.Full:
+            self.dropped += 1
+
+    def _on_audio(self, block):
+        self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
+        seg = self.segmenter
+        if seg is not None:
+            seg.push(block, time.time() - self.session_start)
+
+    def _clean_text(self, text, duration):
+        text = re.sub(r"\s+", " ", text or "").strip()
+        if len(text) < 2 or not re.search(r"\w", text):
+            return ""
+        if duration < 30 and any(marker in text.lower() for marker in JUNK_MARKERS):
+            return ""
+        return text
+
+    def _fmt_ts(self, seconds):
+        seconds = max(0, int(seconds))
+        if seconds >= 3600:
+            return time.strftime("%H:%M:%S", time.gmtime(seconds))
+        return "%02d:%02d" % (seconds // 60, seconds % 60)
+
+    # ---------- transcript ----------
+
+    def _insert(self, ts, text, tag="body"):
+        self.text.configure(state="normal")
+        if ts is not None:
+            self.text.insert("end", "%s  " % ts, ("ts",))
+        self.text.insert("end", text + "\n", (tag,))
+        self.text.see("end")
+        self.text.configure(state="disabled")
+
+    def _write_session_header(self, eng):
+        try:
+            dev_name = next(
+                (d["name"] for d in self.devices if d["index"] == self.device_index), "?"
+            )
+            lang = self.cfg.get("language") or "auto"
+            with open(self.session_path, "w", encoding="utf-8") as fh:
+                fh.write("noScribe Live — sessione %s\n" % time.strftime("%Y-%m-%d %H:%M"))
+                fh.write("Motore: %s\n" % eng.describe())
+                fh.write("Lingua: %s\n" % lang)
+                fh.write("Sorgente: %s\n\n" % dev_name)
+        except OSError:
+            log.exception("impossibile scrivere il file sessione")
+
+    def _append_session(self, line):
+        if not self.session_path:
+            return
+        try:
+            with open(self.session_path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+
+    def _copy(self):
+        if not self.transcript:
+            self.status_var.set("Niente da copiare")
+            return
+        content = "\n".join("%s  %s" % (ts, text) for ts, text in self.transcript)
+        self.clipboard_clear()
+        self.clipboard_append(content)
+        self.status_var.set("Trascrizione copiata")
+
+    def _save(self):
+        if not self.transcript:
+            self.status_var.set("Niente da salvare")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            initialdir=config.TRANSCRIPTS_DIR,
+            initialfile="trascrizione-%s.txt" % time.strftime("%Y%m%d-%H%M%S"),
+            defaultextension=".txt",
+            filetypes=[("Testo", "*.txt"), ("Tutti i file", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("noScribe Live — %s\n\n" % time.strftime("%Y-%m-%d %H:%M"))
+                for ts, text in self.transcript:
+                    fh.write("%s  %s\n" % (ts, text))
+            self.status_var.set("Salvato: %s" % os.path.basename(path))
+        except OSError as exc:
+            messagebox.showerror("Errore", "Salvataggio non riuscito:\n%s" % exc, parent=self)
+
+    # ---------- loop ----------
+
+    def _pump_ui(self):
+        try:
+            while True:
+                self._handle_ui_msg(self.ui_q.get_nowait())
+        except queue.Empty:
+            pass
+
+        self._draw_level()
+        if self.state == "running":
+            pending = self.queue.qsize() if self.queue else 0
+            extra = " · %d saltati" % self.dropped if self.dropped else ""
+            self.status_var.set("● In ascolto · coda %d%s" % (pending, extra))
+        self.after(100, self._pump_ui)
+
+    def _handle_ui_msg(self, msg):
+        kind = msg[0]
+        if kind == "started":
+            self.state = "running"
+            self.engine_desc = msg[1]
+            self.btn_toggle.configure(text="Ferma", state="normal", bg="#1a73e8")
+            self._set_inputs_enabled(False)
+            self.status_var.set("● In ascolto")
+            self._update_engine_label()
+            self.session_lbl.set(os.path.basename(self.session_path or ""))
+            log.info("sessione avviata (%s)", self.engine_desc)
+        elif kind == "failed":
+            self.state = "idle"
+            self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
+            self._set_inputs_enabled(True)
+            self.status_var.set("Errore")
+            self._insert(None, "Avvio non riuscito: %s" % msg[1], "err")
+            log.error("avvio non riuscito: %s", msg[1])
+            messagebox.showerror("Errore", "Avvio non riuscito:\n%s" % msg[1], parent=self)
+        elif kind == "warn":
+            self._insert(None, msg[1], "warn")
+            self.status_var.set(msg[1])
+        elif kind == "error":
+            self._insert(None, msg[1], "err")
+            self.status_var.set(msg[1])
+        elif kind == "line":
+            _, ts, text, elapsed, duration = msg
+            self._insert(ts, text)
+            self.transcript.append((ts, text))
+            self._append_session("%s  %s" % (ts, text))
+            self.latencies.append(elapsed)
+            self.engine_lbl.set(
+                "%s · ultimo %.1fs / %.1fs audio" % (self.engine_desc, elapsed, duration)
+            )
+
+    def _draw_level(self):
+        norm = min(1.0, math.sqrt(max(self.level, 0.0) / 0.08))
+        width = norm * 140.0
+        self.meter.coords(self.meter_bar, 0, 0, width, 8)
+        if norm > 0.85:
+            color = "#ea4335"
+        elif norm > 0.6:
+            color = "#fbbc04"
+        else:
+            color = "#34a853"
+        self.meter.itemconfigure(self.meter_bar, fill=color)
+
+    def _set_inputs_enabled(self, enabled):
+        for widget in self._input_widgets:
+            if isinstance(widget, ttk.Combobox):
+                widget.configure(state="readonly" if enabled else "disabled")
+            elif widget is self.rb_gpu and not self.cuda_count:
+                widget.configure(state="disabled")
+            else:
+                widget.configure(state="normal" if enabled else "disabled")
+
+    def _on_close(self):
+        try:
+            if self.active_stop is not None:
+                self.active_stop.set()
+            self.audio.stop()
+        finally:
+            config.save(self.cfg)
+            self.destroy()
+
+
+def main():
+    setup_logging()
+    enable_dpi_awareness()
+    app = App()
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        import traceback
+
+        try:
+            config.ensure_dirs()
+            with open(os.path.join(config.LOGS_DIR, "crash.log"), "a", encoding="utf-8") as fh:
+                fh.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+                fh.write(traceback.format_exc() + "\n")
+        except Exception:
+            pass
+        raise
