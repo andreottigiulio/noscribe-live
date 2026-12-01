@@ -116,7 +116,7 @@ function Invoke-Build {
     Write-Host ""
     Write-Host "Build completata: $zip ($size)"
     if (-not $Full) {
-        Write-Host "  Pacchetto sorgenti: sul PC di destinazione esegui setup.cmd."
+        Write-Host "  Pacchetto sorgenti: sul PC di destinazione avvia start.cmd (setup al primo avvio)."
     } else {
         Write-Host "  Pacchetto autonomo: runtime e modelli inclusi."
     }

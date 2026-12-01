@@ -189,6 +189,7 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - Pannello Video: ffmpeg statico GPL (BtbN) scaricato su richiesta (~173 MB solo `ffmpeg.exe`); il primo download non ha ripresa/checksum (ritenta da zero in caso di errore).
 - VC++: il controllo è per presenza dei file in `System32` (non versione); se manca anche un solo file si copia il set portabile completo (versione coerente 14.44).
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
+- `integration.py` è sensibile ai tempi del feeder finto: occasionalmente una sessione può risultare vuota/corta per scheduling; rilanciare il test (le esecuzioni buone stampano "integration OK").
 
 ## Prossimi passi suggeriti
 
