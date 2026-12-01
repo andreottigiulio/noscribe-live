@@ -178,7 +178,7 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto; `parse_time` (secondi, `MM:SS`, `HH:MM:SS.mmm`, virgola, segno, input invalidi → `ValueError`); offset positivo/negativo, clamp a 0, cue scartati
 - `devtest/ffmpeg_test.py` → `build_command` burn/soft (mov_text MP4, srt MKV), `parse_progress`, estrazione zip (solo `ffmpeg.exe`+DLL, niente ffprobe), zip-slip rifiutato, remove; `ffmpeg.render` reale: download BtbN 173 MB in 17 s, video lavfi 3 s → burn-in OK (progresso "velocità 18.7x") e traccia soft OK
 - `devtest/hf_download_test.py` → fallback symlink: con `os.symlink` forzato a `OSError 1314`, il file viene copiato (blob conservato) o spostato (`new_blob`), patch attiva nel modulo hub
-- **clone pulito** (`git clone` + `build.cmd -Model tiny`, senza runtime/modelli): setup scarica Python 3.12, dipendenze e modello tiny (6 file, fallback symlink usato) → `Importazione` ctranslate2/faster-whisper OK, trascrizione jfk.wav OK (`en`, testo corretto), `dist\noscribe-live-*.zip` (635 KB) creato → "Build completata"
+- **clone pulito** (`git clone` + `build.cmd -Model tiny`, senza runtime/modelli): setup scarica Python 3.12, dipendenze e modello tiny (6 file, fallback symlink usato) → import ctranslate2/faster-whisper OK, trascrizione jfk.wav OK (`en`, testo corretto), `dist\noscribe-live-*.zip` (635 KB) creato → "Build completata"
 - `setup.ps1`/`build.ps1` → parsing PowerShell OK dopo le modifiche (VC++ check, `-Ffmpeg`, `-Model`, vendor)
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
@@ -217,7 +217,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `52c62ab` (fallback symlink HF, setup con controllo errori, docs).
+Ultimo commit pubblicato: `cd01b0d` (release v1.0.0 nei docs; fix symlink HF in `302b6a7`).
 Release **v1.0.0**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
 con asset `noscribe-live-20261201-1856.zip` (636 KB, bootstrap al primo avvio).
 
