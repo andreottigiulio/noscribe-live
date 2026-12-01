@@ -30,6 +30,7 @@ ffmpeg portatile scaricato su richiesta (burn-in o traccia soft).
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
+| `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
 | `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale/ffmpeg |
 | `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg) |
 | `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo |
@@ -148,6 +149,11 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - **Line endings**: `.gitattributes` forza CRLF per `.cmd`/`.ps1` e LF per `.py`/`.md`,
   così il clone su altri PC produce script eseguibili senza sorprese.
 - **ffmpeg**: non è nel pacchetto; download on demand (pannello o `setup.cmd -Ffmpeg`).
+- **Symlink HF**: su Windows senza privilegio symlink (o senza Developer Mode) `huggingface_hub`
+  può fallire con `WinError 1314`; `app/hf_download.py` sostituisce `_create_symlink` con
+  copia/spostamento dei blob (importato da `translate.py` e dai comandi di `setup.ps1`), così
+  clone/build e download dalla UI funzionano ovunque. `setup.ps1` controlla `$LASTEXITCODE`
+  dopo pip e ogni download: un errore ora interrompe il setup invece di stampare "completato".
 
 ## Build e clean
 
@@ -169,6 +175,8 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso
 - `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto; `parse_time` (secondi, `MM:SS`, `HH:MM:SS.mmm`, virgola, segno, input invalidi → `ValueError`); offset positivo/negativo, clamp a 0, cue scartati
 - `devtest/ffmpeg_test.py` → `build_command` burn/soft (mov_text MP4, srt MKV), `parse_progress`, estrazione zip (solo `ffmpeg.exe`+DLL, niente ffprobe), zip-slip rifiutato, remove; `ffmpeg.render` reale: download BtbN 173 MB in 17 s, video lavfi 3 s → burn-in OK (progresso "velocità 18.7x") e traccia soft OK
+- `devtest/hf_download_test.py` → fallback symlink: con `os.symlink` forzato a `OSError 1314`, il file viene copiato (blob conservato) o spostato (`new_blob`), patch attiva nel modulo hub
+- **clone pulito** (`git clone` + `build.cmd -Model tiny`, senza runtime/modelli): setup scarica Python 3.12, dipendenze e modello tiny (6 file, fallback symlink usato) → `Importazione` ctranslate2/faster-whisper OK, trascrizione jfk.wav OK (`en`, testo corretto), `dist\noscribe-live-*.zip` (635 KB) creato → "Build completata"
 - `setup.ps1`/`build.ps1` → parsing PowerShell OK dopo le modifiche (VC++ check, `-Ffmpeg`, `-Model`, vendor)
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
@@ -225,3 +233,4 @@ Ultimo commit pubblicato: `2ef47ed` (handoff aggiornato; funzionalità export/of
 - 2026-12-01: offset di sincronizzazione nell'export (dialog `HH:MM:SS.mmm`, anche `MM:SS`/secondi/negativo, persistito); README con burn-in e traccia soft ffmpeg (`mov_text`/`srt`).
 - 2026-12-01: distribuibilità: `start.cmd`/`start-debug.cmd`/`diagnostica.cmd` eseguono il setup al primo avvio; `setup.ps1` controlla prima il VC++ di sistema e usa `vendor\vcredist` solo se serve; `.gitattributes`; `build.ps1 -Model`; zip con `vendor/`; release GitHub con pacchetto leggero.
 - 2026-12-01: pannello **Video…**: `app/ffmpeg.py` (download portatile BtbN, burn-in/soft, progresso, zip-slip guard), UI con thread e stati, `setup.cmd -Ffmpeg`, diagnostica ffmpeg, test unitari e render reale.
+- 2026-12-01: fix distribuzione: `app/hf_download.py` (fallback copia/spostamento se i symlink non sono consentiti, WinError 1314) usato da UI e setup; `setup.ps1` verifica `$LASTEXITCODE` dopo pip e download; test `hf_download_test.py`.

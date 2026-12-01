@@ -163,3 +163,6 @@ Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare G
   `setup.cmd -Ffmpeg` o un ffmpeg già nel PATH.
 - *Runtime VC++*: non serve installarlo, l'app usa copie portabili in `runtime\python` solo se
   il PC non ha già il runtime Microsoft (controllo automatico in `setup.ps1`).
+- *Download modelli fallito con "WinError 1314"*: Windows non consente i symlink della cache
+  Hugging Face; l'app usa già un fallback a copia, se l'errore resta elimina `models\` e
+  rilancia `setup.cmd` (o abilita la Modalità sviluppatore di Windows).
