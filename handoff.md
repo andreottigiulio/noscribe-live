@@ -162,7 +162,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `4c58345` (handoff con hash dell'export sincronizzato; funzionalità in `e6b24df`).
+Ultimo commit pubblicato: `fe2eeba` (handoff aggiornato; funzionalità export/offset in `e6b24df`).
 
 ## Cronologia modifiche
 
