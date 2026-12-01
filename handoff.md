@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 02:00
+Ultimo aggiornamento: 2026-12-02 00:46
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -21,6 +21,8 @@ su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili
 (burn-in o traccia soft).
 Release **v1.0.3** pubblicata su GitHub: zip leggero self-bootstrap con launcher
 (`noScribeLive.exe`), finestre sovrapposta/statistiche/tray e download wget/curl.
+Issue #1 (avvio audio) corretta: COM del loopback e fallback WASAPI/MME per l'input
+(vedi "Sorgenti audio"); in attesa di verifica su un PC con periferiche audio.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
@@ -39,7 +41,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
-| `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
+| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
@@ -54,7 +56,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -63,6 +65,10 @@ Due modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
 - `loopback`: audio di sistema via **WASAPI loopback** con la libreria `soundcard` (solo Windows),
   `loopback_index` = id WASAPI del dispositivo di riproduzione. Nessuna cable necessaria.
 Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resample a 16 kHz.
+`soundcard` inizializza COM solo sul thread di import: `_ensure_com()` (CoInitializeEx) viene
+chiamato prima di ogni uso su un thread diverso (enumerazione uscite, `get_microphone`).
+Per l'input, se il device selezionato è WDM-KS e PortAudio non riesce ad aprirlo
+(`WdmSyncIoctl`), `start()` riprova la stessa periferica per nome su WASAPI/MME.
 
 ## Traduzione (opzionale)
 
@@ -264,6 +270,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
+- `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
 - **ffmpeg download mock** → `download_ffmpeg` chiama l'helper URL BtbN e `_extract` installa solo `ffmpeg.exe`+DLL in `tools\ffmpeg`, zip temporaneo rimosso
 - **setup.ps1 Download-File** → parsing PowerShell OK; funzione estratta dall'AST ed eseguita: scarica il README (13.883 byte) via curl con fallback funzionante
 - **tray reale end-to-end** (demo script): toggle → icona creata, X → `withdrawn` con processo vivo, *Mostra* → `normal`, *Esci* → mainloop terminato e icona rimossa; screenshot UI con barra di stato e casella "Chiudi in tray" visibili
@@ -288,6 +295,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 - Su questa macchina 0 dispositivi audio: test audio solo via FakeSource/jfk.wav.
 - Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
+- Issue #1 ("ERRORE premendo il pulsante avvio", 2026-12-01): `0x800401f0` = COM non inizializzato
+  sul thread del loopback (`soundcard` inizializza COM solo all'import); `WdmSyncIoctl` = apertura
+  WDM-KS fallita. Corretto in `audio.py` (COM init + fallback WASAPI/MME); manca la verifica reale
+  su un PC con periferiche audio.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
   `app/tray.py`); se mancano l'opzione mostra un avviso e resta disattivata, il resto funziona.
@@ -359,3 +370,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: pubblicata release **v1.0.2** (`noscribe-live-20261202-0011.zip`, 649 KB) con overlay, statistiche e tray; launcher compilato (`noScribeLive.exe`); pubblicazione via REST API per crash di `gh`.
 - 2026-12-02: **download con wget**: `app/download.py` (wget `-c`/retry → curl.exe → urllib, progresso via polling), usato da `ffmpeg.download_ffmpeg`; stessa catena in `setup.ps1` (`Download-File`) per il runtime Python; test `download_test.py`, mock ffmpeg e verifica PowerShell; README/handoff aggiornati.
 - 2026-12-02: pubblicata release **v1.0.3** (`noscribe-live-20261202-0021.zip`, 652 KB) con download wget/curl e launcher; pubblicazione via REST API (gh in crash).
+- 2026-12-02: **fix issue #1 (avvio audio)**: `_ensure_com()` in `audio.py` prima di ogni chiamata a `soundcard` (loopback su thread worker: `0x800401f0`); `list_input_devices` preferisce WASAPI→MME ed esclude WDM-KS; `AudioSource.start` ripiega sulla stessa periferica per nome su WASAPI/MME quando PortAudio non apre il device WDM-KS (`WdmSyncIoctl`), errore finale con tutti i tentativi; test `audio_fallback_test.py`, README/handoff aggiornati.

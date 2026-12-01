@@ -232,6 +232,10 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   oppure passa a *Audio di sistema (loopback)*.
 - *Loopback senza uscite*: verifica che Windows abbia un dispositivo di riproduzione attivo
   (`diagnostica.cmd` mostra le uscite rilevate).
+- *«Avvio non riuscito» con errore audio* (WDM-KS / `0x800401f0`): la periferica può essere
+  esposta da più driver Windows; l'app riprova da sola su WASAPI/MME. Se l'errore resta,
+  scegli la voce **Windows WASAPI** nell'elenco, chiudi i programmi che usano il microfono
+  in esclusiva e premi **Ricarica**.
 - *GPU non rilevata*: aggiorna il driver NVIDIA e lancia `setup.cmd` (oppure `setup.cmd -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider

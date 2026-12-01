@@ -21,8 +21,20 @@ VIRTUAL_HINTS = (
 )
 
 
+def _ensure_com():
+    """soundcard/comtypes needs COM initialized on the calling thread."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+    except Exception:
+        pass
+
+
 def list_input_devices():
-    """Return WASAPI input devices when available, else every input device."""
+    """Return WASAPI input devices when available, else MME, else non-WDM-KS."""
     hostapis = sd.query_hostapis()
     devices = []
     for idx, dev in enumerate(sd.query_devices()):
@@ -38,7 +50,13 @@ def list_input_devices():
             }
         )
     wasapi = [d for d in devices if "wasapi" in d["api"].lower()]
-    return wasapi or devices
+    if wasapi:
+        return wasapi
+    mme = [d for d in devices if "mme" in d["api"].lower()]
+    if mme:
+        return mme
+    non_ks = [d for d in devices if "wdm-ks" not in d["api"].lower()]
+    return non_ks or devices
 
 
 def guess_device(devices):
@@ -59,6 +77,7 @@ def list_output_devices():
     """WASAPI render devices usable for loopback capture (Windows only)."""
     if os.name != "nt":
         return []
+    _ensure_com()
     try:
         import soundcard as sc
 
@@ -87,6 +106,7 @@ def list_output_devices():
 def default_output_index(devices):
     if not devices:
         return None
+    _ensure_com()
     indexes = {d["index"] for d in devices}
     try:
         import soundcard as sc
@@ -121,6 +141,15 @@ class AudioSource:
         self._loop_stop = None
         self._loop_thread = None
 
+    @staticmethod
+    def _same_device(name_a, name_b):
+        a = (name_a or "").strip().casefold()
+        b = (name_b or "").strip().casefold()
+        if not a or not b:
+            return False
+        # MME truncates names to 31 chars, so a prefix is the same device
+        return a == b or a.startswith(b) or b.startswith(a)
+
     def start(self, device_index, callback, blocksize=BLOCK, loopback=False):
         """callback receives float32 mono numpy blocks at 16 kHz.
 
@@ -141,13 +170,41 @@ class AudioSource:
                 block = _resample(block, self.sample_rate)
             callback(block)
 
-        native = int(sd.query_devices(device_index)["default_samplerate"] or SAMPLE_RATE)
-        attempts = list(dict.fromkeys([SAMPLE_RATE, native]))
+        info = sd.query_devices(device_index)
+        native = int(info.get("default_samplerate") or SAMPLE_RATE)
+        candidates = [(device_index, sr) for sr in dict.fromkeys([SAMPLE_RATE, native])]
+        # The same microphone is exposed by several host APIs; WDM-KS often
+        # fails to open (WdmSyncIoctl), so retry on WASAPI/MME by name.
+        try:
+            hostapis = sd.query_hostapis()
+            alternates = []
+            for idx, dev in enumerate(sd.query_devices()):
+                if idx == device_index or dev.get("max_input_channels", 0) < 1:
+                    continue
+                if not self._same_device(info.get("name"), dev.get("name")):
+                    continue
+                api = str(hostapis[dev["hostapi"]]["name"]).lower()
+                if "wasapi" in api:
+                    rank = 0
+                elif "mme" in api:
+                    rank = 1
+                elif "directsound" in api:
+                    rank = 2
+                else:
+                    rank = 3
+                alt_native = int(dev.get("default_samplerate") or SAMPLE_RATE)
+                for sr in dict.fromkeys([SAMPLE_RATE, alt_native]):
+                    alternates.append((rank, idx, sr))
+            alternates.sort()
+            candidates += [(idx, sr) for _rank, idx, sr in alternates]
+        except Exception:
+            pass
+
         errors = []
-        for sr in attempts:
+        for idx, sr in candidates:
             try:
                 stream = sd.InputStream(
-                    device=device_index,
+                    device=idx,
                     channels=1,
                     dtype="float32",
                     samplerate=sr,
@@ -158,10 +215,18 @@ class AudioSource:
                 stream.start()
                 self.stream = stream
                 self.sample_rate = int(stream.samplerate)
-                log.info("audio open: device=%s sr=%s", device_index, self.sample_rate)
+                if idx == device_index:
+                    log.info("audio open: device=%s sr=%s", idx, self.sample_rate)
+                else:
+                    log.info(
+                        "audio open: device=%s sr=%s (fallback dal dispositivo %s)",
+                        idx,
+                        self.sample_rate,
+                        device_index,
+                    )
                 return
             except Exception as exc:  # PortAudioError and friends
-                errors.append(f"{sr}: {exc}")
+                errors.append(f"dev {idx} @ {sr} Hz: {exc}")
                 self.stream = None
         raise RuntimeError("Impossibile aprire l'audio (" + " | ".join(errors) + ")")
 
@@ -173,6 +238,7 @@ class AudioSource:
         except ImportError as exc:
             raise RuntimeError("Libreria 'soundcard' mancante: esegui setup.cmd") from exc
 
+        _ensure_com()
         try:
             mic = sc.get_microphone(device_id, include_loopback=True)
         except Exception as exc:

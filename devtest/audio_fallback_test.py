@@ -1,0 +1,176 @@
+"""Simulated tests for input-device fallback and loopback error mapping."""
+import os
+import sys
+
+base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(base, "app"))
+
+import audio  # noqa: E402
+
+
+class FakeStream:
+    def __init__(self, device, samplerate, **kwargs):
+        self.device = device
+        self.samplerate = samplerate
+        self.started = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        pass
+
+    def close(self):
+        pass
+
+
+HOSTAPIS = [
+    {"name": "MME"},
+    {"name": "Windows WDM-KS"},
+    {"name": "Windows WASAPI"},
+]
+
+
+def make_devices():
+    return [
+        {"name": "Mic (USB)", "max_input_channels": 1,
+         "default_samplerate": 48000, "hostapi": 1},
+        {"name": "Mic (USB)", "max_input_channels": 1,
+         "default_samplerate": 44100, "hostapi": 0},
+        {"name": "Mic (USB)", "max_input_channels": 1,
+         "default_samplerate": 48000, "hostapi": 2},
+        {"name": "Speakers", "max_input_channels": 0,
+         "default_samplerate": 48000, "hostapi": 2},
+    ]
+
+
+class FakeSD:
+    def __init__(self, devices, failing=()):
+        self.devices = devices
+        self.failing = set(failing)
+        self.opened = []
+
+    def query_hostapis(self):
+        return HOSTAPIS
+
+    def query_devices(self, index=None):
+        if index is None:
+            return self.devices
+        return self.devices[index]
+
+    def InputStream(self, device=None, samplerate=None, **kwargs):
+        if device in self.failing:
+            raise RuntimeError(
+                "WdmSyncIoctl: DeviceIoControl GLE = 0x00000490"
+            )
+        self.opened.append((device, samplerate))
+        return FakeStream(device, samplerate)
+
+
+def with_fake_sd(fake, fn):
+    original = audio.sd
+    audio.sd = fake
+    try:
+        return fn()
+    finally:
+        audio.sd = original
+
+
+def test_listing_prefers_wasapi():
+    fake = FakeSD(make_devices())
+    devices = with_fake_sd(fake, audio.list_input_devices)
+    assert [d["index"] for d in devices] == [2], devices
+    print("OK list_input_devices preferisce WASAPI")
+
+
+def test_listing_falls_back_to_mme():
+    devices = make_devices()
+    devices[2]["max_input_channels"] = 0  # no WASAPI input
+    fake = FakeSD(devices)
+    listed = with_fake_sd(fake, audio.list_input_devices)
+    assert [d["index"] for d in listed] == [1], listed
+    assert "mme" in listed[0]["api"].lower()
+    print("OK list_input_devices evita WDM-KS e usa MME")
+
+
+def test_listing_last_resort_wdm_ks():
+    devices = [make_devices()[0]]
+    fake = FakeSD(devices)
+    listed = with_fake_sd(fake, audio.list_input_devices)
+    assert [d["index"] for d in listed] == [0], listed
+    print("OK list_input_devices ultima spiaggia WDM-KS")
+
+
+def test_start_retries_other_hostapi():
+    fake = FakeSD(make_devices(), failing=(0,))
+    src = audio.AudioSource()
+    with_fake_sd(fake, lambda: src.start(0, lambda block: None))
+    assert src.stream is not None
+    assert src.stream.device == 2, src.stream.device  # WASAPI preferred over MME
+    assert src.sample_rate == 16000
+    print("OK start ripiega su altro host API (device %s, %s Hz)"
+          % (src.stream.device, src.sample_rate))
+
+
+def test_start_raises_with_all_attempts():
+    fake = FakeSD(make_devices(), failing=(0, 1, 2))
+    src = audio.AudioSource()
+    try:
+        with_fake_sd(fake, lambda: src.start(0, lambda block: None))
+    except RuntimeError as exc:
+        msg = str(exc)
+        assert "dev 0 @" in msg and "dev 1 @" in msg, msg
+        assert "0x00000490" in msg, msg
+    else:
+        raise AssertionError("start doveva fallire")
+    assert src.stream is None
+    print("OK start segnala tutti i tentativi falliti")
+
+
+def test_same_device_truncation():
+    assert audio.AudioSource._same_device(
+        "CABLE Output (VB-Audio Virtual Cable)",
+        "CABLE Output (VB-Audio Virtual",
+    )
+    assert not audio.AudioSource._same_device("Mic (USB)", "Mic (Realtek)")
+    print("OK confronto nomi MME troncati")
+
+
+def test_loopback_maps_error_and_inits_com():
+    calls = []
+    original_ensure = audio._ensure_com
+    audio._ensure_com = lambda: calls.append("com")
+
+    class FakeSC:
+        @staticmethod
+        def get_microphone(device_id, include_loopback=False):
+            raise RuntimeError("Error 0x800401f0")
+
+    saved = sys.modules.get("soundcard")
+    sys.modules["soundcard"] = FakeSC
+    try:
+        try:
+            audio.AudioSource().start("out-1", lambda block: None, loopback=True)
+        except RuntimeError as exc:
+            assert "Uscita audio non disponibile" in str(exc), exc
+            assert "0x800401f0" in str(exc), exc
+        else:
+            raise AssertionError("loopback doveva fallire")
+    finally:
+        audio._ensure_com = original_ensure
+        if saved is None:
+            del sys.modules["soundcard"]
+        else:
+            sys.modules["soundcard"] = saved
+    assert calls == ["com"], calls
+    print("OK loopback: COM inizializzato prima di soundcard e errore chiaro")
+
+
+test_listing_prefers_wasapi()
+test_listing_falls_back_to_mme()
+test_listing_last_resort_wdm_ks()
+test_start_retries_other_hostapi()
+test_start_raises_with_all_attempts()
+test_same_device_truncation()
+test_loopback_maps_error_and_inits_com()
+print("audio fallback OK")
