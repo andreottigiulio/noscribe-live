@@ -151,7 +151,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `5862ab5` (handoff GPU; il prossimo commit include l'export).
+Ultimo commit pubblicato: `df52774` (export SRT/WebVTT/testo con tempi).
 
 ## Cronologia modifiche
 
