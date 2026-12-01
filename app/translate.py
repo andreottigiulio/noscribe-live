@@ -161,11 +161,17 @@ def _cpu_threads():
 
 
 class LocalTranslator:
-    """Offline translation with NLLB-200 distilled 600M (CTranslate2 int8, CPU)."""
+    """Offline translation with NLLB-200 distilled 600M (CTranslate2, CPU or GPU)."""
 
-    def __init__(self, target_lang):
+    GPU_COMPUTE_TYPES = ("int8_float16", "float16", "int8_float32", "float32")
+    CPU_COMPUTE_TYPES = ("int8", "float32")
+
+    def __init__(self, target_lang, device="cpu"):
         self.target_code = NLLB_TARGETS.get(target_lang, "eng_Latn")
         self._src = None
+        self.device = "cpu"
+        self.compute_type = None
+        self.engine = None
         try:
             model_path = local_model_path()
         except Exception as exc:
@@ -185,18 +191,42 @@ class LocalTranslator:
                 # its suggested fix crashes on Metaspace pre-tokenizers.
                 warnings.filterwarnings("ignore", message=".*incorrect regex pattern.*")
                 self.tokenizer = AutoTokenizer.from_pretrained(model_path)
-            self.engine = ctranslate2.Translator(
-                model_path,
-                device="cpu",
-                compute_type="int8",
-                intra_threads=_cpu_threads(),
-                inter_threads=1,
-            )
         except Exception as exc:
-            raise TranslationError("caricamento modello NLLB fallito: %s" % exc) from exc
+            raise TranslationError("tokenizer NLLB non caricabile: %s" % exc) from exc
+
+        if device == "cuda":
+            import engine as engine_mod
+
+            engine_mod.add_cuda_dll_dirs()
+        devices = ("cuda", "cpu") if device == "cuda" else ("cpu",)
+        last_error = None
+        for dev in devices:
+            candidates = self.GPU_COMPUTE_TYPES if dev == "cuda" else self.CPU_COMPUTE_TYPES
+            for compute_type in candidates:
+                try:
+                    self.engine = ctranslate2.Translator(
+                        model_path,
+                        device=dev,
+                        compute_type=compute_type,
+                        intra_threads=_cpu_threads(),
+                        inter_threads=1,
+                    )
+                except Exception as exc:
+                    last_error = exc
+                    log.warning("NLLB init failed (%s/%s): %s", dev, compute_type, exc)
+                    continue
+                self.device = dev
+                self.compute_type = compute_type
+                break
+            if self.engine is not None:
+                break
+        if self.engine is None:
+            raise TranslationError("caricamento modello NLLB fallito: %s" % last_error)
+        if device == "cuda" and self.device != "cuda":
+            log.warning("traduzione locale: GPU non utilizzabile, uso la CPU")
         log.info(
-            "local translator ready: %s -> %s (threads=%s)",
-            model_path, self.target_code, _cpu_threads(),
+            "local translator ready: %s -> %s (%s/%s, threads=%s)",
+            model_path, self.target_code, self.device, self.compute_type, _cpu_threads(),
         )
 
     def translate(self, text, src_lang=None):

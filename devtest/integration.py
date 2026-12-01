@@ -63,8 +63,9 @@ class FakeTranslator:
 
 
 class FakeLocalTranslator:
-    def __init__(self, target_lang):
+    def __init__(self, target_lang, device="cpu"):
         self.target = target_lang
+        self.device = device
 
     def translate(self, text, src_lang=None):
         return "LOCALE: " + text

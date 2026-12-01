@@ -28,4 +28,11 @@ out2 = translator.translate("Guten Morgen, wie geht es dir?", src_lang="de")
 print("DE->IT (%.2fs): %s" % (time.time() - t0, out2))
 assert out2, "traduzione DE vuota"
 
+# richiesta GPU: deve usarla se disponibile, altrimenti ripiegare su CPU
+t0 = time.time()
+gpu_try = tr.LocalTranslator("IT", device="cuda")
+print("device=cuda -> %s/%s (%.1fs)" % (gpu_try.device, gpu_try.compute_type, time.time() - t0))
+assert gpu_try.device in ("cuda", "cpu")
+assert gpu_try.translate("Good evening", src_lang="en")
+
 print("local translate OK")

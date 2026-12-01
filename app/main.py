@@ -551,6 +551,7 @@ class App(tk.Tk):
                 "label": label,
                 "target_label": target_label,
                 "key": os.environ.get("DEEPL_API_KEY") or self.cfg.get("deepl_api_key") or "",
+                "device": device,
             }
             if provider == "deepl" and not tr_cfg["key"]:
                 tr_cfg = None
@@ -584,7 +585,9 @@ class App(tk.Tk):
                 if tr_cfg["provider"] == "deepl":
                     translator = translate_mod.DeepLTranslator(tr_cfg["key"], tr_cfg["target"])
                 else:
-                    translator = translate_mod.LocalTranslator(tr_cfg["target"])
+                    translator = translate_mod.LocalTranslator(
+                        tr_cfg["target"], device=tr_cfg["device"]
+                    )
             except Exception as exc:
                 log.warning("traduzione non avviata: %s", exc)
                 self.ui_q.put(("warn", "Traduzione disattivata: %s" % exc))
@@ -600,11 +603,14 @@ class App(tk.Tk):
         self.prompt_tail = ""
         self.dropped = 0
         self.latencies.clear()
-        self._write_session_header(
-            eng,
-            tr_cfg["label"] if translator is not None else None,
-            tr_cfg["target_label"] if translator is not None else None,
-        )
+        label = None
+        target_label = None
+        if translator is not None:
+            label = tr_cfg["label"]
+            target_label = tr_cfg["target_label"]
+            if tr_cfg["provider"] == "local":
+                label += " · " + ("GPU" if translator.device == "cuda" else "CPU")
+        self._write_session_header(eng, label, target_label)
         try:
             self.audio.start(audio_index, self._on_audio, loopback=loopback)
         except Exception as exc:

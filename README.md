@@ -24,7 +24,9 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
      **WASAPI loopback** (solo Windows) — non serve installare la virtual cable.
      Viene usata l'uscita selezionata (di default quella predefinita di Windows).
 2. **Motore**: `CPU` o `GPU`. Se una GPU CUDA è utilizzabile viene scelta automaticamente;
-   altrimenti resta CPU (`int8` su CPU, `float16` su GPU).
+   altrimenti resta CPU (`int8` su CPU, `float16` su GPU). La scelta vale anche per il
+   motore di traduzione locale: su GPU usa `int8_float16`/`float16`, e se la GPU non è
+   utilizzabile ripiega da sola sulla CPU (in quel caso condivide la VRAM con Whisper).
 3. **Modello**: `tiny`, `base`, `small`, `medium`, `large-v3`, `large-v3-turbo`.
    Al primo avvio viene scelto in base all'hardware: `large-v3-turbo` su GPU con ≥4 GB di
    VRAM, `medium` su CPU con ≥8 core fisici e ≥7.5 GB di RAM, `small` altrimenti.
@@ -38,8 +40,9 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 
 La traduzione avviene frase per frase, usando la **lingua rilevata** da Whisper.
 
-- **Locale (NLLB)** — completamente offline: NLLB-200 distilled 600M in `int8` su CPU
-  (CTranslate2). Non usa la GPU, così non tocca la VRAM del motore Whisper. Il modello
+- **Locale (NLLB)** — completamente offline: NLLB-200 distilled 600M con CTranslate2.
+  Segue la scelta **Motore**: su CPU usa `int8`, su GPU `int8_float16`/`float16` (con
+  fallback automatico se la GPU non basta, es. VRAM occupata da Whisper). Il modello
   (~640 MB) si installa e si rimuove **direttamente dall'interfaccia** con il pulsante
   accanto al provider: `Scarica` quando manca, `Rimuovi` (con conferma) quando è presente;
   durante il download la dimensione scaricata appare in tempo reale. Su CPU vecchie costa

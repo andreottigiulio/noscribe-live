@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 19:05
+Ultimo aggiornamento: 2026-12-01 19:20
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -48,9 +48,13 @@ Lingua di destinazione `translate_target` (IT, EN-US, DE, FR, ES, PT-PT, NL, RU,
 La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restituisce
 `(testo, lingua)`); il traduttore è creato nel worker di avvio (non blocca la UI).
 
-- `local`: NLLB-200 distilled 600M CT2 int8 su **CPU** (non usa la GPU, nessun conflitto
-  VRAM con Whisper). Repo `JustFrederik/nllb-200-distilled-600M-ct2-int8` (tokenizer
-  incluso nel repo), `snapshot_download(cache_dir=MODELS_DIR)` → layout flat come i Whisper.
+- `local`: NLLB-200 distilled 600M con CTranslate2, **device = scelta Motore** (`cuda` se
+  GPU selezionata, altrimenti `cpu`). Compute type GPU: `int8_float16` → `float16` →
+  `int8_float32` → `float32`; CPU: `int8` → `float32`; se la GPU fallisce (driver/VRAM,
+  es. Whisper la occupa) ripiega automaticamente sulla CPU con un log; `translator.device`
+  riflette il device reale e l'header sessione mostra `Locale (NLLB) · CPU|GPU`.
+  Repo `JustFrederik/nllb-200-distilled-600M-ct2-int8` (tokenizer incluso nel repo),
+  `snapshot_download(cache_dir=MODELS_DIR)` → layout flat come i Whisper.
   **Installazione/rimozione dalla UI**: pulsante accanto al provider (`Scarica` se assente,
   `Rimuovi` se presente con conferma `askyesno`); download in thread con dimensione in
   tempo reale (da `local_model_size()`), messaggi `model_done`/`model_failed` su `ui_q`.
@@ -58,8 +62,8 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
   dir `models--JustFrederik--…` in layout flat e legacy `hub/`), `local_model_size()`.
   Pulsante disabilitato durante una sessione o un download. Se il modello non è in cache:
   `TranslationError` "modello NLLB non scaricato".
-  Misure su questa macchina (Q6600): load ~7 s, ~0,4–0,6 s per frase; download 15 s
-  (connessione locale), 647 MB su disco.
+  Misure su questa macchina (Q6600, CPU): load ~8 s, ~0,4–0,6 s per frase; download 15 s
+  (connessione locale), 647 MB su disco. Test GPU non possibile qui (nessun dispositivo CUDA).
   Licenza modello: **CC-BY-NC-4.0** (uso non commerciale).
 - `deepl`: POST `/v2/translate` form-urlencoded (stdlib urllib), endpoint free
   `api-free.deepl.com` se la chiave finisce con `:fx`, altrimenti pro. Chiave da
@@ -74,6 +78,8 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
 - CPU: `int8`, thread = core fisici (psutil), funziona anche senza AVX; AVX2/AVX512 usati se presenti.
 - Modello auto: GPU ≥4 GB VRAM → `large-v3-turbo`; GPU <4 GB VRAM o RAM <7.5 GB → `small`; CPU ≥8 core fisici → `medium`; altrimenti `small`.
 - `setup.ps1 -Model auto` replica la stessa scelta e predownloada il modello.
+- Traduzione locale (NLLB): segue la scelta Motore (CPU/GPU); su GPU usa i compute type
+  float16/int8 e ripiega sulla CPU se CUDA/VRAM non sono disponibili.
 - Preferenza CPU/GPU salvata in `config.json`; `auto` risolve a GPU quando disponibile.
 
 ## Build e clean
@@ -91,9 +97,9 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
 - `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti)
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
-- `devtest/local_translate_test.py` → NLLB reale: load 7,3s; EN→IT "Ciao, come stai oggi?" 0,39s; DE→IT 0,44s
+- `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
-- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header sessione corretto
+- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
@@ -138,3 +144,4 @@ Ultimo commit pubblicato: `44aa3ed` (installazione/rimozione modello locale dall
 - 2026-12-01: aggiunta sorgente "Audio di sistema (loopback)" via WASAPI (`soundcard`), con selettore in UI e diagnostica uscite.
 - 2026-12-01: traduzione opzionale: DeepL (v2 REST) e motore locale NLLB-200 CT2 int8; UI provider/lingua/chiave, `Engine.transcribe` restituisce la lingua rilevata, setup `-TranslateLocal`, requirements `transformers`/`sentencepiece`, test e README aggiornati.
 - 2026-12-01: modello locale installabile/rimovibile dalla UI (`Scarica`/`Rimuovi` con conferma, download in thread con dimensione live); funzioni `download_local_model`/`remove_local_model`/`local_model_size`, test `model_manage_test.py` e smoke UI aggiornati.
+- 2026-12-01: traduzione locale su CPU **o GPU** come la scelta Motore (compute `int8_float16`/`float16` su GPU, fallback automatico su CPU), header sessione con device reale, test di fallback GPU→CPU.
