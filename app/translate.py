@@ -1,0 +1,182 @@
+import json
+import logging
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import config
+
+log = logging.getLogger("translate")
+
+TIMEOUT = 8.0
+LOCAL_MODEL = "JustFrederik/nllb-200-distilled-600M-ct2-int8"
+
+# Target codes used by the UI -> NLLB-200 language tokens.
+NLLB_TARGETS = {
+    "IT": "ita_Latn",
+    "EN-US": "eng_Latn",
+    "EN": "eng_Latn",
+    "DE": "deu_Latn",
+    "FR": "fra_Latn",
+    "ES": "spa_Latn",
+    "PT-PT": "por_Latn",
+    "PT": "por_Latn",
+    "NL": "nld_Latn",
+    "RU": "rus_Cyrl",
+    "ZH": "zho_Hans",
+    "JA": "jpn_Jpan",
+}
+
+# Whisper detected language (ISO-639-1) -> NLLB source token.
+WHISPER_TO_NLLB = {
+    "it": "ita_Latn",
+    "en": "eng_Latn",
+    "de": "deu_Latn",
+    "fr": "fra_Latn",
+    "es": "spa_Latn",
+    "pt": "por_Latn",
+    "nl": "nld_Latn",
+    "ru": "rus_Cyrl",
+    "zh": "zho_Hans",
+    "ja": "jpn_Jpan",
+}
+
+
+class TranslationError(RuntimeError):
+    pass
+
+
+class DeepLTranslator:
+    """Minimal DeepL v2 client (stdlib only, free and pro endpoints)."""
+
+    def __init__(self, api_key, target_lang):
+        self.api_key = (api_key or "").strip()
+        self.target_lang = target_lang
+        if not self.api_key:
+            raise TranslationError("Chiave API DeepL mancante")
+        self.endpoint = (
+            "https://api-free.deepl.com"
+            if self.api_key.endswith(":fx")
+            else "https://api.deepl.com"
+        )
+
+    def translate(self, text, src_lang=None):
+        text = (text or "").strip()
+        if not text:
+            return ""
+        data = urllib.parse.urlencode(
+            {"auth_key": self.api_key, "text": text, "target_lang": self.target_lang}
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            self.endpoint + "/v2/translate",
+            data=data,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "noScribeLive/1.0",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403:
+                raise TranslationError("chiave API DeepL non valida") from exc
+            if exc.code == 456:
+                raise TranslationError("quota DeepL esaurita") from exc
+            raise TranslationError("HTTP %s da DeepL" % exc.code) from exc
+        except Exception as exc:
+            raise TranslationError("rete non disponibile: %s" % exc) from exc
+        try:
+            return payload["translations"][0]["text"].strip()
+        except (KeyError, IndexError, TypeError) as exc:
+            raise TranslationError("risposta DeepL inattesa") from exc
+
+
+def local_model_path():
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(
+        LOCAL_MODEL, cache_dir=config.MODELS_DIR, local_files_only=True
+    )
+
+
+def local_model_ready():
+    try:
+        local_model_path()
+        return True
+    except Exception:
+        return False
+
+
+def _cpu_threads():
+    try:
+        import psutil
+
+        n = psutil.cpu_count(logical=False)
+        if n:
+            return int(n)
+    except Exception:
+        pass
+    return max(1, (os.cpu_count() or 2) // 2)
+
+
+class LocalTranslator:
+    """Offline translation with NLLB-200 distilled 600M (CTranslate2 int8, CPU)."""
+
+    def __init__(self, target_lang):
+        self.target_code = NLLB_TARGETS.get(target_lang, "eng_Latn")
+        self._src = None
+        try:
+            model_path = local_model_path()
+        except Exception as exc:
+            raise TranslationError(
+                "modello NLLB non scaricato: esegui setup.cmd -TranslateLocal"
+            ) from exc
+        try:
+            import ctranslate2
+            from transformers import AutoTokenizer
+        except ImportError as exc:
+            raise TranslationError("librerie di traduzione locale mancanti: esegui setup.cmd") from exc
+        try:
+            import warnings
+
+            with warnings.catch_warnings():
+                # transformers 4.57 warns about a "Mistral regex" on the NLLB tokenizer;
+                # its suggested fix crashes on Metaspace pre-tokenizers.
+                warnings.filterwarnings("ignore", message=".*incorrect regex pattern.*")
+                self.tokenizer = AutoTokenizer.from_pretrained(model_path)
+            self.engine = ctranslate2.Translator(
+                model_path,
+                device="cpu",
+                compute_type="int8",
+                intra_threads=_cpu_threads(),
+                inter_threads=1,
+            )
+        except Exception as exc:
+            raise TranslationError("caricamento modello NLLB fallito: %s" % exc) from exc
+        log.info(
+            "local translator ready: %s -> %s (threads=%s)",
+            model_path, self.target_code, _cpu_threads(),
+        )
+
+    def translate(self, text, src_lang=None):
+        text = (text or "").strip()
+        if not text:
+            return ""
+        src = WHISPER_TO_NLLB.get((src_lang or "en").split("-")[0].lower(), "eng_Latn")
+        try:
+            if src != self._src:
+                self.tokenizer.src_lang = src
+                self._src = src
+            tokens = self.tokenizer.convert_ids_to_tokens(self.tokenizer.encode(text))
+            result = self.engine.translate_batch(
+                [tokens],
+                target_prefix=[[self.target_code]],
+                beam_size=2,
+                max_decoding_length=256,
+            )[0]
+            ids = self.tokenizer.convert_tokens_to_ids(result.hypotheses[0])
+            return self.tokenizer.decode(ids, skip_special_tokens=True).strip()
+        except Exception as exc:
+            raise TranslationError("traduzione locale fallita: %s" % exc) from exc

@@ -8,12 +8,13 @@ import threading
 import time
 import tkinter as tk
 from collections import deque
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import numpy as np
 
 import config
 import engine as engine_mod
+import translate as translate_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
 )
@@ -23,6 +24,23 @@ MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
 SOURCE_MODES = [
     ("Periferica di input", "device"),
     ("Audio di sistema (loopback)", "loopback"),
+]
+TRANSLATE_PROVIDERS = [
+    ("Nessuna", "none"),
+    ("Locale (NLLB)", "local"),
+    ("DeepL", "deepl"),
+]
+TRANSLATE_TARGETS = [
+    ("Italiano", "IT"),
+    ("English", "EN-US"),
+    ("Deutsch", "DE"),
+    ("Français", "FR"),
+    ("Español", "ES"),
+    ("Português", "PT-PT"),
+    ("Nederlands", "NL"),
+    ("Русский", "RU"),
+    ("中文", "ZH"),
+    ("日本語", "JA"),
 ]
 LANGUAGES = [
     ("Auto", "auto"),
@@ -173,6 +191,23 @@ class App(tk.Tk):
         self.gpu_info_var = tk.StringVar(value="")
         ttk.Label(row2, textvariable=self.gpu_info_var, style="Hint.TLabel").pack(side="left")
 
+        row3 = ttk.Frame(controls)
+        row3.pack(fill="x", pady=(6, 0))
+        ttk.Label(row3, text="Traduzione").pack(side="left")
+        self.trans_provider_combo = ttk.Combobox(
+            row3, state="readonly", width=9, values=[label for label, _ in TRANSLATE_PROVIDERS])
+        self.trans_provider_combo.pack(side="left", padx=(6, 4))
+        self.trans_provider_combo.bind("<<ComboboxSelected>>", self._on_translate_changed)
+        ttk.Label(row3, text="in").pack(side="left")
+        self.trans_target_combo = ttk.Combobox(
+            row3, state="readonly", width=10, values=[label for label, _ in TRANSLATE_TARGETS])
+        self.trans_target_combo.pack(side="left", padx=(6, 8))
+        self.trans_target_combo.bind("<<ComboboxSelected>>", self._on_translate_changed)
+        self.btn_key = ttk.Button(row3, text="Chiave API…", width=12, command=self._edit_api_key)
+        self.btn_key.pack(side="left")
+        self.trans_key_var = tk.StringVar(value="")
+        ttk.Label(row3, textvariable=self.trans_key_var, style="Hint.TLabel").pack(side="left", padx=(8, 0))
+
         actions = ttk.Frame(controls)
         actions.pack(fill="x", pady=(10, 0))
         self.btn_toggle = tk.Button(
@@ -215,6 +250,7 @@ class App(tk.Tk):
         self.text.tag_configure("warn", foreground="#b45309")
         self.text.tag_configure("err", foreground="#b91c1c")
         self.text.tag_configure("meta", foreground="#7a8494", font=("Consolas", 9, "italic"))
+        self.text.tag_configure("tr", foreground="#1a73e8", font=("Consolas", 10, "italic"))
 
         statusbar = ttk.Frame(self)
         statusbar.pack(fill="x", padx=14, pady=(4, 8))
@@ -223,9 +259,18 @@ class App(tk.Tk):
         self.session_lbl = tk.StringVar(value="")
         ttk.Label(statusbar, textvariable=self.session_lbl, style="Status.TLabel").pack(side="right")
 
+        provider = self.cfg.get("translate_provider") or "none"
+        pcodes = [code for _, code in TRANSLATE_PROVIDERS]
+        self.trans_provider_combo.current(pcodes.index(provider) if provider in pcodes else 0)
+        target = self.cfg.get("translate_target") or "IT"
+        tcodes = [code for _, code in TRANSLATE_TARGETS]
+        self.trans_target_combo.current(tcodes.index(target) if target in tcodes else 0)
+        self._update_key_label()
+
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.rb_cpu, self.rb_gpu,
+            self.trans_provider_combo, self.trans_target_combo, self.btn_key,
         ]
 
     def _refresh_devices(self, initial=False):
@@ -351,6 +396,44 @@ class App(tk.Tk):
         config.save(self.cfg)
         self._update_engine_label()
 
+    def _on_translate_changed(self, _event=None):
+        pos = self.trans_provider_combo.current()
+        self.cfg["translate_provider"] = (
+            TRANSLATE_PROVIDERS[pos][1] if 0 <= pos < len(TRANSLATE_PROVIDERS) else "none"
+        )
+        pos = self.trans_target_combo.current()
+        if 0 <= pos < len(TRANSLATE_TARGETS):
+            self.cfg["translate_target"] = TRANSLATE_TARGETS[pos][1]
+        config.save(self.cfg)
+        self._update_key_label()
+
+    def _update_key_label(self):
+        provider = self.cfg.get("translate_provider")
+        if provider == "deepl":
+            key = os.environ.get("DEEPL_API_KEY") or self.cfg.get("deepl_api_key") or ""
+            self.trans_key_var.set("chiave impostata" if key else "chiave mancante")
+            self.btn_key.configure(state="normal")
+        elif provider == "local":
+            ready = translate_mod.local_model_ready()
+            self.trans_key_var.set("modello pronto" if ready else "modello mancante (setup.cmd -TranslateLocal)")
+            self.btn_key.configure(state="disabled")
+        else:
+            self.trans_key_var.set("")
+            self.btn_key.configure(state="disabled")
+
+    def _edit_api_key(self):
+        key = simpledialog.askstring(
+            "DeepL API key",
+            "Inserisci la chiave API DeepL (le chiavi gratuite finiscono con :fx):",
+            parent=self,
+            show="*",
+        )
+        if key is None:
+            return
+        self.cfg["deepl_api_key"] = key.strip()
+        config.save(self.cfg)
+        self._update_key_label()
+
     def _update_engine_label(self):
         if self.engine_desc == "Pronto":
             where = "GPU" if self.compute_var.get() == "gpu" else "CPU"
@@ -392,13 +475,32 @@ class App(tk.Tk):
         self.stop_event = threading.Event()
         self.active_stop = self.stop_event
         device = "cuda" if self.compute_var.get() == "gpu" else "cpu"
+        tr_cfg = None
+        provider = self.cfg.get("translate_provider")
+        if provider in ("deepl", "local"):
+            target_code = self.cfg.get("translate_target") or "IT"
+            target_label = dict((code, label) for label, code in TRANSLATE_TARGETS).get(
+                target_code, target_code
+            )
+            label = dict((code, text) for text, code in TRANSLATE_PROVIDERS).get(provider, provider)
+            tr_cfg = {
+                "provider": provider,
+                "target": target_code,
+                "label": label,
+                "target_label": target_label,
+                "key": os.environ.get("DEEPL_API_KEY") or self.cfg.get("deepl_api_key") or "",
+            }
+            if provider == "deepl" and not tr_cfg["key"]:
+                tr_cfg = None
+                self.ui_q.put(("warn", "Traduzione disattivata: chiave API DeepL mancante"))
         threading.Thread(
             target=self._start_worker,
-            args=(self.stop_event, device, model, self.device_index, self.source_mode == "loopback"),
+            args=(self.stop_event, device, model, self.device_index,
+                  self.source_mode == "loopback", tr_cfg),
             daemon=True,
         ).start()
 
-    def _start_worker(self, stop_event, device, model, audio_index, loopback):
+    def _start_worker(self, stop_event, device, model, audio_index, loopback, tr_cfg):
         try:
             eng = engine_mod.Engine(model, device)
         except Exception as exc:
@@ -414,6 +516,17 @@ class App(tk.Tk):
                 self.ui_q.put(("failed", str(exc)))
                 return
 
+        translator = None
+        if tr_cfg is not None:
+            try:
+                if tr_cfg["provider"] == "deepl":
+                    translator = translate_mod.DeepLTranslator(tr_cfg["key"], tr_cfg["target"])
+                else:
+                    translator = translate_mod.LocalTranslator(tr_cfg["target"])
+            except Exception as exc:
+                log.warning("traduzione non avviata: %s", exc)
+                self.ui_q.put(("warn", "Traduzione disattivata: %s" % exc))
+
         session_queue = queue.Queue(maxsize=16)
         self.engine = eng
         self.queue = session_queue
@@ -425,7 +538,11 @@ class App(tk.Tk):
         self.prompt_tail = ""
         self.dropped = 0
         self.latencies.clear()
-        self._write_session_header(eng)
+        self._write_session_header(
+            eng,
+            tr_cfg["label"] if translator is not None else None,
+            tr_cfg["target_label"] if translator is not None else None,
+        )
         try:
             self.audio.start(audio_index, self._on_audio, loopback=loopback)
         except Exception as exc:
@@ -433,12 +550,12 @@ class App(tk.Tk):
             self.ui_q.put(("failed", str(exc)))
             return
         self.worker = threading.Thread(
-            target=self._worker, args=(session_queue, stop_event, eng), daemon=True
+            target=self._worker, args=(session_queue, stop_event, eng, translator), daemon=True
         )
         self.worker.start()
         self.ui_q.put(("started", eng.describe()))
 
-    def _worker(self, session_queue, stop_event, eng):
+    def _worker(self, session_queue, stop_event, eng, translator):
         while True:
             try:
                 audio, end_ts = session_queue.get(timeout=0.15)
@@ -449,8 +566,11 @@ class App(tk.Tk):
             if len(audio) < 8000:
                 continue
             started = time.time()
+            detected = "en"
             try:
-                text = eng.transcribe(audio, language=self.cfg.get("language"), prompt=self.prompt_tail)
+                text, detected = eng.transcribe(
+                    audio, language=self.cfg.get("language"), prompt=self.prompt_tail
+                )
             except Exception as exc:
                 log.exception("errore di trascrizione")
                 self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
@@ -460,7 +580,17 @@ class App(tk.Tk):
             if not text:
                 continue
             self.prompt_tail = (self.prompt_tail + " " + text)[-200:]
-            self.ui_q.put(("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0))
+            translated = None
+            if translator is not None:
+                try:
+                    translated = translator.translate(text, src_lang=detected)
+                except Exception as exc:
+                    log.warning("traduzione fallita: %s", exc)
+                    self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
+                    translator = None
+            self.ui_q.put(
+                ("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0, translated)
+            )
 
     def _stop(self):
         if self.state != "running":
@@ -514,7 +644,7 @@ class App(tk.Tk):
         self.text.see("end")
         self.text.configure(state="disabled")
 
-    def _write_session_header(self, eng):
+    def _write_session_header(self, eng, provider_label=None, target_label=None):
         try:
             dev_name = next(
                 (d["name"] for d in self.devices if d["index"] == self.device_index), "?"
@@ -526,6 +656,8 @@ class App(tk.Tk):
                 fh.write("noScribe Live — sessione %s\n" % time.strftime("%Y-%m-%d %H:%M"))
                 fh.write("Motore: %s\n" % eng.describe())
                 fh.write("Lingua: %s\n" % lang)
+                if provider_label:
+                    fh.write("Traduzione: %s → %s\n" % (provider_label, target_label or ""))
                 fh.write("Sorgente: %s\n\n" % dev_name)
         except OSError:
             log.exception("impossibile scrivere il file sessione")
@@ -543,9 +675,13 @@ class App(tk.Tk):
         if not self.transcript:
             self.status_var.set("Niente da copiare")
             return
-        content = "\n".join("%s  %s" % (ts, text) for ts, text in self.transcript)
+        lines = []
+        for ts, text, translated in self.transcript:
+            lines.append("%s  %s" % (ts, text))
+            if translated:
+                lines.append("      → %s" % translated)
         self.clipboard_clear()
-        self.clipboard_append(content)
+        self.clipboard_append("\n".join(lines))
         self.status_var.set("Trascrizione copiata")
 
     def _save(self):
@@ -564,8 +700,10 @@ class App(tk.Tk):
         try:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("noScribe Live — %s\n\n" % time.strftime("%Y-%m-%d %H:%M"))
-                for ts, text in self.transcript:
+                for ts, text, translated in self.transcript:
                     fh.write("%s  %s\n" % (ts, text))
+                    if translated:
+                        fh.write("      → %s\n" % translated)
             self.status_var.set("Salvato: %s" % os.path.basename(path))
         except OSError as exc:
             messagebox.showerror("Errore", "Salvataggio non riuscito:\n%s" % exc, parent=self)
@@ -612,10 +750,13 @@ class App(tk.Tk):
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])
         elif kind == "line":
-            _, ts, text, elapsed, duration = msg
+            _, ts, text, elapsed, duration, translated = msg
             self._insert(ts, text)
-            self.transcript.append((ts, text))
+            self.transcript.append((ts, text, translated or ""))
             self._append_session("%s  %s" % (ts, text))
+            if translated:
+                self._insert(None, "    → " + translated, "tr")
+                self._append_session("      → " + translated)
             self.latencies.append(elapsed)
             self.engine_lbl.set(
                 "%s · ultimo %.1fs / %.1fs audio" % (self.engine_desc, elapsed, duration)
@@ -641,6 +782,8 @@ class App(tk.Tk):
                 widget.configure(state="disabled")
             else:
                 widget.configure(state="normal" if enabled else "disabled")
+        if enabled:
+            self._update_key_label()
 
     def _on_close(self):
         try:

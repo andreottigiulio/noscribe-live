@@ -1,6 +1,7 @@
 param(
     [switch]$Cuda,
     [switch]$NoGpu,
+    [switch]$TranslateLocal,
     [string]$Model = "auto"
 )
 
@@ -71,12 +72,19 @@ if (-not $repoMap.ContainsKey($Model)) {
 }
 
 Write-Host "==> Scarico il modello Whisper '$Model' ($($repoMap[$Model])) ..."
-$env:HF_HOME = Join-Path $root "models"
+$modelsDir = Join-Path $root "models"
+$env:HF_HOME = $modelsDir
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
-& $py -c "from huggingface_hub import snapshot_download; snapshot_download('$($repoMap[$Model])')"
+& $py -c "from huggingface_hub import snapshot_download; snapshot_download('$($repoMap[$Model])', cache_dir=r'$modelsDir')"
+
+if ($TranslateLocal) {
+    Write-Host "==> Scarico il modello di traduzione locale NLLB-200 (CT2 int8, ~640 MB) ..."
+    & $py -c "from huggingface_hub import snapshot_download; snapshot_download('JustFrederik/nllb-200-distilled-600M-ct2-int8', cache_dir=r'$modelsDir')"
+}
 
 Write-Host ""
 Write-Host "Installazione completata."
 Write-Host ("  GPU: {0}" -f $(if ($gpuReady) { "librerie CUDA installate" } else { "non configurata (solo CPU)" }))
 Write-Host "  Modello: $Model"
+Write-Host ("  Traduzione locale: {0}" -f $(if ($TranslateLocal) { "NLLB scaricato" } else { "non scaricata (setup.ps1 -TranslateLocal)" }))
 Write-Host "  Avvia con start.cmd; diagnostica con diagnostica.cmd"

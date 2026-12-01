@@ -8,6 +8,7 @@ config.ensure_dirs()
 
 import audio as audio_mod
 import engine as engine_mod
+import translate as translate_mod
 
 
 def main():
@@ -23,6 +24,9 @@ def main():
         print("  GPU: nessun dispositivo CUDA utilizzabile")
     print("  Modello consigliato:", engine_mod.recommended_model(
         prof["cuda"], prof["vram_mb"], prof["physical_cores"], prof["ram_gb"]))
+    print("  Traduzione locale (NLLB):",
+          "presente" if translate_mod.local_model_ready()
+          else "assente (setup.cmd -TranslateLocal)")
 
     print("  Dispositivi di input:")
     try:

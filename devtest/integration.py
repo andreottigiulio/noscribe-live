@@ -6,6 +6,11 @@ import wave
 
 import numpy as np
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "app"))
 os.environ.setdefault("HF_HOME", os.path.join(ROOT, "models"))
@@ -48,50 +53,78 @@ class FakeSource:
 
 main.AudioSource = FakeSource
 
+
+class FakeTranslator:
+    def __init__(self, api_key, target_lang):
+        self.target = target_lang
+
+    def translate(self, text, src_lang=None):
+        return "TRADOTTO: " + text
+
+
+class FakeLocalTranslator:
+    def __init__(self, target_lang):
+        self.target = target_lang
+
+    def translate(self, text, src_lang=None):
+        return "LOCALE: " + text
+
+
+main.translate_mod.DeepLTranslator = FakeTranslator
+main.translate_mod.LocalTranslator = FakeLocalTranslator
+
 app = main.App()
 app.withdraw()
 app.device_index = 0  # bypass "nessun dispositivo" per il test
 app.cfg["model"] = "small"
 app.model_combo.set("small")
+app.cfg["translate_target"] = "IT"
 
-app._start()
-deadline = time.time() + 60
-while time.time() < deadline:
-    app.update()
-    time.sleep(0.03)
-    if app.state == "running" and len(app.transcript) >= 1:
-        break
-while time.time() < deadline and len(app.transcript) >= 1:
-    app.update()
-    time.sleep(0.03)
-    if app.state == "running" and app.queue.qsize() == 0 and time.time() > (app.session_start + 4):
-        break
 
-app._stop()
-end = time.time() + 20
-while time.time() < end and not app.transcript:
-    app.update()
-    time.sleep(0.05)
-end = time.time() + 1.5
-while time.time() < end:
-    app.update()
-    time.sleep(0.05)
+def run_session():
+    baseline = len(app.transcript)
+    app._start()
+    t0 = time.time()
+    # il campione (11s) viene riprodotto a 4x; il flush avviene allo stop
+    while time.time() - t0 < 10:
+        app.update()
+        time.sleep(0.03)
+    app._stop()
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        app.update()
+        time.sleep(0.03)
+        if app.transcript[baseline:] and app.worker is not None and not app.worker.is_alive():
+            break
+    return app.transcript[baseline:]
 
-print("state:", app.state)
-print("transcript lines:", len(app.transcript))
-for ts, text in app.transcript:
-    print("  ", ts, "|", text)
-print("engine label:", app.engine_lbl.get())
+
+app.cfg["translate_provider"] = "deepl"
+app.cfg["deepl_api_key"] = "fake:fx"
+deepl_lines = run_session()
+print("deepl session:", len(deepl_lines))
+for ts, text, translated in deepl_lines:
+    print("  ", ts, "|", text, "|", translated)
 print("session file:", app.session_path)
 if app.session_path and os.path.exists(app.session_path):
     with open(app.session_path, encoding="utf-8") as fh:
         print("--- file sessione ---")
         print(fh.read())
-else:
-    print("FILE SESSIONE MANCANTE")
+
+app.cfg["translate_provider"] = "local"
+local_lines = run_session()
+print("local session:", len(local_lines))
+for ts, text, translated in local_lines:
+    print("  ", ts, "|", text, "|", translated)
+
+print("state:", app.state)
+print("engine label:", app.engine_lbl.get())
 print("errori dialog:", errors)
 app.destroy()
 
-assert app.transcript, "nessuna riga trascritta"
-assert any("country" in t.lower() for _, t in app.transcript), "testo inatteso"
+assert deepl_lines, "nessuna riga trascritta (deepl)"
+assert any("country" in entry[1].lower() for entry in deepl_lines), "testo inatteso"
+assert any(entry[2].startswith("TRADOTTO") for entry in deepl_lines), "traduzione DeepL assente"
+assert local_lines, "nessuna riga trascritta (local)"
+assert any(entry[2].startswith("LOCALE") for entry in local_lines), "traduzione locale assente"
 print("integration OK")

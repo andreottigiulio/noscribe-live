@@ -1,15 +1,18 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 17:50
+Ultimo aggiornamento: 2026-12-01 18:30
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
-la stessa usata da ShareX).
+la stessa usata da ShareX) oppure da audio di sistema (WASAPI loopback). Traduzione
+opzionale frase-per-frase: offline con NLLB-200 (CTranslate2) o cloud con DeepL.
 
 ## Stato
 
 v1 completa e testata su questa macchina (Windows 10 x64, Q6600 senza AVX, 4 GB RAM,
 nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
+Traduzione: DeepL testato con mock HTTP e integrato nella UI; NLLB locale testato
+con modello reale (EN→IT, DE→IT) su questa CPU.
 
 ## Struttura
 
@@ -20,14 +23,15 @@ nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 | `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
-| `app/diag.py` | diagnostica hardware/audio/modelli |
-| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ runtime, CUDA se GPU, predownload modello |
+| `app/translate.py` | `DeepLTranslator` (v2 REST, stdlib) e `LocalTranslator` (NLLB-200 CT2 int8, offline), mappe codici lingua |
+| `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale |
+| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ runtime, CUDA se GPU, predownload modello (`-TranslateLocal` per NLLB) |
 | `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`) e pulizia artefatti |
 | `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher |
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione |
-| `models/` | cache HF (tiny 78 MB, small 486 MB già scaricati) |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, samples/jfk.wav |
+| `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -36,6 +40,26 @@ Due modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
 - `loopback`: audio di sistema via **WASAPI loopback** con la libreria `soundcard` (solo Windows),
   `loopback_index` = id WASAPI del dispositivo di riproduzione. Nessuna cable necessaria.
 Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resample a 16 kHz.
+
+## Traduzione (opzionale)
+
+Provider scelti in UI (`translate_provider` in `config.json`): `none`, `local`, `deepl`.
+Lingua di destinazione `translate_target` (IT, EN-US, DE, FR, ES, PT-PT, NL, RU, ZH, JA).
+La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restituisce
+`(testo, lingua)`); il traduttore è creato nel worker di avvio (non blocca la UI).
+
+- `local`: NLLB-200 distilled 600M CT2 int8 su **CPU** (non usa la GPU, nessun conflitto
+  VRAM con Whisper). Repo `JustFrederik/nllb-200-distilled-600M-ct2-int8` (tokenizer
+  incluso nel repo), `snapshot_download(cache_dir=MODELS_DIR)` → layout flat come i Whisper.
+  Se il modello non è in cache: `TranslationError` "modello NLLB non scaricato".
+  Misure su questa macchina (Q6600): load ~7 s, ~0,4–0,6 s per frase.
+  Licenza modello: **CC-BY-NC-4.0** (uso non commerciale).
+- `deepl`: POST `/v2/translate` form-urlencoded (stdlib urllib), endpoint free
+  `api-free.deepl.com` se la chiave finisce con `:fx`, altrimenti pro. Chiave da
+  `config.json` (`deepl_api_key`) o env `DEEPL_API_KEY`; errore 403 = chiave non
+  valida, 456 = quota esaurita. Solo il testo trascritto lascia il PC.
+- Un errore di traduzione per-segmento disattiva il traduttore e mostra un avviso,
+  la trascrizione continua. Header sessione: `Traduzione: <provider> → <lingua>`.
 
 ## Adattamento hardware (requisito permanente)
 
@@ -56,17 +80,16 @@ Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resampl
 ## Test (ultima esecuzione: tutti OK)
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
-- `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small in cache
-- `devtest/smoke_ui.py` → UI OK, hint "nessuna periferica" corretto
-- `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3s, testo corretto
-- `devtest/integration.py` → riga trascritta in UI + file sessione scritto
-- `setup.ps1` → parsing PowerShell OK
+- `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
+- `devtest/smoke_ui.py` → UI OK, switch provider (Nessuna/Locale) e label "modello pronto", btn chiave disabilitato per locale
+- `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
+- `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
+- `devtest/local_translate_test.py` → NLLB reale: load 7,3s; EN→IT "Ciao, come stai oggi?" 0,39s; DE→IT 0,44s
+- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header sessione corretto
+- `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
-- smoke UI con switch modalità sorgente OK (loopback senza dispositivi → hint corretto)
-- integration OK con la nuova firma audio (device + loopback kwarg)
 - loopback con id inesistente → `RuntimeError: Uscita audio non disponibile` (percorso di errore OK)
-- `app/diag.py` mostra anche le uscite per loopback
 
 ## Problemi noti / limitazioni
 
@@ -74,6 +97,9 @@ Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resampl
 - Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
 - PyAV 19 impacchettato va con faster-whisper 1.2.1 solo su input numpy (l'app fa così); `av.open()` su file dà `unexpected keyword argument 'metadata_errors'`.
+- Traduzione locale: `transformers==4.57.6` + `sentencepiece==0.2.3` (transformers 4.57 richiede `huggingface-hub<1.0`, installato 0.36.2; faster-whisper continua a funzionare). La 5.x esiste ma API diversa: non aggiornare senza test.
+- `AutoTokenizer` su NLLB emette un warning "incorrect regex pattern" (falso positivo per Metaspace); il flag `fix_mistral_regex=True` suggerito **va in errore** su questo tokenizer → warning filtrato in `translate.py`.
+- NLLB-200 è CC-BY-NC-4.0: ok per uso non commerciale.
 - Niente admin richiesto: VC++ runtime è copiato accanto a python.exe.
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
 
@@ -81,6 +107,7 @@ Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resampl
 
 - Prova su un PC con GPU NVIDIA reale (verifica CUDA/cuDNN via `setup.cmd` + `diagnostica.cmd`).
 - Prova con virtual cable attiva su PC con periferiche audio.
+- Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Eventuale icona/packaging (es. cartella zippata pronta).
 
 ## Git
@@ -88,8 +115,9 @@ Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resampl
 Repository **pubblico**: https://github.com/andreottigiulio/noscribe-live (branch `main`, remote `origin`).
 Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.exe`
 (account `andreottigiulio`, token nel keyring, protocol https).
-Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `__pycache__/`, `*.pyc`.
+Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
+Ultimo commit pubblicato: `31e1233` (loopback). Traduzione DeepL+NLLB in fase di commit.
 
 ## Cronologia modifiche
 
@@ -100,3 +128,4 @@ Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, han
 - 2026-12-01: aggiunto `build.ps1`/`build.cmd`/`clean.cmd` (pacchetto `dist/`, opzione `-Full`), README e `.gitignore` aggiornati.
 - 2026-12-01: build con bootstrap automatico: se mancano runtime o modelli esegue `setup.ps1` per scaricarli.
 - 2026-12-01: aggiunta sorgente "Audio di sistema (loopback)" via WASAPI (`soundcard`), con selettore in UI e diagnostica uscite.
+- 2026-12-01: traduzione opzionale: DeepL (v2 REST) e motore locale NLLB-200 CT2 int8; UI provider/lingua/chiave, `Engine.transcribe` restituisce la lingua rilevata, setup `-TranslateLocal`, requirements `transformers`/`sentencepiece`, test e README aggiornati.

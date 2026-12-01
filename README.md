@@ -10,6 +10,7 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 - **setup.cmd** — prima esecuzione su un nuovo PC: scarica il Python portatile (nessuna
   installazione di sistema), le dipendenze, il runtime Visual C++ e il modello adatto
   all'hardware. Se rileva una GPU NVIDIA installa anche CUDA/cuDNN (`-NoGpu` per escluderla).
+  Con `-TranslateLocal` scarica anche il modello di traduzione locale (~640 MB).
 - **diagnostica.cmd** — mostra CPU/RAM/GPU, dispositivi audio, modelli scaricati.
 - **start-debug.cmd** — avvia con console visibile (per diagnostica).
 
@@ -27,8 +28,25 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
    Al primo avvio viene scelto in base all'hardware: `large-v3-turbo` su GPU con ≥4 GB di
    VRAM, `medium` su CPU con ≥8 core fisici e ≥7.5 GB di RAM, `small` altrimenti.
    Poi resta memorizzata la scelta.
-4. **Avvia**. La trascrizione appare man mano che si parla; `Copia` e `Salva` esportano il testo.
+4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
+   di destinazione. La traduzione appare sotto ogni frase.
+5. **Avvia**. La trascrizione appare man mano che si parla; `Copia` e `Salva` esportano il testo.
    Ogni sessione viene comunque salvata in `transcripts/`.
+
+## Traduzione (opzionale)
+
+La traduzione avviene frase per frase, usando la **lingua rilevata** da Whisper.
+
+- **Locale (NLLB)** — completamente offline: NLLB-200 distilled 600M in `int8` su CPU
+  (CTranslate2). Non usa la GPU, così non tocca la VRAM del motore Whisper. Richiede il
+  download del modello (`setup.cmd -TranslateLocal`, ~640 MB); senza modello la traduzione
+  resta disattivata con un avviso. Su CPU vecchie costa ~0,5–1 s per frase.
+  Il modello NLLB-200 è distribuito da Meta con licenza **CC-BY-NC-4.0** (uso non commerciale).
+- **DeepL** — cloud, qualità alta, richiede una chiave API (`Chiave API…`, salvata solo in
+  `config.json`, oppure variabile d'ambiente `DEEPL_API_KEY`). Le chiavi gratuite terminano
+  con `:fx`. Con DeepL **solo il testo trascritto** viene inviato al servizio; niente audio.
+  Gli errori (chiave non valida, quota esaurita, rete assente) disattivano la traduzione
+  con un avviso, la trascrizione continua.
 
 ## Adattamento automatico all'hardware
 
@@ -63,3 +81,5 @@ Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare G
   (`diagnostica.cmd` mostra le uscite rilevate).
 - *GPU non rilevata*: aggiorna il driver NVIDIA e lancia `setup.cmd` (oppure `setup.cmd -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
+- *«modello mancante (setup.cmd -TranslateLocal)»*: il modello NLLB non è in cache; esegui
+  `setup.cmd -TranslateLocal` oppure passa a DeepL.

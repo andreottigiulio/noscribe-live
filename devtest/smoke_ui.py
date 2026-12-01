@@ -24,6 +24,17 @@ for _ in range(3):
     app.update()
 print("compute:", app.compute_var.get(), "| cuda:", app.cuda_count, "| gpu_info:", app.gpu_info_var.get())
 print("model:", app.model_combo.get(), "| lang:", app.lang_combo.get())
+print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
+app.trans_provider_combo.current(1)
+app._on_translate_changed()
+for _ in range(3):
+    app.update()
+print("translate local: label ->", app.trans_key_var.get(), "| btn:", app.btn_key.cget("state"))
+app.trans_provider_combo.current(0)
+app._on_translate_changed()
+for _ in range(3):
+    app.update()
+print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
 print("status:", app.status_var.get())
 print("engine:", app.engine_lbl.get())
 print("hint:", app.hint_var.get())

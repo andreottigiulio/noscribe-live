@@ -4,3 +4,5 @@ sounddevice==0.5.6
 soundcard==0.4.6
 av==19.0.2
 psutil==7.2.2
+transformers==4.57.6
+sentencepiece==0.2.3

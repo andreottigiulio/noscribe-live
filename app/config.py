@@ -20,6 +20,9 @@ DEFAULTS = {
     "language": "auto",
     "compute": "auto",
     "always_on_top": False,
+    "translate_provider": "none",  # none | local | deepl
+    "translate_target": "IT",
+    "deepl_api_key": "",
 }
 
 

@@ -22,8 +22,8 @@ print("engine:", eng.describe())
 results = []
 def on_segment(chunk, end_ts):
     t0 = time.time()
-    text = eng.transcribe(chunk, language="en", prompt="")
-    results.append((end_ts, len(chunk) / 16000.0, time.time() - t0, text))
+    text, lang = eng.transcribe(chunk, language="en", prompt="")
+    results.append((end_ts, len(chunk) / 16000.0, time.time() - t0, text, lang))
 
 seg = Segmenter(on_segment, sample_rate=sr)
 block = 1600
@@ -32,9 +32,9 @@ for i in range(0, len(audio) - block + 1, block):
 seg.flush()
 
 print("segments:", len(results))
-for end_ts, dur, elapsed, text in results:
-    print("  [%5.1fs] %.1fs audio, %.2fs infer -> %s" % (end_ts, dur, elapsed, text))
+for end_ts, dur, elapsed, text, lang in results:
+    print("  [%5.1fs] %.1fs audio, %.2fs infer (%s) -> %s" % (end_ts, dur, elapsed, lang, text))
 
 assert results, "nessun segmento prodotto"
-assert any("country" in t.lower() for _, _, _, t in results), "trascrizione inattesa"
+assert any("country" in t.lower() for _, _, _, t, _ in results), "trascrizione inattesa"
 print("pipeline OK")

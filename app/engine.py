@@ -180,6 +180,7 @@ class Engine:
             kwargs["language"] = language
         if prompt:
             kwargs["initial_prompt"] = prompt
-        segments, _info = self.model.transcribe(audio, **kwargs)
+        segments, info = self.model.transcribe(audio, **kwargs)
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
-        return re.sub(r"\s+", " ", " ".join(parts)).strip()
+        text = re.sub(r"\s+", " ", " ".join(parts)).strip()
+        return text, (info.language or "en")
