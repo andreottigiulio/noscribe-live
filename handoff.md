@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 01:45
+Ultimo aggiornamento: 2026-12-02 02:00
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,10 +19,10 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.2** pubblicata su GitHub: zip leggero self-bootstrap con launcher
-(`noScribeLive.exe`) e le nuove finestre sovrapposta/statistiche/tray. Build da clone
-pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd` installa
-anche `pystray`/`pillow`.
+Release **v1.0.3** pubblicata su GitHub: zip leggero self-bootstrap con launcher
+(`noScribeLive.exe`), finestre sovrapposta/statistiche/tray e download wget/curl.
+Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
+installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
 (CPU/RAM/GPU/VRAM/prestazioni) e **chiusura nella tray** (l'app resta in ascolto con
 l'icona di Windows), stato salvato in `config.json`.
@@ -326,9 +326,10 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
 Ultimo commit pubblicato: `5c2c951` (download wget/curl; release v1.0.2 in `e0ce252`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Release **v1.0.3**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.3
+con asset `noscribe-live-20261202-0021.zip` (652 KB, download wget/curl + overlay/statistiche/tray).
 Release **v1.0.2**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.2
-con asset `noscribe-live-20261202-0011.zip` (649 KB, `noScribeLive.exe` + bootstrap +
-overlay/statistiche/tray; `setup.cmd` aggiunge `pystray`/`pillow`).
+con asset `noscribe-live-20261202-0011.zip` (649 KB, senza download wget/curl).
 Release **v1.0.1**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.1
 con asset `noscribe-live-20261201-1904.zip` (641 KB, senza overlay/statistiche/tray).
 Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
@@ -357,3 +358,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **chiusura in tray** opzionale (`Chiudi in tray` nella barra di stato): `app/tray.py` (pystray + Pillow, icona generata, menu Mostra/Esci), X nasconde la finestra e la trascrizione continua, callback verso `ui_q`, `_quit` con stop sessione/icona, `close_to_tray` in `config.json`; dipendenze `pystray`/`pillow`; test `tray_test.py`, smoke UI e prova reale end-to-end; fix layout: `Text` con `height=8` (la barra di stato non viene più tagliata a 125% DPI); README aggiornato.
 - 2026-12-02: pubblicata release **v1.0.2** (`noscribe-live-20261202-0011.zip`, 649 KB) con overlay, statistiche e tray; launcher compilato (`noScribeLive.exe`); pubblicazione via REST API per crash di `gh`.
 - 2026-12-02: **download con wget**: `app/download.py` (wget `-c`/retry → curl.exe → urllib, progresso via polling), usato da `ffmpeg.download_ffmpeg`; stessa catena in `setup.ps1` (`Download-File`) per il runtime Python; test `download_test.py`, mock ffmpeg e verifica PowerShell; README/handoff aggiornati.
+- 2026-12-02: pubblicata release **v1.0.3** (`noscribe-live-20261202-0021.zip`, 652 KB) con download wget/curl e launcher; pubblicazione via REST API (gh in crash).
