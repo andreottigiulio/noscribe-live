@@ -20,7 +20,8 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 
 ## Installazione rapida (release)
 
-Dalla pagina **Releases** di GitHub scarica `noscribe-live-<data>.zip`, estrailo dove vuoi
+Dalla pagina **Releases** di GitHub (`https://github.com/andreottigiulio/noscribe-live/releases`)
+scarica `noscribe-live-<data>.zip`, estrailo dove vuoi
 (non serve admin) e avvia **start.cmd**: al primo avvio scarica automaticamente Python
 portatile, dipendenze, runtime VC++ (solo se il PC non lo ha già) e il modello Whisper
 adatto alla macchina. Serve una connessione a Internet solo per questa prima fase.

@@ -17,6 +17,8 @@ Distribuzione: clone + `build.cmd` (bootstrap automatico) e release con zip legg
 al primo `start.cmd` si scarica runtime, dipendenze e modello; runtime VC++ controllato
 prima sul sistema, poi copie portabili da `vendor\vcredist`. Pannello **Video…** con
 ffmpeg portatile scaricato su richiesta (burn-in o traccia soft).
+Release **v1.0.0** pubblicata su GitHub con zip leggero self-bootstrap; build da clone
+pulito verificata (runtime, dipendenze e modello scaricati, trascrizione OK).
 
 ## Struttura
 
@@ -215,7 +217,9 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `2ef47ed` (handoff aggiornato; funzionalità export/offset in `e6b24df`).
+Ultimo commit pubblicato: `52c62ab` (fallback symlink HF, setup con controllo errori, docs).
+Release **v1.0.0**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
+con asset `noscribe-live-20261201-1856.zip` (636 KB, bootstrap al primo avvio).
 
 ## Cronologia modifiche
 
@@ -233,4 +237,5 @@ Ultimo commit pubblicato: `2ef47ed` (handoff aggiornato; funzionalità export/of
 - 2026-12-01: offset di sincronizzazione nell'export (dialog `HH:MM:SS.mmm`, anche `MM:SS`/secondi/negativo, persistito); README con burn-in e traccia soft ffmpeg (`mov_text`/`srt`).
 - 2026-12-01: distribuibilità: `start.cmd`/`start-debug.cmd`/`diagnostica.cmd` eseguono il setup al primo avvio; `setup.ps1` controlla prima il VC++ di sistema e usa `vendor\vcredist` solo se serve; `.gitattributes`; `build.ps1 -Model`; zip con `vendor/`; release GitHub con pacchetto leggero.
 - 2026-12-01: pannello **Video…**: `app/ffmpeg.py` (download portatile BtbN, burn-in/soft, progresso, zip-slip guard), UI con thread e stati, `setup.cmd -Ffmpeg`, diagnostica ffmpeg, test unitari e render reale.
-- 2026-12-01: fix distribuzione: `app/hf_download.py` (fallback copia/spostamento se i symlink non sono consentiti, WinError 1314) usato da UI e setup; `setup.ps1` verifica `$LASTEXITCODE` dopo pip e download; test `hf_download_test.py`.
+- 2026-12-01: fix distribuzione: `app/hf_download.py` (fallback copia/spostamento se i symlink non sono consentiti, WinError 1314) usato da UI e setup; `setup.ps1` verifica `$LASTEXITCODE` dopo pip e download; test `hf_download_test.py`; build da clone pulito verificata.
+- 2026-12-01: pubblicata release **v1.0.0** con zip sorgenti self-bootstrap (`start.cmd` scarica tutto al primo avvio); README con link release.
