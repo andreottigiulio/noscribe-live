@@ -117,7 +117,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `31e1233` (loopback). Traduzione DeepL+NLLB in fase di commit.
+Ultimo commit pubblicato: `f37da9c` (traduzione DeepL + NLLB-200).
 
 ## Cronologia modifiche
 
