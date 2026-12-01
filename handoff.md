@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 01:10
+Ultimo aggiornamento: 2026-12-02 01:45
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -325,7 +325,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `e0ce252` (hash handoff; tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`, launcher in `93961fc`).
+Ultimo commit pubblicato: `5c2c951` (download wget/curl; release v1.0.2 in `e0ce252`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Release **v1.0.2**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.2
 con asset `noscribe-live-20261202-0011.zip` (649 KB, `noScribeLive.exe` + bootstrap +
 overlay/statistiche/tray; `setup.cmd` aggiunge `pystray`/`pillow`).
