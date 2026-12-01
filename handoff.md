@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 20:25
+Ultimo aggiornamento: 2026-12-01 21:05
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -13,26 +13,34 @@ v1 completa e testata su questa macchina (Windows 10 x64, Q6600 senza AVX, 4 GB 
 nessuna GPU, nessun dispositivo audio). Pronta per distribuzione su altri PC.
 Traduzione: DeepL testato con mock HTTP e integrato nella UI; NLLB locale testato
 con modello reale (EN→IT, DE→IT) su questa CPU.
+Distribuzione: clone + `build.cmd` (bootstrap automatico) e release con zip leggero che
+al primo `start.cmd` si scarica runtime, dipendenze e modello; runtime VC++ controllato
+prima sul sistema, poi copie portabili da `vendor\vcredist`. Pannello **Video…** con
+ffmpeg portatile scaricato su richiesta (burn-in o traccia soft).
 
 ## Struttura
 
 | Percorso | Contenuto |
 |---|---|
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
+| `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
 | `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
-| `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale |
-| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ runtime, CUDA se GPU, predownload modello (`-TranslateLocal` per NLLB) |
-| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`) e pulizia artefatti |
-| `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher |
+| `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale/ffmpeg |
+| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg) |
+| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo |
+| `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher; se `runtime\` manca eseguono `setup.ps1` da soli |
+| `vendor/vcredist/` | 9 DLL VC++ 2015-2022 14.44.35211.0 (fallback portabile, ~1,4 MB) |
+| `.gitattributes` | CRLF per `.cmd`/`.ps1`, LF per `.py`/`.md` (clone uniforme su altri PC) |
+| `tools/ffmpeg/` | ffmpeg statico portatile (ignorato da git, scaricato su richiesta) |
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
-| `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione |
+| `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -99,6 +107,23 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
   traccia soft senza ricodifica `ffmpeg -i video.mp4 -i sottotitoli.srt -c copy
   -c:s mov_text out.mp4` (MKV: `-c:s srt`).
 
+### Pannello Video… (ffmpeg integrato)
+
+Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presenti):
+
+1. ffmpeg assente → `askyesno` per download portatile (~170 MB) in `tools\ffmpeg`
+   (BtbN `ffmpeg-master-latest-win64-gpl.zip`; si copia solo `ffmpeg.exe` + eventuali
+   DLL del `bin`); progresso in stato; in alternativa `setup.cmd -Ffmpeg`.
+2. `askopenfilename` video → `askyesnocancel`: Sì = burn-in (ricodifica, audio copy),
+   No = traccia soft (`-map 0 -map 1 -c copy`, `mov_text` per MP4/`srt` per MKV).
+3. `_ask_export_offset()` (stesso offset memorizzato dell'export) e SRT generato con
+   `export.build(".srt", cues, offset)`.
+4. `ffmpeg.render` in thread: SRT in dir temporanea (`subs.srt`, cwd=dir così il filtro
+   `subtitles=subs.srt` non richiede escaping), `-progress pipe:1`, parsing `out_time`/
+   `speed` ogni 0,5 s verso lo stato; output default `<video>_sottotitolato.mp4|mkv`,
+   errori con ultime righe di log in messagebox. `CREATE_NO_WINDOW` per niente console.
+5. Pulsante disabilitato durante il render (`_rendering`); messaggi `render_*` su `ui_q`.
+
 ## Adattamento hardware (requisito permanente)
 
 - GPU: `float16` (fallback `int8_float16`, `int8`), `beam_size=2`; se mancano le lib CUDA → ripiego automatico su CPU con avviso.
@@ -108,6 +133,21 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 - Traduzione locale (NLLB): segue la scelta Motore (CPU/GPU); su GPU usa i compute type
   float16/int8 e ripiega sulla CPU se CUDA/VRAM non sono disponibili.
 - Preferenza CPU/GPU salvata in `config.json`; `auto` risolve a GPU quando disponibile.
+
+## Distribuzione (clone, build, release)
+
+- **Clone + build**: `git clone` → `build.cmd`. `build.ps1` esegue `setup.ps1` se manca
+  `runtime\` (o i modelli con `-Full`), poi `py_compile` e zip in `dist\`; `-Model` viene
+  passato a setup (es. `build.cmd -Model tiny` per un test veloce).
+- **Release**: zip leggero (`app`, `vendor`, script, README) allegato a una GitHub Release;
+  sul PC di destinazione `start.cmd` esegue il setup al primo avvio (Internet necessario
+  solo la prima volta). `clean.cmd`/`build.cmd` non includono `runtime`, `models`, `tools`.
+- **VC++**: `setup.ps1` controlla prima le 9 DLL in `System32` (se tutte presenti non fa
+  nulla); altrimenti copia il set completo da `vendor\vcredist` accanto a `python.exe`
+  (versione coerente, nessun admin); se mancano anche lì → errore con istruzioni.
+- **Line endings**: `.gitattributes` forza CRLF per `.cmd`/`.ps1` e LF per `.py`/`.md`,
+  così il clone su altri PC produce script eseguibili senza sorprese.
+- **ffmpeg**: non è nel pacchetto; download on demand (pannello o `setup.cmd -Ffmpeg`).
 
 ## Build e clean
 
@@ -121,13 +161,15 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
 - `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso
 - `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto; `parse_time` (secondi, `MM:SS`, `HH:MM:SS.mmm`, virgola, segno, input invalidi → `ValueError`); offset positivo/negativo, clamp a 0, cue scartati
+- `devtest/ffmpeg_test.py` → `build_command` burn/soft (mov_text MP4, srt MKV), `parse_progress`, estrazione zip (solo `ffmpeg.exe`+DLL, niente ffprobe), zip-slip rifiutato, remove; `ffmpeg.render` reale: download BtbN 173 MB in 17 s, video lavfi 3 s → burn-in OK (progresso "velocità 18.7x") e traccia soft OK
+- `setup.ps1`/`build.ps1` → parsing PowerShell OK dopo le modifiche (VC++ check, `-Ffmpeg`, `-Model`, vendor)
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
@@ -144,6 +186,8 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 - NLLB-200 è CC-BY-NC-4.0: ok per uso non commerciale.
 - Niente admin richiesto: VC++ runtime è copiato accanto a python.exe.
 - `ffmpeg` non è incluso nel pacchetto: i comandi del README usano un'installazione esterna.
+- Pannello Video: ffmpeg statico GPL (BtbN) scaricato su richiesta (~173 MB solo `ffmpeg.exe`); il primo download non ha ripresa/checksum (ritenta da zero in caso di errore).
+- VC++: il controllo è per presenza dei file in `System32` (non versione); se manca anche un solo file si copia il set portabile completo (versione coerente 14.44).
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
 
 ## Prossimi passi suggeriti
@@ -152,7 +196,7 @@ Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
 - Prova con virtual cable attiva su PC con periferiche audio.
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
-- Eventuale pannello in-app che lancia ffmpeg (burn-in o traccia soft) con un ffmpeg portatile scaricato da setup.
+- Pannello Video già presente: provarlo su un video reale lungo (AVI/MOV/HEVC) e su un PC con GPU.
 - Eventuale icona/packaging (es. cartella zippata pronta).
 
 ## Git
@@ -178,3 +222,5 @@ Ultimo commit pubblicato: `2ef47ed` (handoff aggiornato; funzionalità export/of
 - 2026-12-01: traduzione locale su CPU **o GPU** come la scelta Motore (compute `int8_float16`/`float16` su GPU, fallback automatico su CPU), header sessione con device reale, test di fallback GPU→CPU.
 - 2026-12-01: export con tempi e sottotitoli: `app/export.py` (SRT/WebVTT/testo, bilingue), cue per sessione dal worker, pulsante `Esporta…`, test unitari e integration/smoke aggiornati, README con esempio ffmpeg.
 - 2026-12-01: offset di sincronizzazione nell'export (dialog `HH:MM:SS.mmm`, anche `MM:SS`/secondi/negativo, persistito); README con burn-in e traccia soft ffmpeg (`mov_text`/`srt`).
+- 2026-12-01: distribuibilità: `start.cmd`/`start-debug.cmd`/`diagnostica.cmd` eseguono il setup al primo avvio; `setup.ps1` controlla prima il VC++ di sistema e usa `vendor\vcredist` solo se serve; `.gitattributes`; `build.ps1 -Model`; zip con `vendor/`; release GitHub con pacchetto leggero.
+- 2026-12-01: pannello **Video…**: `app/ffmpeg.py` (download portatile BtbN, burn-in/soft, progresso, zip-slip guard), UI con thread e stati, `setup.cmd -Ffmpeg`, diagnostica ffmpeg, test unitari e render reale.

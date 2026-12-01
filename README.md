@@ -6,14 +6,36 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 
 ## Avvio
 
-- **start.cmd** — avvia l'app.
-- **setup.cmd** — prima esecuzione su un nuovo PC: scarica il Python portatile (nessuna
-  installazione di sistema), le dipendenze, il runtime Visual C++ e il modello adatto
-  all'hardware. Se rileva una GPU NVIDIA installa anche CUDA/cuDNN (`-NoGpu` per escluderla).
-  Con `-TranslateLocal` scarica anche il modello di traduzione locale (~640 MB); in
-  alternativa si installa/rimuove direttamente dalla UI (pulsante accanto al provider).
-- **diagnostica.cmd** — mostra CPU/RAM/GPU, dispositivi audio, modelli scaricati.
+- **start.cmd** — avvia l'app. Al **primo avvio** (runtime assente) esegue da solo
+  `setup.ps1`: scarica Python portatile, dipendenze, runtime VC++ se il PC non lo ha già,
+  CUDA se c'è una GPU e il modello adatto all'hardware.
+- **setup.cmd** — prima esecuzione manuale su un nuovo PC (stesse operazioni di sopra).
+  Opzioni: `-Model tiny|base|small|medium|large-v3|large-v3-turbo|auto` (default `auto`),
+  `-NoGpu` per escludere la GPU, `-TranslateLocal` per il modello di traduzione locale
+  (~640 MB, si può anche installare dalla UI), `-Ffmpeg` per ffmpeg portatile (~170 MB,
+  si può anche scaricare dalla UI col pulsante **Video…**).
+- **diagnostica.cmd** — mostra CPU/RAM/GPU, runtime VC++, dispositivi audio, modelli
+  scaricati, traduzione locale e ffmpeg; esegue il setup al primo avvio come start.cmd.
 - **start-debug.cmd** — avvia con console visibile (per diagnostica).
+
+## Installazione rapida (release)
+
+Dalla pagina **Releases** di GitHub scarica `noscribe-live-<data>.zip`, estrailo dove vuoi
+(non serve admin) e avvia **start.cmd**: al primo avvio scarica automaticamente Python
+portatile, dipendenze, runtime VC++ (solo se il PC non lo ha già) e il modello Whisper
+adatto alla macchina. Serve una connessione a Internet solo per questa prima fase.
+
+In alternativa, con git installato:
+
+```
+git clone https://github.com/andreottigiulio/noscribe-live.git
+cd noscribe-live
+build.cmd
+```
+
+`build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
+(`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
+
 
 ## Uso
 
@@ -67,6 +89,21 @@ La variante soft si attiva/disattiva dal lettore (VLC, mpv, ecc.); con MKV si pu
 `-c:s srt`. I file vengono scritti in UTF-8; i primi 0,25 s di pre-roll di Whisper possono
 far partire leggermente prima la prima frase (compensabile con un offset negativo).
 
+### Video con sottotitoli (pannello Video…)
+
+Il pulsante **Video…** fa tutto dall'app, senza digitare comandi ffmpeg:
+
+1. se ffmpeg non c'è, propone di scaricare la versione portatile (~170 MB) in
+   `tools\ffmpeg` (oppure `setup.cmd -Ffmpeg`);
+2. chiede il video da sottotitolare e se **bruciare** i sottotitoli (ricodifica) o
+   aggiungere una **traccia soft** (nessuna ricodifica, MP4/MKV);
+3. chiede l'eventuale sincronizzazione (stesso offset dell'export, memorizzato);
+4. mostra l'avanzamento mentre ffmpeg lavora e salva il video accanto all'originale
+   (`*_sottotitolato`).
+
+ffmpeg portatile è un build statico GPL di BtbN, scaricato su richiesta; non viene
+distribuito nel pacchetto né incluso nel repository.
+
 
 ## Traduzione (opzionale)
 
@@ -105,11 +142,12 @@ Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare G
 ## Build e clean
 
 - **build.cmd** — controlla la sintassi e crea `dist\noscribe-live-<data>.zip` con sorgenti
-  e script; sul PC di destinazione si esegue `setup.cmd`. Se `runtime\` manca, scarica
-  automaticamente il necessario eseguendo `setup.ps1`.
+  e script (incluso `vendor\vcredist`). Su un **clone pulito** scarica da solo runtime,
+  dipendenze e modello (`build.cmd -Model tiny` per un test rapido), poi crea il pacchetto.
+  Sul PC di destinazione basta avviare `start.cmd` (setup automatico al primo avvio).
 - **build.cmd -Full** — include anche `runtime\` e `models\`: pacchetto autonomo, più grande
   (scarica da solo runtime e modelli se assenti).
-- **clean.cmd** — rimuove `__pycache__`, log, `config.json` e `dist\`.
+- **clean.cmd** — rimuove `__pycache__`, log, `config.json` e `dist\` (non tocca `tools\`).
 
 ## Risoluzione problemi
 
@@ -121,3 +159,7 @@ Su ogni nuova macchina: esegui `setup.cmd` (e `diagnostica.cmd` per verificare G
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider
   (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
+- *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa
+  `setup.cmd -Ffmpeg` o un ffmpeg già nel PATH.
+- *Runtime VC++*: non serve installarlo, l'app usa copie portabili in `runtime\python` solo se
+  il PC non ha già il runtime Microsoft (controllo automatico in `setup.ps1`).

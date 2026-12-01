@@ -3,6 +3,7 @@ param(
     [ValidateSet("build", "clean")]
     [string]$Action = "build",
     [switch]$Full,
+    [string]$Model = "",
     [string]$OutDir = "dist"
 )
 
@@ -34,7 +35,11 @@ function Invoke-Clean {
 
 function Invoke-Setup {
     Write-Host "==> Eseguo setup.ps1 (download Python portatile, dipendenze, runtime VC++, modello) ..."
-    & (Join-Path $root "setup.ps1")
+    if ($Model) {
+        & (Join-Path $root "setup.ps1") -Model $Model
+    } else {
+        & (Join-Path $root "setup.ps1")
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "setup.ps1 fallito"
     }
@@ -83,7 +88,7 @@ function Invoke-Build {
     New-Item -ItemType Directory -Force $stage | Out-Null
 
     $items = @(
-        "app", "requirements.txt", "requirements-gpu.txt",
+        "app", "vendor", "requirements.txt", "requirements-gpu.txt",
         "setup.ps1", "setup.cmd", "start.cmd", "start-debug.cmd", "diagnostica.cmd",
         "README.md", "handoff.md"
     )

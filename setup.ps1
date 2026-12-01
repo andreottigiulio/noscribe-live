@@ -2,6 +2,7 @@ param(
     [switch]$Cuda,
     [switch]$NoGpu,
     [switch]$TranslateLocal,
+    [switch]$Ffmpeg,
     [string]$Model = "auto"
 )
 
@@ -23,15 +24,30 @@ if (-not (Test-Path "runtime\python\python.exe")) {
 $vcNeeded = @("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "concrt140.dll",
               "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
               "vcruntime140.dll", "vcruntime140_1.dll", "vcruntime140_threads.dll")
-$vcSrc = Join-Path $root "runtime\vcredist"
-if (Test-Path $vcSrc) {
+$sys32 = Join-Path $env:SystemRoot "System32"
+$systemMissing = @($vcNeeded | Where-Object { -not (Test-Path (Join-Path $sys32 $_)) })
+if ($systemMissing.Count -eq 0) {
+    $vcVer = (Get-Item (Join-Path $sys32 "msvcp140.dll")).VersionInfo.FileVersion
+    Write-Host "==> Runtime VC++ di sistema presente ($vcVer): nessun download necessario."
+} else {
+    Write-Host ("==> Runtime VC++ di sistema incompleto ({0}): uso copie portabili ..." -f ($systemMissing -join ", "))
+    $vendor = Join-Path $root "vendor\vcredist"
+    $legacy = Join-Path $root "runtime\vcredist"
+    $stillMissing = @()
     foreach ($dll in $vcNeeded) {
-        $src = Join-Path $vcSrc $dll
         $dst = Join-Path $root ("runtime\python\" + $dll)
-        if ((Test-Path $src) -and -not (Test-Path $dst)) {
-            Copy-Item $src $dst
+        if (-not (Test-Path $dst)) {
+            foreach ($srcDir in @($vendor, $legacy)) {
+                $src = Join-Path $srcDir $dll
+                if (Test-Path $src) { Copy-Item $src $dst; break }
+            }
         }
+        if (-not (Test-Path $dst)) { $stillMissing += $dll }
     }
+    if ($stillMissing.Count -gt 0) {
+        throw ("Runtime VC++ mancante e non disponibile in vendor\vcredist: {0}. Installa 'Visual C++ Redistributable 2015-2022 x64'." -f ($stillMissing -join ", "))
+    }
+    Write-Host "==> Copie portabili VC++ installate accanto a python.exe."
 }
 
 $py = Join-Path $root "runtime\python\python.exe"
@@ -82,9 +98,16 @@ if ($TranslateLocal) {
     & $py -c "from huggingface_hub import snapshot_download; snapshot_download('JustFrederik/nllb-200-distilled-600M-ct2-int8', cache_dir=r'$modelsDir')"
 }
 
+if ($Ffmpeg) {
+    Write-Host "==> Scarico ffmpeg portatile (~150 MB) in tools\ffmpeg ..."
+    $env:PYTHONPATH = (Join-Path $root "app")
+    & $py -c "import ffmpeg; ffmpeg.download_ffmpeg()"
+}
+
 Write-Host ""
 Write-Host "Installazione completata."
 Write-Host ("  GPU: {0}" -f $(if ($gpuReady) { "librerie CUDA installate" } else { "non configurata (solo CPU)" }))
 Write-Host "  Modello: $Model"
 Write-Host ("  Traduzione locale: {0}" -f $(if ($TranslateLocal) { "NLLB scaricato" } else { "non scaricata (setup.ps1 -TranslateLocal)" }))
+Write-Host ("  ffmpeg portatile: {0}" -f $(if ($Ffmpeg) { "scaricato in tools\ffmpeg" } else { "non scaricato (setup.ps1 -Ffmpeg o pulsante Video…)" }))
 Write-Host "  Avvia con start.cmd; diagnostica con diagnostica.cmd"

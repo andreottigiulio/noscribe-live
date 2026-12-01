@@ -15,6 +15,7 @@ import numpy as np
 import config
 import engine as engine_mod
 import export as export_mod
+import ffmpeg as ffmpeg_mod
 import translate as translate_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
@@ -117,6 +118,9 @@ class App(tk.Tk):
         self.latencies = deque(maxlen=12)
         self._downloading = False
         self._dl_last_update = 0.0
+        self._rendering = False
+        self._render_last_progress = 0.0
+        self._ffmpeg_downloading = False
 
         self.title("noScribe Live")
         self.geometry("780x600")
@@ -228,6 +232,8 @@ class App(tk.Tk):
         self.btn_save.pack(side="left", padx=(6, 12))
         self.btn_export = ttk.Button(actions, text="Esporta…", width=9, command=self._export)
         self.btn_export.pack(side="left", padx=(0, 12))
+        self.btn_video = ttk.Button(actions, text="Video…", width=9, command=self._render_video)
+        self.btn_video.pack(side="left", padx=(0, 12))
 
         self.meter = tk.Canvas(actions, width=140, height=8, bg="#dfe3e8",
                                highlightthickness=0, bd=0)
@@ -840,6 +846,111 @@ class App(tk.Tk):
             config.save(self.cfg)
         return offset
 
+    def _render_video(self):
+        if self._rendering or self._ffmpeg_downloading:
+            return
+        if self.state != "idle":
+            self.status_var.set("Ferma prima la sessione")
+            return
+        if not self.cues:
+            self.status_var.set("Niente da esportare")
+            return
+        if ffmpeg_mod.ffmpeg_path() is None:
+            question = (
+                "ffmpeg non è installato.\n\n"
+                "Scaricare la versione portatile (~150 MB) in tools\\ffmpeg?"
+            )
+            if not messagebox.askyesno("ffmpeg", question, parent=self):
+                return
+            self._download_ffmpeg()
+            return
+        video = filedialog.askopenfilename(
+            parent=self,
+            title="Video da sottotitolare",
+            filetypes=[
+                ("Video", "*.mp4 *.mkv *.avi *.mov *.webm *.m4v"),
+                ("Tutti i file", "*.*"),
+            ],
+        )
+        if not video:
+            return
+        burn = messagebox.askyesnocancel(
+            "Sottotitoli",
+            "Sì = brucia i sottotitoli nel video (ricodifica)\n"
+            "No = aggiungi una traccia sottotitoli soft (nessuna ricodifica)",
+            parent=self,
+        )
+        if burn is None:
+            return
+        offset = self._ask_export_offset()
+        if offset is None:
+            return
+        video_ext = os.path.splitext(video)[1].lower()
+        out_ext = video_ext if video_ext in (".mp4", ".mkv") else ".mkv"
+        stem = os.path.splitext(os.path.basename(video))[0] + "_sottotitolato"
+        output = filedialog.asksaveasfilename(
+            parent=self,
+            title="Video di uscita",
+            initialdir=os.path.dirname(video),
+            initialfile=stem + out_ext,
+            defaultextension=out_ext,
+            filetypes=[
+                ("Video MP4", "*.mp4"),
+                ("Video MKV", "*.mkv"),
+                ("Tutti i file", "*.*"),
+            ],
+        )
+        if not output:
+            return
+        srt_text = export_mod.build(".srt", self.cues, offset)
+        self._rendering = True
+        self.btn_video.configure(state="disabled")
+        self.status_var.set("ffmpeg in corso…")
+        log.info("render video: %s -> %s (%s, offset %s)", video, output,
+                 "burn" if burn else "soft", export_mod.fmt_offset(offset))
+        threading.Thread(
+            target=self._render_worker,
+            args=("burn" if burn else "soft", video, output, srt_text),
+            daemon=True,
+        ).start()
+
+    def _render_worker(self, mode, video, output, srt_text):
+        last = {"t": 0.0}
+
+        def progress(info):
+            now = time.time()
+            if now - last["t"] >= 0.5:
+                last["t"] = now
+                self.ui_q.put(("render_progress", info))
+
+        try:
+            ffmpeg_mod.render(mode, video, output, srt_text, progress=progress)
+            self.ui_q.put(("render_done", output))
+        except Exception as exc:
+            self.ui_q.put(("render_failed", str(exc)))
+
+    def _download_ffmpeg(self):
+        if self._ffmpeg_downloading:
+            return
+        self._ffmpeg_downloading = True
+        self.status_var.set("scarico ffmpeg…")
+        threading.Thread(target=self._download_ffmpeg_worker, daemon=True).start()
+
+    def _download_ffmpeg_worker(self):
+        last = {"t": 0.0}
+
+        def progress(done, total):
+            now = time.time()
+            if now - last["t"] >= 1.0:
+                last["t"] = now
+                self.ui_q.put(("ffmpeg_progress", done / 1e6))
+
+        try:
+            ffmpeg_mod.download_ffmpeg(progress)
+            self.ui_q.put(("ffmpeg_done", ffmpeg_mod.ffmpeg_size() / 1e6))
+        except Exception as exc:
+            self.ui_q.put(("ffmpeg_failed", str(exc)))
+
     # ---------- loop ----------
 
     def _pump_ui(self):
@@ -894,6 +1005,35 @@ class App(tk.Tk):
             self._insert(None, "Download modello NLLB fallito: %s" % msg[1], "err")
             self.status_var.set("Download modello fallito")
             self._update_translate_status()
+        elif kind == "render_progress":
+            self.status_var.set("ffmpeg: %s" % msg[1])
+        elif kind == "render_done":
+            self._rendering = False
+            self.btn_video.configure(state="normal")
+            self.status_var.set("Video creato: %s" % os.path.basename(msg[1]))
+            self._insert(None, "Video creato: %s" % msg[1], "meta")
+            log.info("video creato: %s", msg[1])
+        elif kind == "render_failed":
+            self._rendering = False
+            self.btn_video.configure(state="normal")
+            self.status_var.set("ffmpeg non riuscito")
+            self._insert(None, "ffmpeg non riuscito: %s" % msg[1], "err")
+            log.error("ffmpeg non riuscito: %s", msg[1])
+            messagebox.showerror(
+                "ffmpeg", "Conversione non riuscita:\n%s" % msg[1], parent=self
+            )
+        elif kind == "ffmpeg_progress":
+            self.status_var.set("scarico ffmpeg… %.0f MB" % msg[1])
+        elif kind == "ffmpeg_done":
+            self._ffmpeg_downloading = False
+            self.status_var.set("ffmpeg installato (%.0f MB)" % msg[1])
+            self._insert(None, "ffmpeg portatile installato (%.0f MB)." % msg[1], "meta")
+            log.info("ffmpeg portatile scaricato (%.0f MB)", msg[1])
+        elif kind == "ffmpeg_failed":
+            self._ffmpeg_downloading = False
+            self.status_var.set("Download ffmpeg fallito")
+            self._insert(None, "Download ffmpeg fallito: %s" % msg[1], "err")
+            log.error("download ffmpeg fallito: %s", msg[1])
         elif kind == "error":
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])

@@ -108,5 +108,42 @@ assert app.cfg["export_offset"] == "00:00:10.000"
 assert app.status_var.get() == "Esportato: noscribe_export_smoke.vtt (offset 00:00:10.000)"
 os.remove(out)
 
+video = os.path.join(os.environ["TEMP"], "noscribe_fake_video.mp4")
+out_video = os.path.join(os.environ["TEMP"], "noscribe_fake_video_sub.mp4")
+with open(video, "wb") as fh:
+    fh.write(b"x")
+if os.path.exists(out_video):
+    os.remove(out_video)
+main.ffmpeg_mod.ffmpeg_path = lambda: "ffmpeg-fake"
+main.filedialog.askopenfilename = lambda **k: video
+main.filedialog.asksaveasfilename = lambda **k: out_video
+main.messagebox.askyesnocancel = lambda *a, **k: False
+main.simpledialog.askstring = lambda *a, **k: "00:00:05"
+captured = {}
+
+
+def fake_render(mode, video_path, output, srt_text, progress=None):
+    captured.update(mode=mode, video=video_path, output=output, srt=srt_text)
+    if progress:
+        progress("00:00:01.00")
+    with open(output, "wb") as fh:
+        fh.write(b"fake")
+
+
+main.ffmpeg_mod.render = fake_render
+app.btn_video.invoke()
+deadline = time.time() + 5
+while time.time() < deadline and app._rendering:
+    app.update()
+    time.sleep(0.02)
+print("render:", captured.get("mode"), "|", app.status_var.get())
+assert captured["mode"] == "soft"
+assert "00:00:05,000 --> 00:00:06,500" in captured["srt"]
+assert os.path.exists(out_video)
+assert app.status_var.get() == "Video creato: noscribe_fake_video_sub.mp4"
+assert str(app.btn_video.cget("state")) == "normal"
+os.remove(out_video)
+os.remove(video)
+
 app.destroy()
 print("UI smoke OK")

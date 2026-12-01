@@ -8,6 +8,7 @@ config.ensure_dirs()
 
 import audio as audio_mod
 import engine as engine_mod
+import ffmpeg as ffmpeg_mod
 import translate as translate_mod
 
 
@@ -27,6 +28,8 @@ def main():
     print("  Traduzione locale (NLLB):",
           "presente" if translate_mod.local_model_ready()
           else "assente (setup.cmd -TranslateLocal)")
+    print("  ffmpeg:",
+          ffmpeg_mod.ffmpeg_path() or "assente (pulsante Video… o setup.cmd -Ffmpeg)")
 
     print("  Dispositivi di input:")
     try:
