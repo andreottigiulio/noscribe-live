@@ -12,10 +12,35 @@ Set-Location $root
 
 $pyUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz"
 
+function Download-File([string]$Url, [string]$OutFile) {
+    $folder = Split-Path -Parent $OutFile
+    if ($folder -and -not (Test-Path $folder)) { New-Item -ItemType Directory -Force $folder | Out-Null }
+    $wget = Get-Command wget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($wget) {
+        Write-Host "==> Scarico con wget: $Url"
+        & $wget.Source -c -q --tries=3 --timeout=30 -O $OutFile $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $OutFile) -and (Get-Item $OutFile).Length -gt 0) { return }
+        Write-Host "wget non riuscito (codice $LASTEXITCODE), provo curl ..."
+        if (Test-Path $OutFile) { Remove-Item $OutFile -Force }
+    }
+    $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($curl) {
+        Write-Host "==> Scarico con curl: $Url"
+        & $curl.Source -L -sS -C - --retry 3 --retry-delay 2 --connect-timeout 30 -o $OutFile $Url
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $OutFile) -and (Get-Item $OutFile).Length -gt 0) { return }
+        Write-Host "curl non riuscito (codice $LASTEXITCODE), provo PowerShell ..."
+        if (Test-Path $OutFile) { Remove-Item $OutFile -Force }
+    }
+    Write-Host "==> Scarico con PowerShell: $Url"
+    $ProgressPreference = "SilentlyContinue"
+    Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing
+    if (-not (Test-Path $OutFile) -or (Get-Item $OutFile).Length -eq 0) { throw "download fallito: $Url" }
+}
+
 if (-not (Test-Path "runtime\python\python.exe")) {
     Write-Host "==> Scarico Python portatile 3.12 ..."
     New-Item -ItemType Directory -Force "runtime" | Out-Null
-    Invoke-WebRequest -Uri $pyUrl -OutFile "runtime\python.tar.gz"
+    Download-File $pyUrl "runtime\python.tar.gz"
     tar -xzf "runtime\python.tar.gz" -C "runtime"
     Remove-Item "runtime\python.tar.gz"
 }

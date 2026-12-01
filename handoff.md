@@ -35,6 +35,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
+| `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
@@ -53,7 +54,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -229,6 +230,23 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
   clone/build e download dalla UI funzionano ovunque. `setup.ps1` controlla `$LASTEXITCODE`
   dopo pip e ogni download: un errore ora interrompe il setup invece di stampare "completato".
 
+## Download (wget/curl/PowerShell)
+
+I file grossi (Python portatile, ffmpeg) passano da `app/download.py` (`download(url, dest,
+progress=None)`), che prova in ordine:
+
+1. **wget** (`-c -q --tries=3 --timeout=30 -O dest url`): ripresa da file parziale e retry;
+   usato se presente nel PATH (es. Git for Windows/MSYS). Nota: in PowerShell `wget` è un
+   alias di `Invoke-WebRequest`, per questo `setup.ps1` cerca solo `-CommandType Application`.
+2. **curl.exe** (`-L -sS -C - --retry 3 --retry-delay 2 --connect-timeout 30 -o dest url`):
+   presente di default su Windows 10 1803+/11; riprende il parziale lasciato da wget.
+3. **urllib** (fallback puro Python, riparte da zero).
+
+Il progresso è letto dalla dimensione del file (polling ogni ~0,3 s), così funziona anche
+con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FFmpegError`);
+`setup.ps1` ha la stessa catena nella funzione `Download-File` per il runtime Python.
+`pip` e `huggingface_hub` gestiscono da soli i propri download (retry/resume interni).
+
 ## Build e clean
 
 - `build.cmd` → `dist\noscribe-live-<data>.zip` con app + launcher + script + README/handoff
@@ -245,6 +263,9 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
+- `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
+- **ffmpeg download mock** → `download_ffmpeg` chiama l'helper URL BtbN e `_extract` installa solo `ffmpeg.exe`+DLL in `tools\ffmpeg`, zip temporaneo rimosso
+- **setup.ps1 Download-File** → parsing PowerShell OK; funzione estratta dall'AST ed eseguita: scarica il README (13.883 byte) via curl con fallback funzionante
 - **tray reale end-to-end** (demo script): toggle → icona creata, X → `withdrawn` con processo vivo, *Mostra* → `normal`, *Esci* → mainloop terminato e icona rimossa; screenshot UI con barra di stato e casella "Chiudi in tray" visibili
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
@@ -335,3 +356,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-01/02: **finestra statistiche** opzionale (`Statistiche`): `app/stats.py` (psutil + `nvidia-smi` per GPU/VRAM), Toplevel topmost aggiornata ogni 1 s (CPU, RAM, processo, GPU, stato sessione, latenza/ultima frase, media, frasi scartate), `stats_enabled` in `config.json`; test `stats_test.py` e smoke UI; README aggiornato.
 - 2026-12-02: **chiusura in tray** opzionale (`Chiudi in tray` nella barra di stato): `app/tray.py` (pystray + Pillow, icona generata, menu Mostra/Esci), X nasconde la finestra e la trascrizione continua, callback verso `ui_q`, `_quit` con stop sessione/icona, `close_to_tray` in `config.json`; dipendenze `pystray`/`pillow`; test `tray_test.py`, smoke UI e prova reale end-to-end; fix layout: `Text` con `height=8` (la barra di stato non viene più tagliata a 125% DPI); README aggiornato.
 - 2026-12-02: pubblicata release **v1.0.2** (`noscribe-live-20261202-0011.zip`, 649 KB) con overlay, statistiche e tray; launcher compilato (`noScribeLive.exe`); pubblicazione via REST API per crash di `gh`.
+- 2026-12-02: **download con wget**: `app/download.py` (wget `-c`/retry → curl.exe → urllib, progresso via polling), usato da `ffmpeg.download_ffmpeg`; stessa catena in `setup.ps1` (`Download-File`) per il runtime Python; test `download_test.py`, mock ffmpeg e verifica PowerShell; README/handoff aggiornati.

@@ -3,10 +3,10 @@ import os
 import shutil
 import subprocess
 import tempfile
-import urllib.request
 import zipfile
 
 import config
+import download as download_mod
 
 log = logging.getLogger("ffmpeg")
 
@@ -37,21 +37,10 @@ def download_ffmpeg(progress=None):
     os.makedirs(TOOLS_DIR, exist_ok=True)
     archive = os.path.join(TOOLS_DIR, "ffmpeg-download.zip")
     try:
-        request = urllib.request.Request(
-            DOWNLOAD_URL, headers={"User-Agent": "noScribeLive/1.0"}
-        )
-        with urllib.request.urlopen(request, timeout=30) as response, open(archive, "wb") as fh:
-            total = int(response.headers.get("Content-Length") or 0)
-            done = 0
-            while True:
-                chunk = response.read(1 << 20)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                done += len(chunk)
-                if progress is not None:
-                    progress(done, total)
+        download_mod.download(DOWNLOAD_URL, archive, progress)
         _extract(archive)
+    except download_mod.DownloadError as exc:
+        raise FFmpegError("download ffmpeg fallito: %s" % exc) from exc
     except Exception as exc:
         raise FFmpegError("download ffmpeg fallito: %s" % exc) from exc
     finally:

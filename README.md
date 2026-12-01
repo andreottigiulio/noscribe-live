@@ -245,3 +245,6 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
 - *Download modelli fallito con "WinError 1314"*: Windows non consente i symlink della cache
   Hugging Face; l'app usa già un fallback a copia, se l'errore resta elimina `models\` e
   rilancia `setup.cmd` (o abilita la Modalità sviluppatore di Windows).
+- *Download di Python/ffmpeg interrotto*: vengono scaricati con `wget` se presente, altrimenti
+  con `curl.exe` di Windows, altrimenti con PowerShell; rilanciando il download riprende dal
+  file parziale (wget/curl).
