@@ -19,8 +19,9 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.3** pubblicata su GitHub: zip leggero self-bootstrap con launcher
-(`noScribeLive.exe`), finestre sovrapposta/statistiche/tray e download wget/curl.
+Release **v1.0.4** pubblicata su GitHub: zip leggero self-bootstrap con launcher
+(`noScribeLive.exe`), fix audio della issue #1 (COM loopback + fallback WASAPI/MME).
+Release precedente v1.0.3: finestre sovrapposta/statistiche/tray e download wget/curl.
 Issue #1 (avvio audio) corretta: COM del loopback e fallback WASAPI/MME per l'input
 (vedi "Sorgenti audio"); in attesa di verifica su un PC con periferiche audio.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
@@ -336,7 +337,9 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `ea797e2` (release v1.0.3; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `1114876` (fix audio issue #1; release v1.0.4; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Release **v1.0.4**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.4
+con asset `noscribe-live-20261202-0048.zip` (653 KB, fix COM loopback + fallback WASAPI/MME).
 Release **v1.0.3**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.3
 con asset `noscribe-live-20261202-0021.zip` (652 KB, download wget/curl + overlay/statistiche/tray).
 Release **v1.0.2**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.2
@@ -371,3 +374,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **download con wget**: `app/download.py` (wget `-c`/retry → curl.exe → urllib, progresso via polling), usato da `ffmpeg.download_ffmpeg`; stessa catena in `setup.ps1` (`Download-File`) per il runtime Python; test `download_test.py`, mock ffmpeg e verifica PowerShell; README/handoff aggiornati.
 - 2026-12-02: pubblicata release **v1.0.3** (`noscribe-live-20261202-0021.zip`, 652 KB) con download wget/curl e launcher; pubblicazione via REST API (gh in crash).
 - 2026-12-02: **fix issue #1 (avvio audio)**: `_ensure_com()` in `audio.py` prima di ogni chiamata a `soundcard` (loopback su thread worker: `0x800401f0`); `list_input_devices` preferisce WASAPI→MME ed esclude WDM-KS; `AudioSource.start` ripiega sulla stessa periferica per nome su WASAPI/MME quando PortAudio non apre il device WDM-KS (`WdmSyncIoctl`), errore finale con tutti i tentativi; test `audio_fallback_test.py`, README/handoff aggiornati.
+- 2026-12-02: pubblicata release **v1.0.4** (`noscribe-live-20261202-0048.zip`, 653 KB) con il fix audio della issue #1; pubblicazione via REST API (gh in crash).
