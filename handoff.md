@@ -131,7 +131,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `44aa3ed` (installazione/rimozione modello locale dalla UI).
+Ultimo commit pubblicato: `ce3917e` (traduzione locale CPU/GPU con fallback).
 
 ## Cronologia modifiche
 
