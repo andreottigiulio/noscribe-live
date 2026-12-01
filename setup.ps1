@@ -51,9 +51,12 @@ if ($systemMissing.Count -eq 0) {
 }
 
 $py = Join-Path $root "runtime\python\python.exe"
+$env:PYTHONPATH = (Join-Path $root "app")
 Write-Host "==> Installo dipendenze base ..."
 & $py -m pip install --upgrade pip --no-warn-script-location --disable-pip-version-check | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "aggiornamento pip fallito" }
 & $py -m pip install --no-warn-script-location --disable-pip-version-check -r requirements.txt
+if ($LASTEXITCODE -ne 0) { throw "installazione dipendenze fallita (requirements.txt)" }
 
 $hasNvidia = $null -ne (Get-Command nvidia-smi -ErrorAction SilentlyContinue)
 if ($Cuda -and -not $hasNvidia) {
@@ -63,6 +66,7 @@ $gpuReady = $hasNvidia -and -not $NoGpu
 if ($gpuReady) {
     Write-Host "==> GPU NVIDIA rilevata: installo librerie CUDA/cuDNN ..."
     & $py -m pip install --no-warn-script-location --disable-pip-version-check -r requirements-gpu.txt
+    if ($LASTEXITCODE -ne 0) { throw "installazione librerie CUDA fallita (requirements-gpu.txt)" }
 } else {
     Write-Host "==> Nessuna GPU NVIDIA utilizzabile: modalita CPU."
 }
@@ -91,17 +95,19 @@ Write-Host "==> Scarico il modello Whisper '$Model' ($($repoMap[$Model])) ..."
 $modelsDir = Join-Path $root "models"
 $env:HF_HOME = $modelsDir
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = "1"
-& $py -c "from huggingface_hub import snapshot_download; snapshot_download('$($repoMap[$Model])', cache_dir=r'$modelsDir')"
+& $py -c "import hf_download; from huggingface_hub import snapshot_download; snapshot_download('$($repoMap[$Model])', cache_dir=r'$modelsDir')"
+if ($LASTEXITCODE -ne 0) { throw "download del modello Whisper '$Model' fallito" }
 
 if ($TranslateLocal) {
     Write-Host "==> Scarico il modello di traduzione locale NLLB-200 (CT2 int8, ~640 MB) ..."
-    & $py -c "from huggingface_hub import snapshot_download; snapshot_download('JustFrederik/nllb-200-distilled-600M-ct2-int8', cache_dir=r'$modelsDir')"
+    & $py -c "import hf_download; from huggingface_hub import snapshot_download; snapshot_download('JustFrederik/nllb-200-distilled-600M-ct2-int8', cache_dir=r'$modelsDir')"
+    if ($LASTEXITCODE -ne 0) { throw "download del modello NLLB fallito" }
 }
 
 if ($Ffmpeg) {
     Write-Host "==> Scarico ffmpeg portatile (~150 MB) in tools\ffmpeg ..."
-    $env:PYTHONPATH = (Join-Path $root "app")
     & $py -c "import ffmpeg; ffmpeg.download_ffmpeg()"
+    if ($LASTEXITCODE -ne 0) { throw "download di ffmpeg fallito" }
 }
 
 Write-Host ""

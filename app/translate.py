@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 
 import config
+import hf_download  # noqa: F401  (patches HF cache symlink fallback)
 
 log = logging.getLogger("translate")
 
