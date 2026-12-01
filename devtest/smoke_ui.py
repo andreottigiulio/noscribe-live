@@ -1,10 +1,33 @@
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app")))
 os.environ.setdefault("HF_HOME", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models")))
 
 import main
+
+# gestione modello locale simulata (nessun download/rimozione reale dal disco)
+tr_state = {"ready": True, "removed": 0, "downloaded": 0}
+main.translate_mod.local_model_ready = lambda: tr_state["ready"]
+main.translate_mod.local_model_size = lambda: 647_000_000 if tr_state["ready"] else 0
+
+
+def fake_remove():
+    tr_state["ready"] = False
+    tr_state["removed"] += 1
+    return True
+
+
+def fake_download():
+    tr_state["ready"] = True
+    tr_state["downloaded"] += 1
+    return "fake"
+
+
+main.translate_mod.remove_local_model = fake_remove
+main.translate_mod.download_local_model = fake_download
+main.messagebox.askyesno = lambda *a, **k: True
 
 app = main.App()
 app.withdraw()
@@ -25,11 +48,33 @@ for _ in range(3):
 print("compute:", app.compute_var.get(), "| cuda:", app.cuda_count, "| gpu_info:", app.gpu_info_var.get())
 print("model:", app.model_combo.get(), "| lang:", app.lang_combo.get())
 print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
+
 app.trans_provider_combo.current(1)
 app._on_translate_changed()
 for _ in range(3):
     app.update()
-print("translate local: label ->", app.trans_key_var.get(), "| btn:", app.btn_key.cget("state"))
+print("translate local: label ->", app.trans_key_var.get(),
+      "| chiave:", app.btn_key.cget("state"),
+      "| modello:", app.btn_model.cget("text"), app.btn_model.cget("state"))
+assert app.btn_model.cget("text") == "Rimuovi"
+assert str(app.btn_model.cget("state")) == "normal"
+
+app.btn_model.invoke()
+for _ in range(3):
+    app.update()
+print("after remove: label ->", app.trans_key_var.get(), "| modello:", app.btn_model.cget("text"))
+assert tr_state["removed"] == 1 and not tr_state["ready"]
+assert app.btn_model.cget("text") == "Scarica"
+
+app.btn_model.invoke()
+deadline = time.time() + 5
+while time.time() < deadline and app._downloading:
+    app.update()
+    time.sleep(0.02)
+print("after download: label ->", app.trans_key_var.get(), "| modello:", app.btn_model.cget("text"))
+assert tr_state["downloaded"] == 1 and tr_state["ready"]
+assert app.btn_model.cget("text") == "Rimuovi"
+
 app.trans_provider_combo.current(0)
 app._on_translate_changed()
 for _ in range(3):

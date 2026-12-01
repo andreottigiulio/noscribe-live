@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import shutil
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -107,6 +108,44 @@ def local_model_ready():
         return True
     except Exception:
         return False
+
+
+def _local_model_dirs():
+    repo_dir = "models--" + LOCAL_MODEL.replace("/", "--")
+    return (
+        os.path.join(config.MODELS_DIR, repo_dir),
+        os.path.join(config.MODELS_DIR, "hub", repo_dir),
+    )
+
+
+def local_model_size():
+    total = 0
+    for folder in _local_model_dirs():
+        for root, _dirs, files in os.walk(folder):
+            for name in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, name))
+                except OSError:
+                    pass
+    return total
+
+
+def download_local_model():
+    from huggingface_hub import snapshot_download
+
+    try:
+        return snapshot_download(LOCAL_MODEL, cache_dir=config.MODELS_DIR)
+    except Exception as exc:
+        raise TranslationError("download modello NLLB fallito: %s" % exc) from exc
+
+
+def remove_local_model():
+    removed = False
+    for folder in _local_model_dirs():
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
+            removed = True
+    return removed
 
 
 def _cpu_threads():

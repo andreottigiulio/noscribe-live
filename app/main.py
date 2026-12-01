@@ -113,6 +113,8 @@ class App(tk.Tk):
         self.level = 0.0
         self.dropped = 0
         self.latencies = deque(maxlen=12)
+        self._downloading = False
+        self._dl_last_update = 0.0
 
         self.title("noScribe Live")
         self.geometry("780x600")
@@ -205,6 +207,8 @@ class App(tk.Tk):
         self.trans_target_combo.bind("<<ComboboxSelected>>", self._on_translate_changed)
         self.btn_key = ttk.Button(row3, text="Chiave API…", width=12, command=self._edit_api_key)
         self.btn_key.pack(side="left")
+        self.btn_model = ttk.Button(row3, text="Scarica", width=9, command=self._toggle_local_model)
+        self.btn_model.pack(side="left", padx=(6, 0))
         self.trans_key_var = tk.StringVar(value="")
         ttk.Label(row3, textvariable=self.trans_key_var, style="Hint.TLabel").pack(side="left", padx=(8, 0))
 
@@ -265,12 +269,13 @@ class App(tk.Tk):
         target = self.cfg.get("translate_target") or "IT"
         tcodes = [code for _, code in TRANSLATE_TARGETS]
         self.trans_target_combo.current(tcodes.index(target) if target in tcodes else 0)
-        self._update_key_label()
+        self._update_translate_status()
 
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
+            self.btn_model,
         ]
 
     def _refresh_devices(self, initial=False):
@@ -405,21 +410,78 @@ class App(tk.Tk):
         if 0 <= pos < len(TRANSLATE_TARGETS):
             self.cfg["translate_target"] = TRANSLATE_TARGETS[pos][1]
         config.save(self.cfg)
-        self._update_key_label()
+        self._update_translate_status()
 
-    def _update_key_label(self):
+    def _update_translate_status(self):
         provider = self.cfg.get("translate_provider")
+        idle = self.state == "idle"
         if provider == "deepl":
             key = os.environ.get("DEEPL_API_KEY") or self.cfg.get("deepl_api_key") or ""
             self.trans_key_var.set("chiave impostata" if key else "chiave mancante")
-            self.btn_key.configure(state="normal")
+            self.btn_key.configure(state="normal" if idle else "disabled")
         elif provider == "local":
-            ready = translate_mod.local_model_ready()
-            self.trans_key_var.set("modello pronto" if ready else "modello mancante (setup.cmd -TranslateLocal)")
+            if self._downloading:
+                self.trans_key_var.set("scarico modello…")
+            elif translate_mod.local_model_ready():
+                size_mb = translate_mod.local_model_size() / 1e6
+                self.trans_key_var.set("modello pronto (%.0f MB)" % size_mb)
+            else:
+                self.trans_key_var.set("modello mancante")
             self.btn_key.configure(state="disabled")
         else:
             self.trans_key_var.set("")
             self.btn_key.configure(state="disabled")
+        self._update_model_button()
+
+    def _update_model_button(self):
+        provider = self.cfg.get("translate_provider")
+        if provider != "local" or self.state != "idle":
+            self.btn_model.configure(state="disabled")
+        elif self._downloading:
+            self.btn_model.configure(text="Scarico…", state="disabled")
+        elif translate_mod.local_model_ready():
+            self.btn_model.configure(text="Rimuovi", state="normal")
+        else:
+            self.btn_model.configure(text="Scarica", state="normal")
+
+    def _toggle_local_model(self):
+        if self._downloading or self.state != "idle":
+            return
+        if translate_mod.local_model_ready():
+            if not messagebox.askyesno(
+                "Rimuovi modello",
+                "Eliminare il modello NLLB locale (≈%.0f MB)?\n\n"
+                "La traduzione locale resterà disattivata finché non lo scarichi di nuovo."
+                % (translate_mod.local_model_size() / 1e6),
+                parent=self,
+            ):
+                return
+            try:
+                translate_mod.remove_local_model()
+            except OSError as exc:
+                messagebox.showerror("Errore", "Rimozione non riuscita:\n%s" % exc, parent=self)
+                return
+            log.info("modello NLLB rimosso")
+            self._insert(None, "Modello NLLB rimosso dal disco.", "meta")
+            self.status_var.set("Modello NLLB rimosso")
+            self._update_translate_status()
+        else:
+            self._download_local()
+
+    def _download_local(self):
+        self._downloading = True
+        self._dl_last_update = 0.0
+        self.trans_key_var.set("scarico modello…")
+        self._update_model_button()
+        threading.Thread(target=self._download_local_worker, daemon=True).start()
+
+    def _download_local_worker(self):
+        try:
+            translate_mod.download_local_model()
+        except Exception as exc:
+            self.ui_q.put(("model_failed", str(exc)))
+        else:
+            self.ui_q.put(("model_done", translate_mod.local_model_size() / 1e6))
 
     def _edit_api_key(self):
         key = simpledialog.askstring(
@@ -432,7 +494,7 @@ class App(tk.Tk):
             return
         self.cfg["deepl_api_key"] = key.strip()
         config.save(self.cfg)
-        self._update_key_label()
+        self._update_translate_status()
 
     def _update_engine_label(self):
         if self.engine_desc == "Pronto":
@@ -718,6 +780,10 @@ class App(tk.Tk):
             pass
 
         self._draw_level()
+        if self._downloading and time.time() - self._dl_last_update > 0.8:
+            self._dl_last_update = time.time()
+            size_mb = translate_mod.local_model_size() / 1e6
+            self.trans_key_var.set("scarico modello… %.0f MB" % size_mb)
         if self.state == "running":
             pending = self.queue.qsize() if self.queue else 0
             extra = " · %d saltati" % self.dropped if self.dropped else ""
@@ -746,6 +812,18 @@ class App(tk.Tk):
         elif kind == "warn":
             self._insert(None, msg[1], "warn")
             self.status_var.set(msg[1])
+        elif kind == "model_done":
+            self._downloading = False
+            log.info("modello NLLB scaricato (%.0f MB)", msg[1])
+            self._insert(None, "Modello NLLB scaricato (%.0f MB)." % msg[1], "meta")
+            self.status_var.set("Modello NLLB scaricato")
+            self._update_translate_status()
+        elif kind == "model_failed":
+            self._downloading = False
+            log.error("download modello NLLB fallito: %s", msg[1])
+            self._insert(None, "Download modello NLLB fallito: %s" % msg[1], "err")
+            self.status_var.set("Download modello fallito")
+            self._update_translate_status()
         elif kind == "error":
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])
@@ -783,7 +861,7 @@ class App(tk.Tk):
             else:
                 widget.configure(state="normal" if enabled else "disabled")
         if enabled:
-            self._update_key_label()
+            self._update_translate_status()
 
     def _on_close(self):
         try:
