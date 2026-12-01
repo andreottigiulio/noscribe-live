@@ -215,6 +215,9 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
 - VC++: il controllo è per presenza dei file in `System32` (non versione); se manca anche un solo file si copia il set portabile completo (versione coerente 14.44).
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
 - `integration.py` è sensibile ai tempi del feeder finto: occasionalmente una sessione può risultare vuota/corta per scheduling; rilanciare il test (le esecuzioni buone stampano "integration OK").
+- `noScribeLive.exe` non è firmato: SmartScreen/antivirus possono avvisare; è solo un launcher
+  (non un bundle autonomo) e richiede .NET Framework 4 per essere compilato in fase di build.
+  Su un PC di build senza `csc.exe` il pacchetto viene creato senza exe (resta `start.cmd`).
 
 ## Prossimi passi suggeriti
 
@@ -231,10 +234,11 @@ Repository **pubblico**: https://github.com/andreottigiulio/noscribe-live (branc
 Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.exe`
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
-Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `cd01b0d` (release v1.0.0 nei docs; fix symlink HF in `302b6a7`).
-Release **v1.0.0**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
-con asset `noscribe-live-20261201-1856.zip` (636 KB, bootstrap al primo avvio).
+Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
+Ultimo commit pubblicato: `93961fc` (launcher noScribeLive.exe; fix symlink in `302b6a7`).
+Release **v1.0.1**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.1
+con asset `noscribe-live-20261201-1904.zip` (641 KB, `noScribeLive.exe` + bootstrap).
+Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
 
 ## Cronologia modifiche
 
@@ -254,3 +258,4 @@ con asset `noscribe-live-20261201-1856.zip` (636 KB, bootstrap al primo avvio).
 - 2026-12-01: pannello **Video…**: `app/ffmpeg.py` (download portatile BtbN, burn-in/soft, progresso, zip-slip guard), UI con thread e stati, `setup.cmd -Ffmpeg`, diagnostica ffmpeg, test unitari e render reale.
 - 2026-12-01: fix distribuzione: `app/hf_download.py` (fallback copia/spostamento se i symlink non sono consentiti, WinError 1314) usato da UI e setup; `setup.ps1` verifica `$LASTEXITCODE` dopo pip e download; test `hf_download_test.py`; build da clone pulito verificata.
 - 2026-12-01: pubblicata release **v1.0.0** con zip sorgenti self-bootstrap (`start.cmd` scarica tutto al primo avvio); README con link release.
+- 2026-12-01: avvio con **noScribeLive.exe**: launcher C# (`launcher/launcher.cs`, .NET Framework) compilato da `build.ps1` con `csc.exe` e incluso nello zip; al primo avvio esegue `setup.ps1` e poi apre l'app senza console; README riscritto (requisiti, privacy, exe, SmartScreen); release **v1.0.1**.
