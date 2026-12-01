@@ -84,5 +84,27 @@ print("status:", app.status_var.get())
 print("engine:", app.engine_lbl.get())
 print("hint:", app.hint_var.get())
 print("start button:", app.btn_toggle.cget("text"), app.btn_toggle.cget("state"))
+
+app.btn_export.invoke()
+print("export empty ->", app.status_var.get())
+assert app.status_var.get() == "Niente da esportare"
+
+out = os.path.join(os.environ["TEMP"], "noscribe_export_smoke.vtt")
+if os.path.exists(out):
+    os.remove(out)
+main.filedialog.asksaveasfilename = lambda **k: out
+app.cues = [
+    {"start": 0.0, "end": 1.5, "text": "Ciao", "translation": "Hello"},
+    {"start": 1.6, "end": 3.0, "text": "Mondo", "translation": ""},
+]
+app.btn_export.invoke()
+with open(out, encoding="utf-8") as fh:
+    vtt = fh.read()
+print("export vtt:", vtt.replace("\n", " | "))
+assert vtt.startswith("WEBVTT\n\n")
+assert "00:00:00.000 --> 00:00:01.500\nCiao\nHello" in vtt
+assert app.status_var.get() == "Esportato: noscribe_export_smoke.vtt"
+os.remove(out)
+
 app.destroy()
 print("UI smoke OK")

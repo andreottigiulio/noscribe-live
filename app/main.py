@@ -14,6 +14,7 @@ import numpy as np
 
 import config
 import engine as engine_mod
+import export as export_mod
 import translate as translate_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
@@ -107,6 +108,7 @@ class App(tk.Tk):
         self.devices = []
         self.device_index = None
         self.transcript = []
+        self.cues = []
         self.session_path = None
         self.session_start = 0.0
         self.prompt_tail = ""
@@ -224,6 +226,8 @@ class App(tk.Tk):
         self.btn_copy.pack(side="left", padx=(8, 0))
         self.btn_save = ttk.Button(actions, text="Salva", width=8, command=self._save)
         self.btn_save.pack(side="left", padx=(6, 12))
+        self.btn_export = ttk.Button(actions, text="Esporta…", width=9, command=self._export)
+        self.btn_export.pack(side="left", padx=(0, 12))
 
         self.meter = tk.Canvas(actions, width=140, height=8, bg="#dfe3e8",
                                highlightthickness=0, bd=0)
@@ -600,6 +604,7 @@ class App(tk.Tk):
         self.session_path = os.path.join(
             config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S.txt")
         )
+        self.cues = []
         self.prompt_tail = ""
         self.dropped = 0
         self.latencies.clear()
@@ -657,7 +662,8 @@ class App(tk.Tk):
                     self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
                     translator = None
             self.ui_q.put(
-                ("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0, translated)
+                ("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0,
+                 translated, max(0.0, end_ts - len(audio) / 16000.0), float(end_ts))
             )
 
     def _stop(self):
@@ -776,6 +782,34 @@ class App(tk.Tk):
         except OSError as exc:
             messagebox.showerror("Errore", "Salvataggio non riuscito:\n%s" % exc, parent=self)
 
+    def _export(self):
+        if not self.cues:
+            self.status_var.set("Niente da esportare")
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            initialdir=config.TRANSCRIPTS_DIR,
+            initialfile="sottotitoli-%s.srt" % time.strftime("%Y%m%d-%H%M%S"),
+            defaultextension=".srt",
+            filetypes=[
+                ("Sottotitoli SRT", "*.srt"),
+                ("WebVTT", "*.vtt"),
+                ("Testo con tempi", "*.txt"),
+                ("Tutti i file", "*.*"),
+            ],
+        )
+        if not path:
+            return
+        extension = os.path.splitext(path)[1].lower()
+        try:
+            content = export_mod.build(extension, self.cues)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            self.status_var.set("Esportato: %s" % os.path.basename(path))
+            log.info("esportati %d sottotitoli in %s", len(self.cues), path)
+        except OSError as exc:
+            messagebox.showerror("Errore", "Esportazione non riuscita:\n%s" % exc, parent=self)
+
     # ---------- loop ----------
 
     def _pump_ui(self):
@@ -834,9 +868,12 @@ class App(tk.Tk):
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])
         elif kind == "line":
-            _, ts, text, elapsed, duration, translated = msg
+            _, ts, text, elapsed, duration, translated, start, end = msg
             self._insert(ts, text)
             self.transcript.append((ts, text, translated or ""))
+            self.cues.append(
+                {"start": start, "end": end, "text": text, "translation": translated or ""}
+            )
             self._append_session("%s  %s" % (ts, text))
             if translated:
                 self._insert(None, "    → " + translated, "tr")

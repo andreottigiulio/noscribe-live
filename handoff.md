@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-01 19:20
+Ultimo aggiornamento: 2026-12-01 19:45
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,6 +19,7 @@ con modello reale (EN→IT, DE→IT) su questa CPU.
 | Percorso | Contenuto |
 |---|---|
 | `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, installazione/rimozione modello locale |
+| `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
 | `app/audio.py` | input WASAPI via sounddevice + audio di sistema (loopback via `soundcard`), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
@@ -31,7 +32,7 @@ con modello reale (EN→IT, DE→IT) su questa CPU.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -72,6 +73,23 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
 - Un errore di traduzione per-segmento disattiva il traduttore e mostra un avviso,
   la trascrizione continua. Header sessione: `Traduzione: <provider> → <lingua>`.
 
+## Esportazione con tempi e sottotitoli
+
+Pulsante **Esporta…** accanto a Salva (filedialog: SRT/VTT/TXT; default
+`sottotitoli-<data>.srt` in `transcripts/`). Formato scelto dall'estensione.
+
+- `self.cues` accumula `{start, end, text, translation}` per sessione (reset in
+  `_start_worker`); `_worker` invia un `line` a 8 campi con inizio =
+  `max(0, fine - durata_audio)` e fine = timestamp di fine segmento (secondi relativi
+  all'inizio sessione). I primi 0,25 s di pre-roll di Whisper possono anticipare la
+  prima frase.
+- `app/export.py` (puro, senza Tk): `fmt_srt` (`HH:MM:SS,mmm`), `fmt_vtt`
+  (`HH:MM:SS.mmm`), `build_srt` (blocchi numerati), `build_vtt` (header `WEBVTT`),
+  `build_text` (`[inizio → fine]  testo`, traduzione indentata con `→`), `BUILDERS`,
+  `build(extension, cues)`; `.srt` come fallback. Traduzione presente = seconda riga
+  del cue (sottotitoli bilingui). Scrittura UTF-8, errori `OSError` in messagebox.
+- Con ffmpeg: `ffmpeg -i video.mp4 -vf subtitles=sottotitoli.srt out.mp4`.
+
 ## Adattamento hardware (requisito permanente)
 
 - GPU: `float16` (fallback `int8_float16`, `int8`), `beam_size=2`; se mancano le lib CUDA → ripiego automatico su CPU con avviso.
@@ -94,12 +112,13 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti)
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake → VTT scritto e verificato
 - `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
-- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`
+- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso
+- `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto
 - `setup.ps1` → parsing PowerShell OK (parametri `-Cuda -NoGpu -TranslateLocal -Model`)
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
@@ -122,6 +141,7 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
 - Prova su un PC con GPU NVIDIA reale (verifica CUDA/cuDNN via `setup.cmd` + `diagnostica.cmd`).
 - Prova con virtual cable attiva su PC con periferiche audio.
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
+- Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
 - Eventuale icona/packaging (es. cartella zippata pronta).
 
 ## Git
@@ -131,7 +151,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `ce3917e` (traduzione locale CPU/GPU con fallback).
+Ultimo commit pubblicato: `5862ab5` (handoff GPU; il prossimo commit include l'export).
 
 ## Cronologia modifiche
 
@@ -145,3 +165,4 @@ Ultimo commit pubblicato: `ce3917e` (traduzione locale CPU/GPU con fallback).
 - 2026-12-01: traduzione opzionale: DeepL (v2 REST) e motore locale NLLB-200 CT2 int8; UI provider/lingua/chiave, `Engine.transcribe` restituisce la lingua rilevata, setup `-TranslateLocal`, requirements `transformers`/`sentencepiece`, test e README aggiornati.
 - 2026-12-01: modello locale installabile/rimovibile dalla UI (`Scarica`/`Rimuovi` con conferma, download in thread con dimensione live); funzioni `download_local_model`/`remove_local_model`/`local_model_size`, test `model_manage_test.py` e smoke UI aggiornati.
 - 2026-12-01: traduzione locale su CPU **o GPU** come la scelta Motore (compute `int8_float16`/`float16` su GPU, fallback automatico su CPU), header sessione con device reale, test di fallback GPU→CPU.
+- 2026-12-01: export con tempi e sottotitoli: `app/export.py` (SRT/WebVTT/testo, bilingue), cue per sessione dal worker, pulsante `Esporta…`, test unitari e integration/smoke aggiornati, README con esempio ffmpeg.

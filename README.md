@@ -34,7 +34,29 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
 5. **Avvia**. La trascrizione appare man mano che si parla; `Copia` e `Salva` esportano il testo.
-   Ogni sessione viene comunque salvata in `transcripts/`.
+   `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
+   timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/`.
+
+## Esportazione con tempi e sottotitoli
+
+`Esporta…` scrive le frasi con inizio/fine (tempi relativi all'inizio della sessione, al
+millisecondo) nel formato scelto dall'estensione del file:
+
+- **`.srt`** — sottotitoli SubRip; se la traduzione è attiva, la seconda riga di ogni blocco
+  è la frase tradotta (sottotitoli bilingui).
+- **`.vtt`** — WebVTT, stesso contenuto con l'intestazione `WEBVTT`.
+- **`.txt`** — testo leggibile con `[inizio → fine]` per ogni frase.
+
+I sottotitoli si possono bruciare in un video con ffmpeg:
+
+```
+ffmpeg -i video.mp4 -vf subtitles=sottotitoli.srt video_sottotitolato.mp4
+```
+
+I tempi partono da quando premi **Avvia**: se monti i sottotitoli su una registrazione
+fatta in contemporanea allineano da soli; i primi 0,25 s di pre-roll di Whisper possono
+far partire leggermente prima la prima frase. Il file viene scritto in UTF-8.
+
 
 ## Traduzione (opzionale)
 

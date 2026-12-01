@@ -118,6 +118,16 @@ print("local session:", len(local_lines))
 for ts, text, translated in local_lines:
     print("  ", ts, "|", text, "|", translated)
 
+print("cues:", app.cues)
+assert app.cues, "nessun cue con timing"
+for cue in app.cues:
+    assert 0.0 <= cue["start"] <= cue["end"], cue
+    assert cue["text"], cue
+srt = main.export_mod.build_srt(app.cues)
+assert "-->" in srt and "And so my fellow Americans" in srt, srt
+print("srt preview:")
+print(srt)
+
 print("state:", app.state)
 print("engine label:", app.engine_lbl.get())
 print("errori dialog:", errors)
