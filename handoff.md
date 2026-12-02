@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 02:15
+Ultimo aggiornamento: 2026-12-02 02:05
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,8 +19,9 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.5** pubblicata su GitHub: zip leggero self-bootstrap con launcher
-(`noScribeLive.exe`), pulsante **Pulisci** (Ctrl+L) e fix del download NLLB (issue #2).
+Release **v1.0.6** pubblicata su GitHub: zip leggero self-bootstrap con il download dei
+modelli Whisper non pre-scaricati al primo uso (avanzamento in MB).
+Release precedente v1.0.5: Pulisci (Ctrl+L) e fix del download NLLB (issue #2).
 Release precedente v1.0.4: fix audio della issue #1 (COM loopback + fallback WASAPI/MME).
 Issue #1 (avvio audio) corretta e **verificata dall'utente dalla v1.0.4**: COM del loopback
 e fallback WASAPI/MME per l'input (vedi "Sorgenti audio"); issue GitHub chiusa come completata.
@@ -32,7 +33,7 @@ Aggiunto **Pulisci** (Ctrl+L) per svuotare la finestra del testo (chiede conferm
 Modelli Whisper non pre-scaricati (tutti tranne quello scelto da `setup.ps1`): prima restavano
 su «Caricamento» perché faster-whisper li scaricava in silenzio; ora l'app controlla la cache,
 scarica il modello mancante prima di creare il motore e mostra l'avanzamento in MB nella barra
-di stato. Fix pronto e testato, non ancora pubblicato in una release.
+di stato. Pubblicato nella v1.0.6.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
@@ -366,7 +367,9 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `6bc7053` (handoff release v1.0.5; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `44cb577` (download modelli Whisper mancanti con avanzamento MB; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Release **v1.0.6**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.6
+con asset `noscribe-live-20261202-0201.zip` (656 KB, download modelli Whisper al primo uso).
 Release **v1.0.5**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.5
 con asset `noscribe-live-20261202-0107.zip` (655 KB, Pulisci + fix download NLLB).
 Release **v1.0.4**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.4
@@ -411,3 +414,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: issue **#1 chiusa** come completata (fix nella v1.0.4, conferma dell'utente) con commento pubblico e link alla release.
 - 2026-12-02: pubblicata release **v1.0.5** (`noscribe-live-20261202-0107.zip`, 655 KB) con Pulisci (Ctrl+L) e fix download NLLB; pubblicazione via REST API (gh in crash).
 - 2026-12-02: **download modelli Whisper al primo uso**: `engine.model_cache_dir/model_downloaded/ensure_model`; `_start_worker` scarica il modello mancante prima di creare il motore, messaggi `model_dl`/`model_ready` e avanzamento in MB nella barra di stato (`_pump_ui`, `_dir_size`); test `model_download_test.py`, `model_fetch_test.py` (base reale 147,9 MB + load) e smoke UI esteso; README aggiornato.
+- 2026-12-02: pubblicata release **v1.0.6** (`noscribe-live-20261202-0201.zip`, 656 KB) con il download dei modelli Whisper non pre-scaricati; pubblicazione via REST API (gh in crash).
