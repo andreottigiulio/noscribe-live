@@ -2,6 +2,8 @@
 import os
 import sys
 
+import numpy as np
+
 base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, os.path.join(base, "app"))
 
@@ -49,6 +51,7 @@ class FakeSD:
         self.devices = devices
         self.failing = set(failing)
         self.opened = []
+        self.last_kwargs = {}
 
     def query_hostapis(self):
         return HOSTAPIS
@@ -64,6 +67,7 @@ class FakeSD:
                 "WdmSyncIoctl: DeviceIoControl GLE = 0x00000490"
             )
         self.opened.append((device, samplerate))
+        self.last_kwargs = kwargs
         return FakeStream(device, samplerate)
 
 
@@ -127,6 +131,31 @@ def test_start_raises_with_all_attempts():
     print("OK start segnala tutti i tentativi falliti")
 
 
+def test_overflow_reported_once():
+    class Status:
+        input_overflow = True
+
+        def __str__(self):
+            return "input overflow"
+
+    fake = FakeSD(make_devices())
+    src = audio.AudioSource()
+    errors = []
+    with_fake_sd(
+        fake,
+        lambda: src.start(
+            2, lambda block: None,
+            on_error=lambda msg, fatal=False: errors.append((msg, fatal)),
+        ),
+    )
+    callback = fake.last_kwargs["callback"]
+    callback(np.zeros((1600, 1), dtype=np.float32), 1600, None, Status())
+    callback(np.zeros((1600, 1), dtype=np.float32), 1600, None, Status())
+    assert len(errors) == 1, errors
+    assert not errors[0][1] and "overflow" in errors[0][0], errors
+    print("OK overflow dell'ingresso riportato una volta (non fatale)")
+
+
 def test_same_device_truncation():
     assert audio.AudioSource._same_device(
         "CABLE Output (VB-Audio Virtual Cable)",
@@ -171,6 +200,7 @@ test_listing_falls_back_to_mme()
 test_listing_last_resort_wdm_ks()
 test_start_retries_other_hostapi()
 test_start_raises_with_all_attempts()
+test_overflow_reported_once()
 test_same_device_truncation()
 test_loopback_maps_error_and_inits_com()
 print("audio fallback OK")

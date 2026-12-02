@@ -2,6 +2,7 @@ import glob
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -148,6 +149,14 @@ def ensure_model(model_name):
     return download_model(model_name, cache_dir=config.MODELS_DIR)
 
 
+def remove_model(model_name):
+    """Delete a model from the local cache. Returns the removed folder (or None)."""
+    path = model_cache_dir(model_name)
+    if path and os.path.isdir(path):
+        shutil.rmtree(path)
+    return path
+
+
 class Engine:
     """faster-whisper wrapper (same Whisper/CTranslate2 stack used by noScribe)."""
 
@@ -192,12 +201,15 @@ class Engine:
             return f"{self.model_name} · {self.compute_type} · GPU"
         return f"{self.model_name} · {self.compute_type} · CPU ×{self.cpu_threads}"
 
-    def transcribe(self, audio, language=None, prompt=None):
+    def transcribe(self, audio, language=None, prompt=None, vad_filter=True,
+                   vad_threshold=0.5):
         kwargs = dict(
             beam_size=self.beam_size,
             temperature=0.0,
-            vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=300, speech_pad_ms=80),
+            vad_filter=vad_filter,
+            vad_parameters=dict(
+                threshold=vad_threshold, min_silence_duration_ms=300, speech_pad_ms=80
+            ),
             condition_on_previous_text=False,
             without_timestamps=True,
             no_speech_threshold=0.6,

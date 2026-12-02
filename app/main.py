@@ -25,6 +25,23 @@ from audio import (
 from streaming import Segmenter
 
 MODELS = ["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"]
+MODEL_BYTES = {
+    "tiny": 80 * 1024 ** 2,
+    "base": 150 * 1024 ** 2,
+    "small": 500 * 1024 ** 2,
+    "medium": 1550 * 1024 ** 2,
+    "large-v3": 3100 * 1024 ** 2,
+    "large-v3-turbo": 1650 * 1024 ** 2,
+}
+
+
+def _size_text(num_bytes):
+    if num_bytes >= 1024 ** 3:
+        return "%.1f GB" % (num_bytes / 1024.0 ** 3)
+    return "%.0f MB" % (num_bytes / 1024.0 ** 2)
+
+
+SEGMENT_CHOICES = (2, 3, 4, 5, 6, 8, 10, 12, 15)
 SOURCE_MODES = [
     ("Periferica di input", "device"),
     ("Audio di sistema (loopback)", "loopback"),
@@ -117,6 +134,9 @@ class App(tk.Tk):
         self.prompt_tail = ""
         self.level = 0.0
         self.dropped = 0
+        self.backlog_s = 0.0
+        self._backlog_lock = threading.Lock()
+        self._lag_warned = False
         self.latencies = deque(maxlen=12)
         self._downloading = False
         self._dl_last_update = 0.0
@@ -126,6 +146,11 @@ class App(tk.Tk):
         self._model_dl_name = None
         self._model_dl_dir = None
         self._model_dl_last = 0.0
+        self.models_win = None
+        self.model_rows = {}
+        self._mgr_downloading = None
+        self._mgr_last = 0.0
+        self._vad_save_after = None
         self.overlay = None
         self.overlay_text = None
         self._overlay_geo_after = None
@@ -226,6 +251,39 @@ class App(tk.Tk):
         self.gpu_info_var = tk.StringVar(value="")
         ttk.Label(row2, textvariable=self.gpu_info_var, style="Hint.TLabel").pack(side="left")
 
+        row2b = ttk.Frame(controls)
+        row2b.pack(fill="x", pady=(6, 0))
+        self.btn_models = ttk.Button(row2b, text="Modelli…", width=10, command=self._open_models)
+        self.btn_models.pack(side="right")
+        ttk.Label(row2b, text="Blocchi").pack(side="left")
+        self.seg_combo = ttk.Combobox(
+            row2b, state="readonly", width=5,
+            values=["%d s" % secs for secs in SEGMENT_CHOICES],
+        )
+        self.seg_combo.pack(side="left", padx=(6, 14))
+        self.seg_combo.bind("<<ComboboxSelected>>", self._on_segment_selected)
+        self.vad_var = tk.BooleanVar(value=bool(self.cfg.get("vad_filter", True)))
+        self.vad_check = ttk.Checkbutton(
+            row2b, text="Filtro voce", variable=self.vad_var, command=self._on_vad_changed
+        )
+        self.vad_check.pack(side="left")
+        ttk.Label(row2b, text="Soglia").pack(side="left", padx=(12, 0))
+        self.vad_thr_var = tk.DoubleVar(value=self._vad_threshold())
+        self.vad_scale = ttk.Scale(
+            row2b, from_=0.10, to=0.90, length=100,
+            variable=self.vad_thr_var, command=self._on_vad_threshold,
+        )
+        self.vad_scale.pack(side="left", padx=(4, 4))
+        self.vad_thr_lbl = ttk.Label(
+            row2b, text=("%.2f" % self._vad_threshold()).replace(".", ","),
+            style="Hint.TLabel", width=4,
+        )
+        self.vad_thr_lbl.pack(side="left")
+        ttk.Label(
+            row2b, text="più s = più ritardo", style="Hint.TLabel"
+        ).pack(side="left", padx=(8, 0))
+        self._update_vad_scale_state()
+
         row3 = ttk.Frame(controls)
         row3.pack(fill="x", pady=(6, 0))
         ttk.Label(row3, text="Traduzione").pack(side="left")
@@ -314,7 +372,9 @@ class App(tk.Tk):
 
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
-            self.lang_combo, self.rb_cpu, self.rb_gpu,
+            self.lang_combo, self.seg_combo, self.vad_check, self.vad_scale,
+            self.btn_models,
+            self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
             self.btn_model,
         ]
@@ -393,6 +453,10 @@ class App(tk.Tk):
         code = self.cfg.get("language") or "auto"
         self.lang_combo.current(codes.index(code) if code in codes else 0)
 
+        secs = self._segment_seconds()
+        pos = min(range(len(SEGMENT_CHOICES)), key=lambda i: abs(SEGMENT_CHOICES[i] - secs))
+        self.seg_combo.current(pos)
+
         cuda = engine_mod.cuda_device_count()
         self.cuda_count = cuda
         self.gpu_vram = engine_mod.gpu_memory_mb() if cuda else 0
@@ -425,8 +489,229 @@ class App(tk.Tk):
         self._update_engine_label()
 
     def _on_model_selected(self, _event=None):
-        self.cfg["model"] = self.model_combo.get()
+        model = self.model_combo.get()
+        self.cfg["model"] = model
         config.save(self.cfg)
+        if not engine_mod.model_downloaded(model):
+            self.status_var.set(
+                "Modello %s non installato — premi Avvia per scaricarlo" % model
+            )
+        self._refresh_model_rows()
+
+    def _segment_seconds(self):
+        try:
+            secs = float(self.cfg.get("segment_seconds", 4))
+        except (TypeError, ValueError):
+            secs = 4.0
+        return min(float(max(SEGMENT_CHOICES)), max(float(min(SEGMENT_CHOICES)), secs))
+
+    def _on_segment_selected(self, _event=None):
+        pos = self.seg_combo.current()
+        if 0 <= pos < len(SEGMENT_CHOICES):
+            self.cfg["segment_seconds"] = SEGMENT_CHOICES[pos]
+            config.save(self.cfg)
+
+    def _vad_threshold(self):
+        try:
+            thr = float(self.cfg.get("vad_threshold", 0.5))
+        except (TypeError, ValueError):
+            thr = 0.5
+        return min(0.9, max(0.1, thr))
+
+    def _on_vad_changed(self):
+        self.cfg["vad_filter"] = bool(self.vad_var.get())
+        config.save(self.cfg)
+        self._update_vad_scale_state()
+
+    def _on_vad_threshold(self, value=None):
+        try:
+            thr = float(value if value is not None else self.vad_thr_var.get())
+        except (TypeError, ValueError):
+            return
+        thr = min(0.9, max(0.1, thr))
+        self.cfg["vad_threshold"] = round(thr, 2)
+        label = getattr(self, "vad_thr_lbl", None)
+        if label is not None:
+            label.configure(text=("%.2f" % thr).replace(".", ","))
+        if self._vad_save_after is not None:
+            self.after_cancel(self._vad_save_after)
+        self._vad_save_after = self.after(300, self._save_vad_threshold)
+
+    def _save_vad_threshold(self):
+        self._vad_save_after = None
+        config.save(self.cfg)
+
+    def _update_vad_scale_state(self):
+        self.vad_scale.configure(state="normal" if self.vad_var.get() else "disabled")
+
+    # ---------- models ----------
+
+    def _open_models(self):
+        if self.state != "idle":
+            return
+        if self.models_win is not None and self.models_win.winfo_exists():
+            self.models_win.lift()
+            self.models_win.focus_force()
+            return
+        win = tk.Toplevel(self)
+        win.title("Modelli Whisper")
+        win.transient(self)
+        win.resizable(False, False)
+        win.configure(bg="#eef0f3")
+        width, height = 660, 430
+        self.update_idletasks()
+        x = self.winfo_rootx() + max(0, (self.winfo_width() - width) // 2)
+        y = self.winfo_rooty() + max(0, (self.winfo_height() - height) // 2)
+        win.geometry("%dx%d+%d+%d" % (width, height, x, y))
+        head = ttk.Frame(win)
+        head.pack(fill="x", padx=14, pady=(12, 2))
+        ttk.Label(head, text="Modelli disponibili", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            head,
+            text=("I file restano su questo PC (cartella models/). "
+                  "Servono solo quando avvii la trascrizione; la dimensione è indicativa."),
+            style="Hint.TLabel", wraplength=620, justify="left",
+        ).pack(anchor="w", pady=(2, 0))
+        body = ttk.Frame(win)
+        body.pack(fill="both", expand=True, padx=14, pady=8)
+        self.model_rows = {}
+        for name in MODELS:
+            rowf = ttk.Frame(body)
+            rowf.pack(fill="x", pady=3)
+            ttk.Label(rowf, text=name, width=16,
+                      font=("Segoe UI", 9, "bold")).pack(side="left")
+            status = tk.StringVar(value="…")
+            ttk.Label(rowf, textvariable=status, width=24,
+                      style="Status.TLabel").pack(side="left")
+            bar = ttk.Progressbar(rowf, length=140, maximum=100)
+            bar.pack(side="left", padx=(4, 8))
+            action = ttk.Button(
+                rowf, text="Usa", width=9,
+                command=lambda n=name: self._model_action(n),
+            )
+            action.pack(side="right")
+            remove = ttk.Button(
+                rowf, text="Rimuovi", width=9,
+                command=lambda n=name: self._remove_model(n),
+            )
+            remove.pack(side="right", padx=(0, 4))
+            self.model_rows[name] = {
+                "status": status, "bar": bar, "action": action, "remove": remove,
+            }
+        foot = ttk.Frame(win)
+        foot.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Label(foot, text="La rimozione cancella i file: potrai scaricarli di nuovo.",
+                  style="Hint.TLabel").pack(side="left")
+        ttk.Button(foot, text="Chiudi", width=9, command=self._close_models).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", self._close_models)
+        self.models_win = win
+        self._refresh_model_rows()
+
+    def _close_models(self):
+        if self.models_win is not None:
+            try:
+                self.models_win.destroy()
+            except tk.TclError:
+                pass
+        self.models_win = None
+        self.model_rows = {}
+
+    def _model_action(self, name):
+        if engine_mod.model_downloaded(name):
+            self._use_model(name)
+        else:
+            self._download_model(name)
+
+    def _use_model(self, name):
+        if self.state != "idle":
+            return
+        self.model_combo.set(name)
+        self._on_model_selected()
+        self.status_var.set("Modello selezionato: %s" % name)
+
+    def _download_model(self, name):
+        if self._mgr_downloading or self.state != "idle":
+            return
+        self._mgr_downloading = name
+        self._mgr_last = 0.0
+        self.btn_toggle.configure(state="disabled", bg="#93b4ea")
+        self.status_var.set("Scarico modello %s…" % name)
+        threading.Thread(
+            target=self._download_model_worker, args=(name,), daemon=True
+        ).start()
+        self._refresh_model_rows()
+
+    def _download_model_worker(self, name):
+        try:
+            engine_mod.ensure_model(name)
+            self.ui_q.put(("mgr_done", name, None))
+        except Exception as exc:
+            log.exception("download modello %s fallito", name)
+            self.ui_q.put(("mgr_done", name, str(exc)))
+
+    def _remove_model(self, name):
+        if self._mgr_downloading or self.state != "idle":
+            return
+        path = engine_mod.model_cache_dir(name)
+        size = self._dir_size(path) if path else 0
+        parent = self.models_win if self.models_win is not None else self
+        note = ""
+        if name == self.model_combo.get():
+            note = "\n\nÈ il modello selezionato: verrà scaricato di nuovo al prossimo avvio."
+        if not messagebox.askyesno(
+            "Rimuovi modello",
+            "Eliminare il modello «%s» (%s) dal disco?%s\n\n"
+            "Potrai scaricarlo di nuovo quando serve." % (name, _size_text(size), note),
+            parent=parent,
+        ):
+            return
+        try:
+            # libera il modello eventualmente ancora caricato da una sessione precedente
+            self.engine = None
+            engine_mod.remove_model(name)
+        except Exception as exc:
+            log.exception("rimozione modello %s fallita", name)
+            messagebox.showerror("Rimozione non riuscita", str(exc), parent=parent)
+            return
+        self.status_var.set("Modello %s rimosso" % name)
+        self._refresh_model_rows()
+
+    def _refresh_model_rows(self):
+        if self.models_win is None:
+            return
+        try:
+            if not self.models_win.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        current = self.model_combo.get()
+        busy = self.state != "idle" or self._mgr_downloading is not None
+        for name in MODELS:
+            row = self.model_rows.get(name)
+            if row is None:
+                continue
+            if name == self._mgr_downloading:
+                row["status"].set("scarico…")
+                row["action"].configure(text="Scarico…", state="disabled")
+                row["remove"].configure(state="disabled")
+                continue
+            installed = engine_mod.model_downloaded(name)
+            if installed:
+                size = self._dir_size(engine_mod.model_cache_dir(name))
+                in_use = name == current
+                row["status"].set(("in uso" if in_use else "installato") + " · " + _size_text(size))
+                row["bar"]["value"] = 100
+                row["action"].configure(
+                    text="In uso" if in_use else "Usa",
+                    state="disabled" if busy or in_use else "normal",
+                )
+                row["remove"].configure(state="disabled" if busy else "normal")
+            else:
+                expected = MODEL_BYTES.get(name, 0)
+                row["status"].set("non installato · ~" + _size_text(expected))
+                row["bar"]["value"] = 0
+                row["action"].configure(text="Scarica", state="disabled" if busy else "normal")
+                row["remove"].configure(state="disabled")
 
     def _on_language_selected(self, _event=None):
         pos = self.lang_combo.current()
@@ -570,10 +855,29 @@ class App(tk.Tk):
             return
         if self.state != "idle":
             return
+        if self._mgr_downloading:
+            messagebox.showinfo(
+                "Download in corso",
+                "Attendi la fine del download del modello %s." % self._mgr_downloading,
+                parent=self,
+            )
+            return
+        model = self.model_combo.get()
+        if not engine_mod.model_downloaded(model):
+            expected = MODEL_BYTES.get(model)
+            size = (" circa %s" % _size_text(expected)) if expected else ""
+            if not messagebox.askyesno(
+                "Modello non installato",
+                "Il modello «%s» non è ancora sul PC.\n\n"
+                "Devo scaricarlo%s da Hugging Face (una tantum). Procedo ora?\n\n"
+                "Puoi gestire i modelli anche dal pulsante «Modelli…»." % (model, size),
+                parent=self,
+            ):
+                self.status_var.set("Modello %s non scaricato" % model)
+                return
         self.state = "loading"
         self._set_inputs_enabled(False)
         self.btn_toggle.configure(text="Carico…", state="disabled", bg="#93b4ea")
-        model = self.model_combo.get()
         self.status_var.set("Carico modello %s…" % model)
         self.stop_event = threading.Event()
         self.active_stop = self.stop_event
@@ -604,26 +908,45 @@ class App(tk.Tk):
             daemon=True,
         ).start()
 
+    def _ensure_model_ui(self, model):
+        if engine_mod.model_downloaded(model):
+            return True
+        self.ui_q.put(("model_dl", model, engine_mod.model_cache_dir(model)))
+        try:
+            engine_mod.ensure_model(model)
+        except Exception as exc:
+            log.exception("download modello %s fallito", model)
+            self.ui_q.put(
+                ("failed", "Download del modello %s non riuscito: %s" % (model, exc))
+            )
+            return False
+        self.ui_q.put(("model_ready", model))
+        return True
+
     def _start_worker(self, stop_event, device, model, audio_index, loopback, tr_cfg):
-        if not engine_mod.model_downloaded(model):
-            self.ui_q.put(("model_dl", model, engine_mod.model_cache_dir(model)))
-            try:
-                engine_mod.ensure_model(model)
-            except Exception as exc:
-                log.exception("download modello %s fallito", model)
-                self.ui_q.put(
-                    ("failed", "Download del modello %s non riuscito: %s" % (model, exc))
-                )
-                return
-            self.ui_q.put(("model_ready", model))
+        if not self._ensure_model_ui(model):
+            return
+        if device == "cpu" and model in ("medium", "large-v3", "large-v3-turbo"):
+            self.ui_q.put(
+                ("warn",
+                 "Modello %s su CPU: se la trascrizione accumula ritardo scegli "
+                 "small o la GPU." % model)
+            )
         try:
             eng = engine_mod.Engine(model, device)
         except Exception as exc:
             if device == "cuda":
                 log.exception("init GPU fallita, provo CPU")
-                self.ui_q.put(("warn", "GPU non disponibile — passo alla CPU"))
+                cpu_model = engine_mod.recommended_model(
+                    0, 0, engine_mod.physical_cores(), engine_mod.total_ram_gb()
+                )
+                self.ui_q.put(
+                    ("warn", "GPU non disponibile — passo alla CPU con modello %s" % cpu_model)
+                )
+                if not self._ensure_model_ui(cpu_model):
+                    return
                 try:
-                    eng = engine_mod.Engine(model, "cpu")
+                    eng = engine_mod.Engine(cpu_model, "cpu")
                 except Exception as exc2:
                     self.ui_q.put(("failed", str(exc2)))
                     return
@@ -644,10 +967,15 @@ class App(tk.Tk):
                 log.warning("traduzione non avviata: %s", exc)
                 self.ui_q.put(("warn", "Traduzione disattivata: %s" % exc))
 
-        session_queue = queue.Queue(maxsize=16)
+        session_queue = queue.Queue()
         self.engine = eng
         self.queue = session_queue
-        self.segmenter = Segmenter(lambda audio, ts: self._enqueue(session_queue, audio, ts))
+        secs = self._segment_seconds()
+        self.segmenter = Segmenter(
+            lambda audio, ts: self._enqueue(session_queue, audio, ts),
+            target_segment_s=secs,
+            max_segment_s=secs * 1.5,
+        )
         self.session_start = time.time()
         self.session_path = os.path.join(
             config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S.txt")
@@ -655,6 +983,9 @@ class App(tk.Tk):
         self.cues = []
         self.prompt_tail = ""
         self.dropped = 0
+        with self._backlog_lock:
+            self.backlog_s = 0.0
+        self._lag_warned = False
         self.latencies.clear()
         label = None
         target_label = None
@@ -665,7 +996,9 @@ class App(tk.Tk):
                 label += " · " + ("GPU" if translator.device == "cuda" else "CPU")
         self._write_session_header(eng, label, target_label)
         try:
-            self.audio.start(audio_index, self._on_audio, loopback=loopback)
+            self.audio.start(
+                audio_index, self._on_audio, loopback=loopback, on_error=self._on_audio_error
+            )
         except Exception as exc:
             log.exception("avvio audio fallito")
             self.ui_q.put(("failed", str(exc)))
@@ -684,21 +1017,33 @@ class App(tk.Tk):
                 if stop_event.is_set():
                     break
                 continue
-            if len(audio) < 8000:
+            duration = len(audio) / 16000.0
+            with self._backlog_lock:
+                self.backlog_s = max(0.0, self.backlog_s - duration)
+            if len(audio) < 4000:
                 continue
             started = time.time()
             detected = "en"
             try:
                 text, detected = eng.transcribe(
-                    audio, language=self.cfg.get("language"), prompt=self.prompt_tail
+                    audio,
+                    language=self.cfg.get("language"),
+                    prompt=self.prompt_tail,
+                    vad_filter=bool(self.cfg.get("vad_filter", True)),
+                    vad_threshold=self._vad_threshold(),
                 )
             except Exception as exc:
                 log.exception("errore di trascrizione")
                 self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
                 continue
             elapsed = time.time() - started
-            text = self._clean_text(text, len(audio) / 16000.0)
+            text = self._clean_text(text, duration)
+            log.info(
+                "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
+                duration, elapsed, elapsed / duration if duration else 0.0, self.backlog_s,
+            )
             if not text:
+                self.dropped += 1
                 continue
             self.prompt_tail = (self.prompt_tail + " " + text)[-200:]
             translated = None
@@ -731,10 +1076,20 @@ class App(tk.Tk):
         self.session_lbl.set("")
 
     def _enqueue(self, session_queue, audio, end_ts):
-        try:
-            session_queue.put_nowait((audio, end_ts))
-        except queue.Full:
-            self.dropped += 1
+        session_queue.put_nowait((audio, end_ts))
+        with self._backlog_lock:
+            self.backlog_s += len(audio) / 16000.0
+            backlog = self.backlog_s
+        if backlog > 15 and not self._lag_warned:
+            self._lag_warned = True
+            self.ui_q.put(
+                ("warn",
+                 "Trascrizione in ritardo di ~%d s: il PC non tiene il passo. "
+                 "Scegli un modello più piccolo o la GPU." % int(round(backlog)))
+            )
+
+    def _on_audio_error(self, message, fatal=False):
+        self.ui_q.put(("audio_error" if fatal else "audio_warn", message))
 
     def _on_audio(self, block):
         self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
@@ -1304,9 +1659,22 @@ class App(tk.Tk):
             self.status_var.set(
                 "Scarico modello %s… %.0f MB" % (self._model_dl_name, size_mb)
             )
+        if self._mgr_downloading and time.time() - self._mgr_last > 0.5:
+            self._mgr_last = time.time()
+            name = self._mgr_downloading
+            folder = engine_mod.model_cache_dir(name)
+            size = self._dir_size(folder) if folder else 0
+            self.status_var.set("Scarico modello %s… %s" % (name, _size_text(size)))
+            row = self.model_rows.get(name) if self.models_win is not None else None
+            if row is not None:
+                expected = MODEL_BYTES.get(name) or 1
+                row["bar"]["value"] = min(99, int(size * 100 / expected))
+                row["status"].set("scarico… " + _size_text(size))
         if self.state == "running":
             pending = self.queue.qsize() if self.queue else 0
-            extra = " · %d saltati" % self.dropped if self.dropped else ""
+            with self._backlog_lock:
+                backlog = self.backlog_s
+            extra = " · ritardo ~%d s" % int(round(backlog)) if backlog >= 1.0 else ""
             self.status_var.set("● In ascolto · coda %d%s" % (pending, extra))
         self.after(100, self._pump_ui)
 
@@ -1333,6 +1701,30 @@ class App(tk.Tk):
             self._model_dl_dir = None
             self.status_var.set("Carico modello %s…" % msg[1])
             return
+        if kind == "mgr_done":
+            name, err = msg[1], msg[2]
+            self._mgr_downloading = None
+            self._mgr_last = 0.0
+            if self.state == "idle":
+                self.btn_toggle.configure(state="normal", bg="#1a73e8")
+            if err:
+                log.error("download modello %s fallito: %s", name, err)
+                self.status_var.set("Download modello %s non riuscito" % name)
+                self._insert(None, "Download modello %s non riuscito: %s" % (name, err), "err")
+                if not self._closing:
+                    parent = self.models_win if self.models_win is not None else self
+                    messagebox.showerror(
+                        "Download non riuscito",
+                        "Modello %s:\n%s" % (name, err), parent=parent,
+                    )
+            else:
+                folder = engine_mod.model_cache_dir(name)
+                size = self._dir_size(folder) if folder else 0
+                self.status_var.set("Modello %s scaricato" % name)
+                self._insert(None, "Modello %s scaricato (%s)." % (name, _size_text(size)),
+                             "meta")
+            self._refresh_model_rows()
+            return
         if kind == "started":
             self._model_dl_dir = None
             self.state = "running"
@@ -1355,6 +1747,15 @@ class App(tk.Tk):
         elif kind == "warn":
             self._insert(None, msg[1], "warn")
             self.status_var.set(msg[1])
+        elif kind == "audio_warn":
+            self._insert(None, "Audio: %s" % msg[1], "warn")
+            log.warning("audio: %s", msg[1])
+        elif kind == "audio_error":
+            log.error("audio interrotto: %s", msg[1])
+            self._insert(None, "Audio interrotto: %s" % msg[1], "err")
+            if self.state == "running":
+                self._stop()
+            self.status_var.set("Audio interrotto")
         elif kind == "model_done":
             self._downloading = False
             log.info("modello NLLB scaricato (%.0f MB)", msg[1])
@@ -1438,7 +1839,10 @@ class App(tk.Tk):
             else:
                 widget.configure(state="normal" if enabled else "disabled")
         if enabled:
+            self._update_vad_scale_state()
             self._update_translate_status()
+        if self.models_win is not None:
+            self._refresh_model_rows()
 
     def _toggle_close_to_tray(self):
         enabled = bool(self.tray_var.get())

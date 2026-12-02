@@ -1,6 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+if exist "noScribeLive.exe" (
+  start "" "noScribeLive.exe"
+  exit /b 0
+)
 set "HF_HOME=%~dp0models"
 set "HF_HUB_DISABLE_SYMLINKS_WARNING=1"
 set "PYTHONNOUSERSITE=1"

@@ -9,9 +9,12 @@ Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whispe
 - Windows 10/11 64-bit, nessun privilegio di amministratore.
 - CPU x64 anche vecchia (funziona senza AVX); GPU NVIDIA sfruttata automaticamente se
   disponibile (CUDA installata da `setup.ps1` via pip, senza toccare il sistema).
-- Internet **solo al primo avvio** per scaricare runtime, dipendenze e modello
-  (~1–1,5 GB a seconda del modello scelto). Lo spazio occupato resta nella cartella
-  dell'app (`runtime\`, `models\`), eliminabile cancellando la cartella.
+- Internet **solo al primo avvio** per scaricare runtime, dipendenze e modello.
+  L'ordine di grandezza va da **~1 GB** (solo CPU, modello `small`) a **~3 GB**
+  (GPU NVIDIA con CUDA ~1,2 GB e `large-v3-turbo` ~1,6 GB). Prima di scaricare,
+  il launcher mostra l'elenco dei componenti con le dimensioni e il totale, e chiede
+  conferma. Lo spazio occupato resta nella cartella dell'app (`runtime\`, `models\`),
+  eliminabile cancellando la cartella.
 
 ## Privacy
 
@@ -22,17 +25,20 @@ Le chiavi API restano in `config.json` (o nella variabile `DEEPL_API_KEY`).
 ## Avvio
 
 - **noScribeLive.exe** — doppio clic per avviare l'app (incluso nel pacchetto di build/release).
-  È un launcher leggero: al **primo avvio** esegue da solo `setup.ps1` in una finestra
-  (Python portatile, dipendenze, runtime VC++ se il PC non lo ha già, CUDA se c'è una GPU
-  e il modello adatto all'hardware), poi apre l'app senza console. Se il setup fallisce
-  mostra un messaggio con il codice di errore.
-- **start.cmd** — stessa cosa in versione batch, utile se l'exe manca o per diagnostica
-  dalla console. Al primo avvio esegue `setup.ps1`.
+  È un launcher leggero: al **primo avvio** mostra una finestra con l'elenco dei componenti
+  da scaricare (Python portatile, dipendenze, runtime VC++ se il PC non lo ha già, CUDA se
+  c'è una GPU, modello Whisper adatto all'hardware) con **dimensioni e totale**, e chiede
+  «Procedi?». Durante il download mostra due **barre di avanzamento** (generale e del singolo
+  passo) e i dettagli in MB; si può annullare e riprendere al prossimo avvio. Se il setup
+  fallisce mostra il motivo e riprova automaticamente all'avvio successivo.
+- **start.cmd** — avvia `noScribeLive.exe` se presente; altrimenti funziona come fallback
+  batch (setup in console visibile, poi l'app). Utile per diagnostica.
 - **setup.cmd** — prima esecuzione manuale su un nuovo PC (stesse operazioni di sopra).
   Opzioni: `-Model tiny|base|small|medium|large-v3|large-v3-turbo|auto` (default `auto`),
   `-NoGpu` per escludere la GPU, `-TranslateLocal` per il modello di traduzione locale
   (~640 MB, si può anche installare dalla UI), `-Ffmpeg` per ffmpeg portatile (~170 MB,
-  si può anche scaricare dalla UI col pulsante **Video…**).
+  si può anche scaricare dalla UI col pulsante **Video…**). Con `-Plan` elenca soltanto
+  i download previsti (usato dal launcher), senza scaricare nulla.
 - **diagnostica.cmd** — mostra CPU/RAM/GPU, runtime VC++, dispositivi audio, modelli
   scaricati, traduzione locale e ffmpeg; esegue il setup al primo avvio come start.cmd.
 - **start-debug.cmd** — avvia con console visibile (per diagnostica).
@@ -41,10 +47,12 @@ Le chiavi API restano in `config.json` (o nella variabile `DEEPL_API_KEY`).
 
 Dalla pagina **Releases** di GitHub (`https://github.com/andreottigiulio/noscribe-live/releases`)
 scarica `noscribe-live-<data>.zip`, estrailo dove vuoi
-(non serve admin) e avvia **noScribeLive.exe** (oppure `start.cmd`): al primo avvio scarica
-automaticamente Python portatile, dipendenze, runtime VC++ (solo se il PC non lo ha già)
-e il modello Whisper adatto alla macchina. Serve una connessione a Internet solo per questa
-prima fase. L'exe non è un bundle autonomo: è il launcher che prepara e avvia l'app.
+(non serve admin) e avvia **noScribeLive.exe** (oppure `start.cmd`): al primo avvio compare
+una finestra con l'elenco dei componenti da scaricare (Python portatile, dipendenze, runtime
+VC++ solo se il PC non lo ha già, CUDA se c'è una GPU NVIDIA, modello Whisper adatto alla
+macchina) con dimensioni e totale; premi **Procedi** per scaricarli, con barre di avanzamento.
+Serve una connessione a Internet solo per questa prima fase. L'exe non è un bundle autonomo:
+è il launcher che prepara e avvia l'app.
 
 In alternativa, con git installato:
 
@@ -75,9 +83,21 @@ build.cmd
    VRAM, `medium` su CPU con ≥8 core fisici e ≥7.5 GB di RAM, `small` altrimenti.
    Poi resta memorizzata la scelta. Se scegli un modello non ancora presente nel PC,
    viene scaricato al primo uso (una tantum) con l'avanzamento in MB nella barra di stato.
+   Il pulsante **Modelli…** apre un pannello con tutti i modelli, lo stato (installato/non
+   installato), la dimensione occupata, il download con avanzamento, la rimozione e **Usa**.
+   Se avvii con un modello mancante, l'app chiede conferma indicando la dimensione prima di
+   scaricarlo: non parte mai senza modello né va in errore per un download mancante.
 4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
-5. **Avvia**. La trascrizione appare man mano che si parla; `Copia` e `Salva` esportano il testo.
+5. **Avvia**. La trascrizione appare a **blocchi brevi** e si aggiorna alla prima pausa.
+   **Blocchi** imposta il limite in secondi (2–15, default 4): più basso = più reattivo, più
+   alto = più contesto. **Filtro voce** attiva il VAD di Whisper, utile per la voce ma non per
+   la musica (può tagliare la voce sopra lo strumentale): toglilo per i brani musicali.
+   La **Soglia** (0,10–0,90, default 0,50) è attiva solo con il filtro: valori bassi tengono
+   più voce (anche sopra la musica), valori alti sono più selettivi.
+   La barra di stato mostra la coda e, se il PC non tiene il passo, il ritardo stimato
+   (`ritardo ~12 s`) con un avviso: in quel caso usa `small` su CPU oppure la GPU.
+   `Copia` e `Salva` esportano il testo.
    `Pulisci` (o `Ctrl+L`) svuota la finestra, chiedendo conferma; la sessione in corso continua.
    `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
    timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/`.
@@ -240,6 +260,18 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   in esclusiva e premi **Ricarica**.
 - *GPU non rilevata*: aggiorna il driver NVIDIA e lancia `setup.cmd` (oppure `setup.cmd -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
+- *La trascrizione arriva in ritardo o a blocchi lunghi*: la barra di stato mostra `coda` e
+  `ritardo ~Ns` quando il modello non tiene il tempo reale; passa a `small` su CPU (o alla GPU)
+  e controlla in `logs/app.log` le righe `chunk … infer … coda`. L'app non scarta più l'audio:
+  se il ritardo cresce, ferma la sessione e riavviala con un modello più leggero. Su CPU i
+  modelli `medium`, `large-v3` e `large-v3-turbo` possono non essere in tempo reale.
+- *Un brano musicale esce peggio di un servizio online*: il VAD è tarato sulla voce e può
+  scartare la voce sopra la musica. Abbassa la **Soglia** (es. 0,30), porta **Blocchi** a 10–15 s
+  e scegli la lingua invece di `Auto`: il contesto più lungo e la lingua fissa recuperano molto.
+  Se restano buchi, prova a togliere del tutto **Filtro voce**, sapendo che nei passaggi
+  strumentali possono comparire parole inventate. Non è
+  una separazione voce/musica vera: per quella serve un modello dedicato (es. Demucs), non
+  incluso perché troppo pesante per il tempo reale e per i PC senza GPU.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider
   (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
 - *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa

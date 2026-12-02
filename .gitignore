@@ -4,6 +4,7 @@ tools/
 transcripts/
 logs/
 config.json
+.setup-failed
 dist/
 __pycache__/
 *.pyc

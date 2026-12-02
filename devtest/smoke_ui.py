@@ -5,6 +5,8 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app")))
 os.environ.setdefault("HF_HOME", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models")))
 
+import numpy as np
+
 import main
 
 # gestione modello locale simulata (nessun download/rimozione reale dal disco)
@@ -47,6 +49,24 @@ for _ in range(3):
     app.update()
 print("compute:", app.compute_var.get(), "| cuda:", app.cuda_count, "| gpu_info:", app.gpu_info_var.get())
 print("model:", app.model_combo.get(), "| lang:", app.lang_combo.get())
+print("segment:", app.seg_combo.get(), "| vad:", app.vad_var.get())
+assert app.seg_combo.get().endswith(" s")
+app.seg_combo.current(6)  # 10 s
+app._on_segment_selected()
+assert app.cfg["segment_seconds"] == 10, app.cfg["segment_seconds"]
+assert str(app.vad_scale.cget("state")) == "normal"
+app.vad_var.set(False)
+app._on_vad_changed()
+assert app.cfg["vad_filter"] is False
+assert str(app.vad_scale.cget("state")) == "disabled"
+app.vad_var.set(True)
+app._on_vad_changed()
+assert str(app.vad_scale.cget("state")) == "normal"
+app.vad_thr_var.set(0.3)
+app._on_vad_threshold(0.3)
+app.update()
+assert abs(app.cfg["vad_threshold"] - 0.3) < 0.001
+assert app.vad_thr_lbl.cget("text") == "0,30"
 print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
 
 app.trans_provider_combo.current(1)
@@ -220,8 +240,71 @@ app._handle_ui_msg(("model_ready", "medium"))
 assert app.status_var.get() == "Carico modello medium…"
 assert app._model_dl_dir is None
 print("model download UI: OK")
+
+orig_model = app.model_combo.get()
+real_model_downloaded = main.engine_mod.model_downloaded
+real_model_cache_dir = main.engine_mod.model_cache_dir
+main.engine_mod.model_downloaded = lambda name: name in ("small", "tiny")
+main.engine_mod.model_cache_dir = lambda name: dl_dir if name in ("small", "tiny") else None
+app.model_combo.set("small")
+app.cfg["model"] = "small"
+app._open_models()
+for _ in range(3):
+    app.update()
+assert app.models_win is not None and app.models_win.winfo_exists()
+assert len(app.model_rows) == len(main.MODELS)
+print("models:", app.model_rows["small"]["status"].get(),
+      "|", app.model_rows["medium"]["status"].get())
+assert app.model_rows["small"]["status"].get().startswith("in uso")
+assert app.model_rows["medium"]["status"].get().startswith("non installato")
+assert app.model_rows["small"]["action"].cget("text") == "In uso"
+assert str(app.model_rows["small"]["action"].cget("state")) == "disabled"
+assert app.model_rows["medium"]["action"].cget("text") == "Scarica"
+app._use_model("tiny")
+assert app.model_combo.get() == "tiny" and app.cfg["model"] == "tiny"
+assert app.model_rows["tiny"]["status"].get().startswith("in uso")
+assert app.model_rows["small"]["action"].cget("text") == "Usa"
+app.state = "loading"
+app._refresh_model_rows()
+assert str(app.model_rows["tiny"]["action"].cget("state")) == "disabled"
+assert str(app.model_rows["tiny"]["remove"].cget("state")) == "disabled"
+app.state = "idle"
+app._refresh_model_rows()
+app._close_models()
+for _ in range(2):
+    app.update()
+assert app.models_win is None
+main.engine_mod.model_downloaded = real_model_downloaded
+main.engine_mod.model_cache_dir = real_model_cache_dir
 os.remove(os.path.join(dl_dir, "blob"))
 os.rmdir(dl_dir)
+print("model manager: OK")
+
+missing_asked = {}
+main.engine_mod.model_downloaded = lambda name: False
+main.messagebox.askyesno = lambda title, text, **k: missing_asked.update(
+    title=title, text=text) or False
+app.device_index = 0
+app._start()
+assert app.state == "idle"
+assert "non è ancora" in missing_asked.get("text", "")
+main.engine_mod.model_downloaded = real_model_downloaded
+main.messagebox.askyesno = lambda *a, **k: True
+print("missing model consent: OK")
+
+q = main.queue.Queue()
+app._lag_warned = False
+app.backlog_s = 0.0
+for i in range(16):
+    app._enqueue(q, np.zeros(16000, dtype=np.float32), float(i + 1))
+assert abs(app.backlog_s - 16.0) < 0.01
+assert q.qsize() == 16
+msgs = []
+while not app.ui_q.empty():
+    msgs.append(app.ui_q.get())
+assert any(m[0] == "warn" and "ritardo" in m[1] for m in msgs)
+print("backlog: %.1fs, %d chunk, warning OK" % (app.backlog_s, q.qsize()))
+app.backlog_s = 0.0
 
 
 class FakeTray:
@@ -272,5 +355,9 @@ print("tray: quit -> stopped:", tray.stopped)
 assert app.tray is None and tray.stopped
 cfg = main.config.load()
 cfg["close_to_tray"] = False
+cfg["segment_seconds"] = 4
+cfg["vad_filter"] = True
+cfg["vad_threshold"] = 0.5
+cfg["model"] = orig_model
 main.config.save(cfg)
 print("UI smoke OK")

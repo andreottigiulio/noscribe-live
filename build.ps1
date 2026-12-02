@@ -78,7 +78,7 @@ function Publish-Launcher($Stage) {
         return
     }
     Write-Host "==> Creo l'eseguibile di avvio noScribeLive.exe ..."
-    & $csc /nologo /target:winexe /optimize+ /codepage:65001 /r:System.Windows.Forms.dll "/out:$Stage\noScribeLive.exe" $src
+    & $csc /nologo /target:winexe /optimize+ /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$Stage\noScribeLive.exe" $src
     if ($LASTEXITCODE -ne 0) {
         throw "compilazione di noScribeLive.exe fallita"
     }

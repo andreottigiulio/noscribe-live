@@ -140,6 +140,7 @@ class AudioSource:
         self.sample_rate = SAMPLE_RATE
         self._loop_stop = None
         self._loop_thread = None
+        self._error_reported = False
 
     @staticmethod
     def _same_device(name_a, name_b):
@@ -150,21 +151,27 @@ class AudioSource:
         # MME truncates names to 31 chars, so a prefix is the same device
         return a == b or a.startswith(b) or b.startswith(a)
 
-    def start(self, device_index, callback, blocksize=BLOCK, loopback=False):
+    def start(self, device_index, callback, blocksize=BLOCK, loopback=False, on_error=None):
         """callback receives float32 mono numpy blocks at 16 kHz.
 
         loopback=True captures what a WASAPI render device is playing
         (system audio) instead of recording from an input device.
+        on_error(message, fatal=False) reports capture problems to the app.
         """
         if device_index is None:
             raise RuntimeError("Nessun dispositivo audio selezionato")
+        self._error_reported = False
         if loopback:
-            self._start_loopback(device_index, callback, blocksize)
+            self._start_loopback(device_index, callback, blocksize, on_error)
             return
 
         def _callback(indata, frames, time_info, status):
             if status:
-                log.debug("audio status: %s", status)
+                log.warning("audio status: %s", status)
+                if getattr(status, "input_overflow", False) and not self._error_reported:
+                    self._error_reported = True
+                    if on_error is not None:
+                        on_error("overflow dell'ingresso audio: possibili parole perse")
             block = np.ascontiguousarray(indata[:, 0], dtype=np.float32)
             if self.sample_rate != SAMPLE_RATE:
                 block = _resample(block, self.sample_rate)
@@ -230,7 +237,7 @@ class AudioSource:
                 self.stream = None
         raise RuntimeError("Impossibile aprire l'audio (" + " | ".join(errors) + ")")
 
-    def _start_loopback(self, device_id, callback, blocksize):
+    def _start_loopback(self, device_id, callback, blocksize, on_error=None):
         if os.name != "nt":
             raise RuntimeError("L'audio di sistema (loopback) è disponibile solo su Windows")
         try:
@@ -282,6 +289,8 @@ class AudioSource:
                     if ready.is_set():
                         log.warning("loopback interrotto: %s", exc)
                         failure["error"] = exc
+                        if on_error is not None:
+                            on_error("loopback interrotto: %s" % exc, True)
                         return
             failure["error"] = RuntimeError(
                 "Impossibile avviare il loopback (" + " | ".join(errors) + ")"

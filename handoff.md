@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 02:02
+Ultimo aggiornamento: 2026-12-02 12:07
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,7 +19,11 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.6** pubblicata su GitHub: zip leggero self-bootstrap con il download dei
+Release **v1.0.7**: primo avvio senza console PowerShell ma con pannello GUI (elenco
+componenti con dimensioni e totale, consenso «Procedi?», due barre di avanzamento), e
+pannello **Modelli…** nell'app (stato, dimensione, download, Usa, Rimuovi) con consenso
+prima di scaricare un modello mancante.
+Release precedente v1.0.6: zip leggero self-bootstrap con il download dei
 modelli Whisper non pre-scaricati al primo uso (avanzamento in MB).
 Release precedente v1.0.5: Pulisci (Ctrl+L) e fix del download NLLB (issue #2).
 Release precedente v1.0.4: fix audio della issue #1 (COM loopback + fallback WASAPI/MME).
@@ -34,6 +38,24 @@ Modelli Whisper non pre-scaricati (tutti tranne quello scelto da `setup.ps1`): p
 su «Caricamento» perché faster-whisper li scaricava in silenzio; ora l'app controlla la cache,
 scarica il modello mancante prima di creare il motore e mostra l'avanzamento in MB nella barra
 di stato. Pubblicato nella v1.0.6.
+Latenza e dialoghi mancanti segnalati dall'utente con i modelli pesanti: la pipeline ora emette
+blocchi brevi (~4 s, max 6 s, taglio alla prima pausa), **non scarta più l'audio** quando la
+coda è piena (la barra mostra `coda N · ritardo ~Xs` e un avviso oltre 15 s), segnala overflow
+del microfono e interruzioni del loopback, e se la GPU non parte ripiega su un **modello adatto
+alla CPU** invece di usare quello scelto per la GPU. Incluso nella v1.0.7.
+Il limite dei blocchi è ora scegliibile in UI (**Blocchi**, 2–15 s, default 4) e il VAD di
+Whisper è disattivabile con **Filtro voce**: serve per i brani musicali, dove il VAD tarato
+sulla voce può scartare la voce sopra lo strumentale. Con il filtro attivo compare lo slider
+**Soglia** (0,10–0,90, default 0,50; basso = più permissivo). Incluse nella v1.0.7.
+Primo avvio e modelli: il launcher non apre più una console PowerShell; mostra una finestra
+WinForms con l'elenco dei componenti da scaricare (Python, dipendenze, CUDA, modello Whisper,
+NLLB, ffmpeg) con dimensioni e totale, e chiede «Procedi?». `setup.ps1` emette marker di
+avanzamento (`@@PLAN`, `@@COUNT`, `@@STEP`, `@@DONE`, `@@ERROR`) e il launcher mostra due barre
+(generale e del passo) con dettaglio in MB; se il setup fallisce scrive `.setup-failed` e lo
+riprova al prossimo avvio. Nell'app il pulsante **Modelli…** elenca i sei modelli Whisper con
+stato (installato/in uso/non installato) e dimensione, permette Scarica con avanzamento, Usa e
+Rimuovi; avviare con un modello assente chiede conferma con la dimensione prima di scaricarlo,
+così non parte mai senza modello. Incluso nella v1.0.7.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
@@ -44,30 +66,30 @@ l'icona di Windows), stato salvato in `config.json`.
 
 | Percorso | Contenuto |
 |---|---|
-| `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), download del modello Whisper mancante con avanzamento in MB, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s, **Filtro voce** (VAD) e **Soglia** VAD (0,10–0,90, slider attivo solo con il filtro) configurabili, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
-| `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `model_cache_dir`/`model_downloaded`/`ensure_model` per scaricare in cache i modelli Whisper al primo uso |
-| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz |
-| `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
+| `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
+| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso e interruzioni del loopback riportati all'app (`on_error`) |
+| `app/streaming.py` | Segmenter VAD a energia per blocchi brevi: taglio alla pausa (0,4 s), al calo di energia dopo il target scelto in UI (default 4 s) o al massimo 1,5× il target (default 6 s); pre-roll 0,5 s |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
 | `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale/ffmpeg |
-| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg) |
-| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo; compila `noScribeLive.exe` con `csc.exe` di .NET Framework (se presente) |
-| `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher; se `runtime\` manca eseguono `setup.ps1` da soli |
+| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg); `-Plan` elenca i download, `-Gui` emette marker `@@COUNT/@@STEP/@@DONE/@@ERROR` per le barre del launcher (pipe pip/download su log separati per evitare il `NativeCommandError` di PowerShell 5.1 con `*>` e `ErrorActionPreference=Stop`) |
+| `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo; compila `noScribeLive.exe` con `csc.exe` di .NET Framework (se presente), referenziando `System.Windows.Forms` e `System.Drawing` |
+| `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher: `start.cmd` avvia `noScribeLive.exe` se presente, altrimenti (o se manca `runtime\`) esegue `setup.ps1` da solo |
 | `vendor/vcredist/` | 9 DLL VC++ 2015-2022 14.44.35211.0 (fallback portabile, ~1,4 MB) |
 | `.gitattributes` | CRLF per `.cmd`/`.ps1`, LF per `.py`/`.md` (clone uniforme su altri PC) |
 | `tools/ffmpeg/` | ffmpeg statico portatile (ignorato da git, scaricato su richiesta) |
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -80,6 +102,33 @@ Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resampl
 chiamato prima di ogni uso su un thread diverso (enumerazione uscite, `get_microphone`).
 Per l'input, se il device selezionato è WDM-KS e PortAudio non riesce ad aprirlo
 (`WdmSyncIoctl`), `start()` riprova la stessa periferica per nome su WASAPI/MME.
+`AudioSource.start(on_error=...)` riporta all'app l'overflow dell'ingresso (avviso, una volta
+per sessione) e l'interruzione del loopback (errore fatale: la sessione viene fermata).
+
+## Latenza e blocchi di trascrizione
+
+Il segmenter emette audio a blocchi brevi per non aspettare la fine del discorso: pausa di
+0,4 s, calo di energia dopo il target scelto in UI (`Blocchi`: 2–15 s, default 4) oppure
+massimo 1,5× il target (default 6 s); 0,5 s di pre-roll passa al blocco successivo e il
+`prompt_tail` dà continuità tra blocchi. Il worker trascrive in ordine FIFO e aggiorna la UI
+appena il blocco è pronto (con la traduzione, se attiva).
+
+**Filtro voce** (`vad_filter` in `config.json`) attiva il VAD di Whisper dentro ogni blocco:
+utile per la voce, controproducente per la musica perché può scartare la voce sopra lo
+strumentale. Con il filtro attivo lo slider **Soglia** (`vad_threshold`, 0,10–0,90, default
+0,50) regola la sensibilità Silero: valori bassi tengono più voce (anche sopra la musica),
+valori alti sono più selettivi; è disabilitato quando il filtro è spento. Per un brano conviene
+abbassare la soglia (es. 0,30), scegliere la lingua invece di `Auto` e, se serve più contesto,
+alzare `Blocchi` a 10–15 s. Non è una separazione voce/musica: per quella servirebbe un modello
+dedicato (Demucs), escluso perché troppo pesante per il realtime e per i PC senza GPU.
+
+La coda non ha più limite e l'audio non viene mai scartato: se il modello è più lento del
+parlato la coda cresce e la barra mostra `coda N · ritardo ~Xs`; oltre 15 s compare un avviso
+("il PC non tiene il passo…"). Ogni blocco scrive in `logs/app.log`
+`chunk Xs: infer Ys (Zx) coda Ws`. Se la GPU non si inizializza, il motore ripiega su CPU con
+il modello consigliato per la macchina (`recommended_model`) e lo segnala, invece di usare il
+modello scelto per la GPU (es. turbo) che su CPU sarebbe molto più lento del tempo reale.
+Su CPU i modelli `medium`/`large-v3`/`large-v3-turbo` mostrano un avviso all'avvio.
 
 ## Traduzione (opzionale)
 
@@ -239,9 +288,12 @@ resta com'è (log completo della sessione). A finestra già vuota mostra "Niente
   che esegue il setup al primo avvio (Internet necessario solo la prima volta).
   `clean.cmd`/`build.cmd` non includono `runtime`, `models`, `tools`.
 - **Launcher**: exe .NET (PE32, gira su x64) `winexe` senza console; se `runtime\python\pythonw.exe`
-  manca lancia `setup.ps1` in una finestra PowerShell e attende, poi avvia
-  `pythonw app\main.py` con `HF_HOME=models`, `HF_HUB_DISABLE_SYMLINKS_WARNING=1`,
-  `PYTHONNOUSERSITE=1` e working dir della cartella; errori in MessageBox con codice.
+  manca (o esiste `.setup-failed`) esegue prima `setup.ps1 -Plan -Gui` nascosto per leggere i
+  componenti/dimensioni, mostra una finestra di conferma, poi `setup.ps1 -Gui` nascosto con
+  barra generale, barra del passo (dimensione file/cartella via polling), log e Annulla; al
+  successo cancella `.setup-failed` e avvia `pythonw app\main.py` con `HF_HOME=models`,
+  `HF_HUB_DISABLE_SYMLINKS_WARNING=1`, `PYTHONNOUSERSITE=1` e working dir della cartella.
+  Errori in MessageBox con il dettaglio; un setup fallito viene riproposto all'avvio successivo.
   Non firmato: possibile avviso SmartScreen (documentato nel README).
 - **VC++**: `setup.ps1` controlla prima le 9 DLL in `System32` (se tutte presenti non fa
   nulla); altrimenti copia il set completo da `vendor\vcredist` accanto a `python.exe`
@@ -285,19 +337,23 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato
+- `devtest/smoke_ui.py` → UI OK; **pannello Modelli…**: 6 righe, stato "in uso · 2 MB" e "non installato · ~1.5 GB", passaggio a `tiny`, pulsanti disabilitati durante `loading`, chiusura; **consenso modello mancante**: con modello non installato e risposta «No» lo stato resta `idle` e il messaggio contiene "non è ancora"
+- **launcher WinForms** → compilato con `csc` (`/r:System.Windows.Forms.dll /r:System.Drawing.dll`) senza errori; `setup.ps1 -Plan -Gui` → `@@PLAN|Dipendenze Python|230686720` (runtime e modello `small` già presenti su questa macchina); con `-Model large-v3-turbo` aggiunge `@@PLAN|Modello Whisper large-v3-turbo|1730150400` (nuovo `Test-RepoReady`: considera non pronti i modelli con `*.incomplete` o senza `refs\main`/`snapshots`); `setup.ps1 -Gui -NoGpu` → `@@COUNT|2`, due `@@STEP` (deps/model) e `@@DONE`; corretto il `NativeCommandError` vuoto di PowerShell 5.1 usando `Start-Process` con log separati per pip e download
+- `devtest/smoke_ui.py` (dettaglio) → switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato; **coda**: 16 blocchi da 1 s accodati → `backlog_s=16`, nessuno scartato e avviso "ritardo" emesso una volta; **Blocchi/Filtro voce/Soglia**: combo popolata (default 4 s), cambio a 10 s persistito, checkbox VAD salvato in `config.json`, slider abilitato solo col filtro attivo e soglia 0,30 persistita (label `0,30`)
+- `devtest/segmenter_test.py` → tono continuo 10 s → blocchi da 6,0 s (cap) e 4,2 s, nessuna perdita (somma ≥ 9,5 s); pause → blocchi separati (1,7 s e 1,1 s); cali di energia → taglio morbido a ~4,3 s; solo rumore → nessun blocco; target 2 s/max 3 s → blocchi da 3,0/3,0/2,3 s (opzione `Blocchi` rispettata)
+- `devtest/engine_flags_test.py` → `Engine.transcribe` inoltra `vad_filter=False/True`, `vad_threshold` (default 0,5 e valore 0,3) e `language` solo se richiesta (modello finto, nessun caricamento); `remove_model` cancella la cartella del modello (con `model_cache_dir` monkeypatchato su temp)
 - `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
 - `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
-- `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
+- `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
 - `devtest/stdio_test.py` → `config` imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; con `sys.stdout/stderr = None` (pythonw) `_ensure_standard_streams` li sostituisce con stream scrivibili; stream esistenti non toccati
 - **download NLLB sotto pythonw reale** (Start-Process, nessuna console): rimozione modello → `download_local_model()` completa (647,4 MB) senza l'errore `'NoneType' object has no attribute 'write'`; `local_translate_test.py` poi traduce EN/DE→IT
 - **ffmpeg download mock** → `download_ffmpeg` chiama l'helper URL BtbN e `_extract` installa solo `ffmpeg.exe`+DLL in `tools\ffmpeg`, zip temporaneo rimosso
 - **setup.ps1 Download-File** → parsing PowerShell OK; funzione estratta dall'AST ed eseguita: scarica il README (13.883 byte) via curl con fallback funzionante
 - **tray reale end-to-end** (demo script): toggle → icona creata, X → `withdrawn` con processo vivo, *Mostra* → `normal`, *Esci* → mainloop terminato e icona rimossa; screenshot UI con barra di stato e casella "Chiudi in tray" visibili
-- `devtest/pipeline.py` → small int8 CPU, 11s audio in ~3,8s, lingua rilevata `en`, testo corretto
+- `devtest/pipeline.py` → small int8 CPU, 11 s audio in 3 blocchi (4,0 / 4,0 / 3,3 s), infer 2,7–2,9 s ciascuno, lingua `en`, testo completo ("…ask not what your country can do for you. ask what you can do for your country.")
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
@@ -331,6 +387,22 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   il modello auto. Corretto: `_start_worker` verifica `model_downloaded` e chiama `ensure_model`
   prima del motore, con messaggi `model_dl`/`model_ready` e dimensione in MB via `_pump_ui`.
   Il primo uso di un modello nuovo richiede quindi Internet e qualche minuto (una tantum).
+- Primo avvio GUI e pannello modelli: verificati compilazione, marker `-Plan`/`-Gui` e smoke UI,
+  ma **non ancora con un doppio clic su un PC completamente pulito con GPU NVIDIA**. Le
+  dimensioni mostrate sono stime (dipendenze/CUDA/modelli) e pip viene rieseguito a ogni setup,
+  quindi il passo "Dipendenze" compare anche se sono già installate. Il launcher richiede
+  `powershell.exe` e .NET Framework 4/5.1 (presenti su Windows 10/11).
+- Latenza: con modelli pesanti (`medium`, `large-v3`, `large-v3-turbo`) su CPU la trascrizione
+  non può restare in tempo reale. L'app non scarta più l'audio: la coda cresce, la barra mostra
+  `ritardo ~Ns` e oltre 15 s compare un avviso; rimedio: `small` su CPU o la GPU. Se la GPU non
+  si inizializza il fallback usa il modello consigliato per la CPU, non quello scelto per la GPU.
+- Whisper non produce ipotesi parziali: la UI mostra blocchi brevi (target configurabile 2–15 s,
+  default 4; max 1,5×). Tagli lontani da una pausa possono spezzare una parola; pre-roll 0,5 s
+  e `prompt_tail` riducono il problema, ma la qualità migliore si ottiene con pause naturali.
+- Musica: il VAD di Whisper è tarato sulla voce e può scartare la voce sopra lo strumentale;
+  per i brani togliere **Filtro voce**, scegliere la lingua e usare blocchi 10–15 s. Non c'è
+  separazione dei sorgenti: un servizio online con `large-v3` su GPU e file intero può restare
+  superiore, soprattutto su PC senza GPU.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
   `app/tray.py`); se mancano l'opzione mostra un avviso e resta disattivata, il resto funziona.
@@ -354,11 +426,15 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- Prova su un PC con GPU NVIDIA reale (verifica CUDA/cuDNN via `setup.cmd` + `diagnostica.cmd`).
+- Prova su un PC con GPU NVIDIA reale (verifica CUDA/cuDNN via `setup.cmd` + `diagnostica.cmd`,
+  e **primo avvio con la nuova GUI**: elenco ~3 GB, barre, Annulla/ripresa, `.setup-failed`).
+- Provare il pannello **Modelli…** su un PC pulito: download di un modello non presente,
+  avanzamento, rimozione e nuovo download; avvio con modello mancante e conferma.
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
 - Pannello Video già presente: provarlo su un video reale lungo (AVI/MOV/HEVC) e su un PC con GPU.
 - Eventuale icona/packaging (es. cartella zippata pronta).
+- Valutare una separazione vocale opzionale (Demucs) solo su GPU, per i brani musicali.
 
 ## Git
 
@@ -368,6 +444,8 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
 Ultimo commit pubblicato: `44cb577` (download modelli Whisper mancanti con avanzamento MB; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Modifiche correnti **non ancora committate**: Blocchi/Filtro voce/Soglia, launcher GUI di primo
+avvio, pannello Modelli… e consenso sul modello mancante.
 Release **v1.0.6**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.6
 con asset `noscribe-live-20261202-0201.zip` (656 KB, download modelli Whisper al primo uso).
 Release **v1.0.5**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.5
@@ -415,3 +493,6 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: pubblicata release **v1.0.5** (`noscribe-live-20261202-0107.zip`, 655 KB) con Pulisci (Ctrl+L) e fix download NLLB; pubblicazione via REST API (gh in crash).
 - 2026-12-02: **download modelli Whisper al primo uso**: `engine.model_cache_dir/model_downloaded/ensure_model`; `_start_worker` scarica il modello mancante prima di creare il motore, messaggi `model_dl`/`model_ready` e avanzamento in MB nella barra di stato (`_pump_ui`, `_dir_size`); test `model_download_test.py`, `model_fetch_test.py` (base reale 147,9 MB + load) e smoke UI esteso; README aggiornato.
 - 2026-12-02: pubblicata release **v1.0.6** (`noscribe-live-20261202-0201.zip`, 656 KB) con il download dei modelli Whisper non pre-scaricati; pubblicazione via REST API (gh in crash).
+- 2026-12-02: **latenza e dialoghi mancanti**: segmenter a blocchi brevi (pausa 0,4 s, target 4 s, max 6 s, pre-roll 0,5 s); coda audio senza limite (nessuno scarto) con `coda`/`ritardo` nella barra e avviso oltre 15 s; log `chunk … infer … coda`; overflow dell'input e interruzioni del loopback segnalati; fallback GPU→CPU con modello consigliato e avviso per modelli pesanti su CPU; test `segmenter_test.py`, smoke backlog e audio overflow; README aggiornato.
+- 2026-12-02: **Blocchi configurabili, filtro voce e soglia VAD**: selettore `Blocchi` 2–15 s (default 4, max 1,5×) salvato in `segment_seconds`; checkbox `Filtro voce` per attivare/disattivare il VAD (`vad_filter`); slider `Soglia` 0,10–0,90 (`vad_threshold`, default 0,50, attivo solo col filtro) passato a Silero via `vad_parameters`; `Engine.transcribe` accetta `vad_filter`/`vad_threshold`; test `engine_flags_test.py`, segmenter con target 2 s e smoke UI esteso; README aggiornato.
+- 2026-12-02: **setup iniziale GUI e pannello modelli**: `setup.ps1` con `-Plan` (elenco componenti e dimensioni) e `-Gui` (marker `@@COUNT/@@STEP/@@DONE/@@ERROR`), pip/download con log separati; `launcher/launcher.cs` riscritto con finestra di consenso (ListView componenti/dimensioni/totale) e avanzamento (barra generale + passo, dettaglio MB, Annulla), marker `.setup-failed` per riprovare; `build.ps1` referenzia `System.Drawing`; `start.cmd` usa l'exe; in `main.py` pulsante **Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e conferma con dimensione se si avvia con modello mancante; `engine.remove_model`; smoke UI e README/handoff aggiornati.
