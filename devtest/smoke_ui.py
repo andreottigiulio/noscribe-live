@@ -191,6 +191,15 @@ print("overlay:", overlay_body.replace("\n", " | ").replace("→", "->"),
 assert "Ciao overlay" in overlay_body and "→ Hello overlay" in overlay_body
 app._overlay_set_alpha(0.65)
 assert abs(float(app.overlay.attributes("-alpha")) - 0.65) < 0.01
+assert abs(app.overlay_alpha_var.get() - 0.65) < 0.01
+assert app.overlay_alpha_lbl.cget("text") == "65%"
+app.overlay_alpha_var.set(0.55)
+app._on_overlay_alpha(0.55)
+app.update()
+assert abs(float(app.overlay.attributes("-alpha")) - 0.55) < 0.01
+assert app.cfg["overlay_alpha"] == 0.55
+assert app.overlay_alpha_lbl.cget("text") == "55%"
+app._overlay_set_alpha(0.65)
 assert app.overlay.overrideredirect()
 from types import SimpleNamespace
 
@@ -273,6 +282,36 @@ app._handle_ui_msg(("model_ready", "medium"))
 assert app.status_var.get() == "Carico modello medium…"
 assert app._model_dl_dir is None
 print("model download UI: OK")
+
+assert main.collapse_repeats(
+    "queste due caselle queste due caselle sono piene") == "queste due caselle sono piene"
+assert main.collapse_repeats("no no no") == "no no no"
+prompt = main.trim_prompt("uno due tre quattro", limit=10)
+assert prompt == "quattro", prompt
+print("text clean: OK")
+
+assert main.config.DEFAULTS["save_session_text"] is False
+assert main.config.DEFAULTS["save_session_audio"] is False
+app.save_text_var.set(True)
+app._on_session_save_changed()
+assert app.cfg["save_session_text"] is True
+app.save_audio_var.set(True)
+app._on_session_save_changed()
+assert app.cfg["save_session_audio"] is True
+app.save_text_var.set(False)
+app._on_session_save_changed()
+assert app.cfg["save_session_text"] is False
+app.save_text_var.set(True)
+app._on_session_save_changed()
+assert app.cfg["save_session_text"] is True
+rec_path = os.path.join(os.environ["TEMP"], "noscribe_rec_smoke.ogg")
+rec = main.session_audio_mod.OggRecorder(rec_path)
+assert rec._stream.codec_context.bit_rate == 128000, rec._stream.codec_context.bit_rate
+rec.write(np.zeros(16000, dtype=np.float32))
+rec.close()
+assert os.path.getsize(rec_path) > 0
+os.remove(rec_path)
+print("session options: OK")
 
 orig_model = app.model_combo.get()
 real_model_downloaded = main.engine_mod.model_downloaded
@@ -522,6 +561,8 @@ cfg["close_to_tray"] = False
 cfg["segment_seconds"] = 4
 cfg["vad_filter"] = True
 cfg["vad_threshold"] = 0.5
+cfg["save_session_text"] = False
+cfg["save_session_audio"] = False
 cfg["model"] = orig_model
 main.config.save(cfg)
 print("UI smoke OK")

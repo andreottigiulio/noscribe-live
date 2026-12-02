@@ -88,4 +88,23 @@ print("blocchi max 3s:", [(round(t, 2), round(d, 2)) for t, d in fast])
 assert fast and max(d for _, d in fast) <= 3.2
 assert sum(d for _, d in fast) >= 7.0
 
+# regression: no audio block may be repeated at the start of a chunk (issue #4)
+rng = np.random.default_rng(7)
+noisy = (rng.standard_normal(10 * SR) * 0.08).astype(np.float32)
+chunks = []
+seg = Segmenter(lambda a, _t: chunks.append(np.asarray(a)), sample_rate=SR,
+                pause_s=0.4, max_segment_s=4.0)
+for i in range(0, len(noisy) - BLOCK + 1, BLOCK):
+    seg.push(noisy[i:i + BLOCK], end_time=(i + BLOCK) / SR)
+seg.flush()
+print("chunk:", [round(len(c) / SR, 2) for c in chunks])
+assert len(chunks) >= 2
+for chunk in chunks:
+    for i in range(0, len(chunk) - 2 * BLOCK + 1, BLOCK):
+        left = chunk[i:i + BLOCK]
+        right = chunk[i + BLOCK:i + 2 * BLOCK]
+        assert not np.allclose(left, right), "blocco duplicato all'inizio del chunk"
+for prev, cur in zip(chunks, chunks[1:]):
+    assert not np.allclose(prev[-BLOCK:], cur[:BLOCK]), "pre-roll duplicato"
+
 print("segmenter OK")

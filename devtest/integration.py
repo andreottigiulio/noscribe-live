@@ -81,6 +81,10 @@ app.device_index = 0  # bypass "nessun dispositivo" per il test
 app.cfg["model"] = "small"
 app.model_combo.set("small")
 app.cfg["translate_target"] = "IT"
+app.cfg["save_session_text"] = True
+app.cfg["save_session_audio"] = True
+app.save_text_var.set(True)
+app.save_audio_var.set(True)
 
 
 def run_session():

@@ -103,10 +103,13 @@ build.cmd
    `Copia` e `Salva` esportano il testo.
    `Pulisci` (o `Ctrl+L`) svuota la finestra, chiedendo conferma; la sessione in corso continua.
    `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
-   timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/` come
-   `sessione-<data>.txt`, **insieme a `sessione-<data>.ogg`**: un file Opus mono con
-   l'audio effettivamente inviato al motore (quindi dopo il filtro voce, se attivo),
-   utile per diagnosi. L'intestazione del `.txt` riporta il nome del file audio.
+   timestamp (vedi sotto). I salvataggi automatici in `transcripts/` sono **opzionali**,
+   con due caselle nella riga *Opacità testo*: **Salva log testo**
+   (`sessione-<data>.txt`) e **Salva audio OGG 128 kbps** (`sessione-<data>.ogg`, Opus
+   mono con l'audio effettivamente inviato al motore, quindi dopo il filtro voce se
+   attivo). Sono entrambe **spente di default**: spunta ciò che vuoi salvare, la scelta
+   resta in `config.json` e vale dalla sessione successiva. L'intestazione del `.txt`
+   riporta il nome del file audio.
 
 ### Trascrivere un file
 
@@ -144,6 +147,8 @@ primo piano, **senza bordo**, con la trascrizione che scorre (traduzione inclusa
 
 - **trascina il testo** per spostare la finestra; **trascina un bordo** (il cursore cambia)
   per ridimensionarla, minimo 320×90;
+- **slider Opacità testo** nella finestra principale (30%–100%) per scegliere la
+  trasparenza; funziona anche a trascrizione avviata;
 - **tasto destro** sulla finestra → *Opacità* (100%–30%), *Ripristina posizione/dimensione*,
   *Chiudi*;
 - **Ctrl + rotella** per regolare la trasparenza al volo; l'ultima frase resta sempre visibile;

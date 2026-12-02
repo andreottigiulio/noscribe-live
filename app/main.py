@@ -90,6 +90,37 @@ JUNK_MARKERS = (
     "thanks for watching",
     "hanno collaborato",
 )
+PROMPT_CHARS = 120
+PROMPT_MIN_DURATION = 1.0
+
+
+def collapse_repeats(text, max_span=8):
+    """Remove immediately repeated word sequences (Whisper loop artifacts)."""
+    words = text.split()
+    changed = True
+    while changed:
+        changed = False
+        for span in range(min(max_span, len(words) // 2), 2, -1):
+            i = 0
+            while i + 2 * span <= len(words):
+                left = [w.lower().strip(".,;:!?»«\"'()") for w in words[i:i + span]]
+                right = [w.lower().strip(".,;:!?»«\"'()") for w in words[i + span:i + 2 * span]]
+                if left == right and all(left):
+                    del words[i + span:i + 2 * span]
+                    changed = True
+                else:
+                    i += 1
+    return " ".join(words)
+
+
+def trim_prompt(text, limit=PROMPT_CHARS):
+    """Keep the tail of the context on a word boundary and within limit chars."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    tail = text[-limit:]
+    cut = tail.find(" ")
+    return tail[cut + 1:] if cut >= 0 else tail
 
 log = logging.getLogger("app")
 
@@ -162,6 +193,8 @@ class App(tk.Tk):
         self.overlay = None
         self.overlay_text = None
         self._overlay_geo_after = None
+        self._overlay_alpha_save_after = None
+        self._overlay_alpha_syncing = False
         self._overlay_drag = None
         self._overlay_edge = 7
         self.overlay_var = tk.BooleanVar(value=bool(self.cfg.get("overlay_enabled")))
@@ -311,6 +344,32 @@ class App(tk.Tk):
         self.vad_thr_lbl.pack(side="left")
         self._update_vad_scale_state()
 
+        row2c = ttk.Frame(controls)
+        row2c.pack(fill="x", pady=(6, 0))
+        ttk.Label(row2c, text="Opacità testo").pack(side="left")
+        alpha = self._overlay_alpha_value()
+        self.overlay_alpha_var = tk.DoubleVar(value=alpha)
+        self.overlay_alpha_scale = ttk.Scale(
+            row2c, from_=0.30, to=1.0, length=100,
+            variable=self.overlay_alpha_var, command=self._on_overlay_alpha,
+        )
+        self.overlay_alpha_scale.pack(side="left", padx=(6, 4))
+        self.overlay_alpha_lbl = ttk.Label(
+            row2c, text="%d%%" % round(alpha * 100), style="Hint.TLabel", width=4)
+        self.overlay_alpha_lbl.pack(side="left", padx=(0, 14))
+        self.save_text_var = tk.BooleanVar(value=bool(self.cfg.get("save_session_text", False)))
+        self.save_text_check = ttk.Checkbutton(
+            row2c, text="Salva log testo", variable=self.save_text_var,
+            command=self._on_session_save_changed,
+        )
+        self.save_text_check.pack(side="left", padx=(0, 10))
+        self.save_audio_var = tk.BooleanVar(value=bool(self.cfg.get("save_session_audio", False)))
+        self.save_audio_check = ttk.Checkbutton(
+            row2c, text="Salva audio OGG 128 kbps", variable=self.save_audio_var,
+            command=self._on_session_save_changed,
+        )
+        self.save_audio_check.pack(side="left")
+
         row3 = ttk.Frame(controls)
         row3.pack(fill="x", pady=(6, 0))
         ttk.Label(row3, text="Traduzione").pack(side="left")
@@ -402,6 +461,7 @@ class App(tk.Tk):
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.seg_combo, self.pause_combo, self.vad_check, self.vad_scale,
+            self.save_text_check, self.save_audio_check,
             self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
@@ -993,14 +1053,17 @@ class App(tk.Tk):
         self.file_stop = threading.Event()
         self.active_stop = self.file_stop
         self.session_start = time.time()
-        self.session_path = os.path.join(
-            config.TRANSCRIPTS_DIR, time.strftime("sessione-file-%Y%m%d-%H%M%S.txt")
-        )
+        if self.cfg.get("save_session_text", False):
+            self.session_path = os.path.join(
+                config.TRANSCRIPTS_DIR, time.strftime("sessione-file-%Y%m%d-%H%M%S.txt")
+            )
+        else:
+            self.session_path = None
         self.session_audio_path = None
         self._set_inputs_enabled(False)
         self.btn_toggle.configure(text="Annulla", state="normal", bg="#d9534f")
         self.status_var.set("Preparo %s…" % os.path.basename(path))
-        self.session_lbl.set(os.path.basename(self.session_path))
+        self.session_lbl.set(os.path.basename(self.session_path or ""))
         threading.Thread(
             target=self._file_worker,
             args=(self.file_stop, device, model, path, tr_cfg),
@@ -1184,19 +1247,24 @@ class App(tk.Tk):
             max_segment_s=secs,
         )
         self.session_start = time.time()
-        self.session_path = os.path.join(
-            config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S.txt")
+        base = os.path.join(
+            config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S")
         )
+        self.session_path = (
+            (base + ".txt") if self.cfg.get("save_session_text", False) else None
+        )
+        self.session_audio_path = None
         recorder = None
         audio_name = None
-        try:
-            audio_path = os.path.splitext(self.session_path)[0] + ".ogg"
-            recorder = session_audio_mod.OggRecorder(audio_path)
-            self.session_audio_path = audio_path
-            audio_name = os.path.basename(audio_path)
-        except Exception as exc:
-            log.warning("registrazione audio sessione non disponibile: %s", exc)
-            self.session_audio_path = None
+        if self.cfg.get("save_session_audio", False):
+            try:
+                audio_path = base + ".ogg"
+                recorder = session_audio_mod.OggRecorder(audio_path)
+                self.session_audio_path = audio_path
+                audio_name = os.path.basename(audio_path)
+            except Exception as exc:
+                log.warning("registrazione audio sessione non disponibile: %s", exc)
+                self.session_audio_path = None
         self.cues = []
         self.prompt_tail = ""
         self.dropped = 0
@@ -1271,11 +1339,12 @@ class App(tk.Tk):
                         recorder = None
                 started = time.time()
                 detected = "en"
+                prompt = self.prompt_tail if duration >= PROMPT_MIN_DURATION else None
                 try:
                     text, detected = eng.transcribe(
                         feed,
                         language=self.cfg.get("language"),
-                        prompt=self.prompt_tail,
+                        prompt=prompt,
                         vad_filter=False,
                         vad_threshold=vad_threshold,
                     )
@@ -1293,7 +1362,7 @@ class App(tk.Tk):
                 if not text:
                     self.dropped += 1
                     continue
-                self.prompt_tail = (self.prompt_tail + " " + text)[-200:]
+                self.prompt_tail = trim_prompt(self.prompt_tail + " " + text)
                 translated = None
                 if translator is not None:
                     try:
@@ -1354,7 +1423,7 @@ class App(tk.Tk):
             seg.push(block, time.time() - self.session_start)
 
     def _clean_text(self, text, duration):
-        text = re.sub(r"\s+", " ", text or "").strip()
+        text = collapse_repeats(re.sub(r"\s+", " ", text or "").strip())
         if len(text) < 2 or not re.search(r"\w", text):
             return ""
         if duration < 30 and any(marker in text.lower() for marker in JUNK_MARKERS):
@@ -1402,14 +1471,38 @@ class App(tk.Tk):
         else:
             self._close_overlay()
 
+    def _overlay_alpha_value(self):
+        try:
+            return min(1.0, max(0.3, float(self.cfg.get("overlay_alpha") or 0.9)))
+        except (TypeError, ValueError):
+            return 0.9
+
+    def _on_overlay_alpha(self, value=None):
+        if self._overlay_alpha_syncing:
+            return
+        try:
+            alpha = float(value if value is not None else self.overlay_alpha_var.get())
+        except (TypeError, ValueError):
+            return
+        self._overlay_set_alpha(alpha, save=False)
+        if self._overlay_alpha_save_after is not None:
+            self.after_cancel(self._overlay_alpha_save_after)
+        self._overlay_alpha_save_after = self.after(300, self._save_overlay_alpha)
+
+    def _save_overlay_alpha(self):
+        self._overlay_alpha_save_after = None
+        config.save(self.cfg)
+
+    def _on_session_save_changed(self):
+        self.cfg["save_session_text"] = bool(self.save_text_var.get())
+        self.cfg["save_session_audio"] = bool(self.save_audio_var.get())
+        config.save(self.cfg)
+
     def _open_overlay(self):
         if self.overlay is not None and self.overlay.winfo_exists():
             self.overlay.lift()
             return
-        try:
-            alpha = float(self.cfg.get("overlay_alpha") or 0.9)
-        except (TypeError, ValueError):
-            alpha = 0.9
+        alpha = self._overlay_alpha_value()
         top = tk.Toplevel(self)
         top.title("noScribe Live — testo")
         top.overrideredirect(True)
@@ -1545,23 +1638,26 @@ class App(tk.Tk):
             except tk.TclError:
                 pass
         self.cfg["overlay_alpha"] = round(alpha, 2)
+        var = getattr(self, "overlay_alpha_var", None)
+        if var is not None:
+            self._overlay_alpha_syncing = True
+            try:
+                var.set(round(alpha, 2))
+            finally:
+                self._overlay_alpha_syncing = False
+        label = getattr(self, "overlay_alpha_lbl", None)
+        if label is not None:
+            label.configure(text="%d%%" % round(alpha * 100))
         if save:
             config.save(self.cfg)
 
     def _overlay_alpha_wheel(self, event):
         delta = 0.05 if event.delta > 0 else -0.05
-        try:
-            current = float(self.cfg.get("overlay_alpha") or 0.9)
-        except (TypeError, ValueError):
-            current = 0.9
-        self._overlay_set_alpha(current + delta)
+        self._overlay_set_alpha(self._overlay_alpha_value() + delta)
         return "break"
 
     def _overlay_menu(self, event):
-        try:
-            alpha = round(float(self.cfg.get("overlay_alpha") or 0.9), 2)
-        except (TypeError, ValueError):
-            alpha = 0.9
+        alpha = round(self._overlay_alpha_value(), 2)
         var = tk.DoubleVar(value=alpha)
         menu = tk.Menu(self, tearoff=0)
         for pct in (100, 90, 80, 70, 60, 50, 40, 30):
@@ -1735,6 +1831,8 @@ class App(tk.Tk):
 
     def _write_session_header(self, eng, provider_label=None, target_label=None,
                               source=None, audio_name=None):
+        if not self.session_path:
+            return
         try:
             if source is None:
                 dev_name = next(
@@ -1753,7 +1851,8 @@ class App(tk.Tk):
                 fh.write("Sorgente: %s\n" % source)
                 if audio_name:
                     fh.write(
-                        "Audio: %s (Opus mono, chunk inviati al motore)\n" % audio_name
+                        "Audio: %s (Opus mono 128 kbps, chunk inviati al motore)\n"
+                        % audio_name
                     )
                 fh.write("\n")
         except OSError:
@@ -2143,7 +2242,9 @@ class App(tk.Tk):
             self._set_inputs_enabled(False)
             self.status_var.set("● In ascolto")
             self._update_engine_label()
-            self.session_lbl.set(os.path.basename(self.session_path or ""))
+            self.session_lbl.set(
+                os.path.basename(self.session_path or self.session_audio_path or "")
+            )
             log.info("sessione avviata (%s)", self.engine_desc)
         elif kind == "failed":
             self._model_dl_dir = None

@@ -5,9 +5,9 @@ class Segmenter:
     """Energy-based live segmenter driven by pauses.
 
     A block ends when the silence after speech reaches pause_s; if the
-    speaker never pauses it is emitted at max_segment_s. A small pre-roll
-    is carried into the next chunk so words cut at a boundary are still
-    understandable.
+    speaker never pauses it is emitted at max_segment_s. The last
+    pre_roll_s of pre-speech audio is kept at the start of the next chunk
+    so its onset is not clipped; already emitted audio is never repeated.
     """
 
     def __init__(
@@ -64,8 +64,8 @@ class Segmenter:
             self.speech_hits = self.speech_hits + 1 if voiced else 0
             if self.speech_hits >= 2 or rms > 0.2:
                 self.in_speech = True
-                self.cur = self.pending + [block]
-                self.cur_n = self.pending_n + n
+                self.cur = list(self.pending)
+                self.cur_n = self.pending_n
                 self.pending = []
                 self.pending_n = 0
                 self.voiced_n = n if voiced else 0
@@ -97,9 +97,8 @@ class Segmenter:
         audio = np.concatenate(self.cur)
         if drop_tail > 0:
             audio = audio[:-drop_tail]
-        tail = audio[-self.pre_roll:] if len(audio) > self.pre_roll else audio
-        self.pending = [tail]
-        self.pending_n = len(tail)
+        self.pending = []
+        self.pending_n = 0
         self.cur = []
         self.cur_n = 0
         self.voiced_n = 0

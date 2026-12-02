@@ -6,7 +6,7 @@ import shutil
 import urllib.request
 import zipfile
 
-APP_VERSION = "1.0.10"
+APP_VERSION = "1.0.11"
 REPO = "andreottigiulio/noscribe-live"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 
@@ -138,7 +138,7 @@ def write_updater(root, stage, pid):
         'if exist "%ROOT%\\noScribeLive.exe" (',
         '    start "" "%ROOT%\\noScribeLive.exe"',
         ") else (",
-        '    start "" "%ROOT%\\start.cmd"',
+        '    start "" /D "%ROOT%" cmd /c start.cmd',
         ")",
         "",
     ]

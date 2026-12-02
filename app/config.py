@@ -42,6 +42,8 @@ DEFAULTS = {
     "overlay_enabled": False,
     "overlay_geometry": "",
     "overlay_alpha": 0.9,
+    "save_session_text": False,
+    "save_session_audio": False,
     "stats_enabled": False,
     "close_to_tray": False,
     "translate_provider": "none",  # none | local | deepl

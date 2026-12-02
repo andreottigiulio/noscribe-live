@@ -9,12 +9,14 @@ log = logging.getLogger("session_audio")
 class OggRecorder:
     """Salva in OGG/Opus il PCM esatto inviato al motore Whisper."""
 
-    def __init__(self, path, rate=16000):
+    def __init__(self, path, rate=16000, bit_rate=128000):
         self.path = path
         self.rate = rate
         self.samples = 0
         self._container = av.open(path, "w", format="ogg")
-        self._stream = self._container.add_stream("libopus", rate=rate, layout="mono")
+        self._stream = self._container.add_stream(
+            "libopus", rate=rate, layout="mono", bit_rate=bit_rate
+        )
 
     def write(self, audio):
         if self._container is None:
