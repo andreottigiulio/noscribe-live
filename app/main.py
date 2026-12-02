@@ -182,6 +182,9 @@ class App(tk.Tk):
         self.prompt_tail = ""
         self.level = 0.0
         self.dropped = 0
+        self._prev_capture = None
+        self._repeat_run = 0
+        self._repeat_warned = False
         self.backlog_s = 0.0
         self._backlog_lock = threading.Lock()
         self._lag_warned = False
@@ -1284,6 +1287,9 @@ class App(tk.Tk):
         self.cues = []
         self.prompt_tail = ""
         self.dropped = 0
+        self._prev_capture = None
+        self._repeat_run = 0
+        self._repeat_warned = False
         with self._backlog_lock:
             self.backlog_s = 0.0
         self._lag_warned = False
@@ -1374,6 +1380,7 @@ class App(tk.Tk):
         vad_threshold = self._vad_threshold()
         diag = self.audio_diag
         last_diag_log = time.time()
+        prev_feed = None
         try:
             while True:
                 try:
@@ -1403,6 +1410,13 @@ class App(tk.Tk):
                     diag.add("vad_silent")
                     self.dropped += 1
                     continue
+                if (
+                    prev_feed is not None
+                    and len(prev_feed) == len(feed)
+                    and np.array_equal(prev_feed, feed)
+                ):
+                    diag.add("feed_repeats")
+                prev_feed = feed
                 if recorder is not None:
                     try:
                         recorder.write(feed)
@@ -1510,6 +1524,26 @@ class App(tk.Tk):
             n = len(block)
             diag.add("capture_blocks")
             diag.add("capture_samples", n)
+            prev = self._prev_capture
+            if prev is not None and len(prev) == n and np.array_equal(prev, block):
+                diag.add("capture_repeats")
+                diag.add("capture_repeat_samples", n)
+                self._repeat_run += 1
+                if self._repeat_run >= 5 and not self._repeat_warned:
+                    # il driver consegna lo stesso blocco: il testo si ripete a loop
+                    self._repeat_warned = True
+                    log.warning(
+                        "cattura: lo stesso blocco da %d campioni è ripetuto da %d volte",
+                        n, self._repeat_run,
+                    )
+                    self.ui_q.put(
+                        ("warn",
+                         "L'ingresso audio sta ripetendo lo stesso buffer: controlla "
+                         "il dispositivo selezionato (o riavvia la sessione).")
+                    )
+            else:
+                self._repeat_run = 0
+            self._prev_capture = block
             self._cap_n += n
             now = time.time()
             lag = (now - self._cap_mark_t) * 16000.0 - (self._cap_n - self._cap_mark_n)

@@ -18,6 +18,9 @@ FIELDS = (
     "capture_samples",
     "capture_gaps",
     "capture_gap_samples",
+    "capture_repeats",
+    "capture_repeat_samples",
+    "feed_repeats",
     "seg_samples",
     "seg_out",
     "seg_chunks",
@@ -66,16 +69,19 @@ class AudioDiag:
         c = self.snapshot()
         return (
             "diag audio: %.1fs catturati %.1fs (%d blocchi) · buchi %d (%.1fs) · "
-            "persi dal driver %d · segmenter out %.1fs (pre %.1fs, coda %.1fs, "
-            "corti %.1fs, %d chunk) · vad %.1fs -> %.1fs (-%.1fs, %d senza voce) · "
-            "motore %d chunk (%d senza testo) · ogg %.1fs"
+            "persi dal driver %d · ripetuti %d (%.1fs) · segmenter out %.1fs "
+            "(pre %.1fs, coda %.1fs, corti %.1fs, %d chunk) · vad %.1fs -> %.1fs "
+            "(-%.1fs, %d senza voce) · motore %d chunk (%d senza testo, %d ripetuti) "
+            "· ogg %.1fs"
             % (
                 c["elapsed"], _s(c["capture_samples"]), c["capture_blocks"],
                 c["capture_gaps"], _s(c["capture_gap_samples"]), lost,
+                c["capture_repeats"], _s(c["capture_repeat_samples"]),
                 _s(c["seg_out"]), _s(c["seg_drop_pre"]), _s(c["seg_drop_tail"]),
                 _s(c["seg_drop_short"]), c["seg_chunks"],
                 _s(c["vad_in"]), _s(c["vad_out"]), _s(c["vad_removed"]), c["vad_silent"],
-                c["engine_chunks"], c["engine_empty"], _s(c["ogg_samples"]),
+                c["engine_chunks"], c["engine_empty"], c["feed_repeats"],
+                _s(c["ogg_samples"]),
             )
         )
 
@@ -88,16 +94,18 @@ class AudioDiag:
                 (snap["capture_samples"] - prev["capture_samples"]) / SR / dt
             )
         return (
-            "t=%6.1fs | catturati %9.2fs%s | buchi %d (%.2fs) persi_driver %d | "
-            "seg_out %8.2fs pre %.2f coda %.2f corti %.2f | "
-            "vad %.2fs->%.2fs (-%.2fs, %d vuoti) | motore %d chunk %d vuoti | ogg %.2fs"
+            "t=%6.1fs | catturati %9.2fs%s | buchi %d (%.2fs) persi_driver %d "
+            "ripetuti %d (%.2fs) | seg_out %8.2fs pre %.2f coda %.2f corti %.2f | "
+            "vad %.2fs->%.2fs (-%.2fs, %d vuoti) | motore %d chunk %d vuoti %d ripetuti | "
+            "ogg %.2fs"
             % (
                 snap["elapsed"], _s(snap["capture_samples"]), rate,
                 snap["capture_gaps"], _s(snap["capture_gap_samples"]), lost,
+                snap["capture_repeats"], _s(snap["capture_repeat_samples"]),
                 _s(snap["seg_out"]), _s(snap["seg_drop_pre"]),
                 _s(snap["seg_drop_tail"]), _s(snap["seg_drop_short"]),
                 _s(snap["vad_in"]), _s(snap["vad_out"]), _s(snap["vad_removed"]),
                 snap["vad_silent"], snap["engine_chunks"], snap["engine_empty"],
-                _s(snap["ogg_samples"]),
+                snap["feed_repeats"], _s(snap["ogg_samples"]),
             )
         )

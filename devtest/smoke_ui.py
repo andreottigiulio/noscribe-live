@@ -314,6 +314,19 @@ diag.add("seg_out", 16000)
 line = main.audio_diag_mod.AudioDiag.line(diag.snapshot())
 assert "catturati" in line and "seg_out" in line, line
 assert "catturati" in line and "2.00s" in line and "1.00s" in line, line
+assert "ripetuti" in line, line
+saved_diag, saved_seg = app.audio_diag, app.segmenter
+rep_diag = main.audio_diag_mod.AudioDiag()
+app.audio_diag, app.segmenter = rep_diag, None
+blk = np.full(1600, 0.01, dtype=np.float32)
+app._on_audio(blk)
+app._on_audio(blk.copy())
+snap = rep_diag.snapshot()
+assert snap["capture_blocks"] == 2 and snap["capture_repeats"] == 1, snap
+assert snap["capture_repeat_samples"] == 1600, snap
+app.audio_diag, app.segmenter = saved_diag, saved_seg
+app._prev_capture = None
+print("rilevamento blocchi ripetuti: OK")
 app.cfg["save_audio_diag"] = True
 app._begin_audio_diag("smoke")
 app.audio_diag.add("capture_samples", 16000)

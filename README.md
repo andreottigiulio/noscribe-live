@@ -113,9 +113,12 @@ build.cmd
    La casella **Log audio** (anch'essa opzionale, spenta di default) scrive in
    `logs/audio-<data>.txt` una riga al secondo con i **campioni catturati** dal loopback,
    gli stalli della cattura (`buchi`), le perdite segnalate dal driver WASAPI
-   (`persi_driver`), i campioni scartati dal segmentatore (pre-roll, coda di silenzio,
-   blocchi troppo corti), quelli rimossi dal **filtro voce** e quelli arrivati al motore,
-   oltre all'audio effettivamente registrato. Lo stesso riepilogo compare ogni 15 s in
+   (`persi_driver`), i blocchi **identici consecutivi** consegnati dal dispositivo
+   (`ripetuti`, con i campioni coinvolti), i campioni scartati dal segmentatore (pre-roll,
+   coda di silenzio, blocchi troppo corti), quelli rimossi dal **filtro voce** e quelli
+   arrivati al motore, oltre all'audio effettivamente registrato. Se `ripetuti` cresce, il
+   dispositivo sta consegnando a loop lo stesso buffer e anche il testo si ripeterà. Lo
+   stesso riepilogo compare ogni 15 s in
    `logs/app.log` (righe `diag audio:`), così si vede subito se l'audio si perde nella
    cattura, nel filtro o nella trascrizione.
 
@@ -314,6 +317,11 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   `persi_driver`/`buchi` aumentano, l'audio si perde nella cattura (loopback o driver);
   se quasi tutto è in `vad -`, è il **Filtro voce** a tagliare (abbassa la Soglia o
   disattivalo); i campioni in `pre`/`coda` sono silenzio scartato dal segmentatore.
+- *Il testo si ripete sempre uguale / l'audio salvato suona a loop*: se in **Log audio**
+  `ripetuti` cresce, il dispositivo consegna sempre lo stesso blocco (spesso un cavo
+  virtuale o un microfono in stallo): scegli un altro ingresso, premi **Ricarica** e
+  riavvia la sessione. Se `ripetuti` resta a zero ma il motore ripete (`ripetuti`
+  accanto a `motore`), il problema è a valle della cattura e va segnalato con il log.
 - *La trascrizione arriva in ritardo o a blocchi lunghi*: la barra di stato mostra `coda` e
   `ritardo ~Ns` quando il modello non tiene il tempo reale; passa a `small` su CPU (o alla GPU)
   e controlla in `logs/app.log` le righe `chunk … infer … coda`. L'app non scarta più l'audio:
