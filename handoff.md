@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 01:25
+Ultimo aggiornamento: 2026-12-02 01:30
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,14 +19,15 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.4** pubblicata su GitHub: zip leggero self-bootstrap con launcher
-(`noScribeLive.exe`), fix audio della issue #1 (COM loopback + fallback WASAPI/MME).
-Release precedente v1.0.3: finestre sovrapposta/statistiche/tray e download wget/curl.
+Release **v1.0.5** pubblicata su GitHub: zip leggero self-bootstrap con launcher
+(`noScribeLive.exe`), pulsante **Pulisci** (Ctrl+L) e fix del download NLLB (issue #2).
+Release precedente v1.0.4: fix audio della issue #1 (COM loopback + fallback WASAPI/MME).
 Issue #1 (avvio audio) corretta e **verificata dall'utente dalla v1.0.4**: COM del loopback
 e fallback WASAPI/MME per l'input (vedi "Sorgenti audio"); issue GitHub chiusa come completata.
 Issue #2 (download modello NLLB da UI) corretta: sotto `pythonw` mancava la console
 (`sys.stdout/stderr = None`) e `tqdm` di huggingface_hub andava in crash; ora gli stream
-sono ricostruiti su `nul` e le progress bar HF sono disattivate nell'app.
+sono ricostruiti su `nul` e le progress bar HF sono disattivate nell'app. Fix pubblicato
+nella v1.0.5; issue ancora aperta in attesa di conferma dell'utente.
 Aggiunto **Pulisci** (Ctrl+L) per svuotare la finestra del testo (chiede conferma).
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
@@ -354,7 +355,9 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `e3b9d46` (handoff release v1.0.4; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `ec5df02` (Pulisci + fix NLLB; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Release **v1.0.5**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.5
+con asset `noscribe-live-20261202-0107.zip` (655 KB, Pulisci + fix download NLLB).
 Release **v1.0.4**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.4
 con asset `noscribe-live-20261202-0048.zip` (653 KB, fix COM loopback + fallback WASAPI/MME).
 Release **v1.0.3**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.3
@@ -395,3 +398,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **fix issue #2 (download NLLB)**: `config._ensure_standard_streams()` ricostruisce `sys.stdout/stderr` su `nul` quando mancano (pythonw) e imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; messaggio d'errore non più duplicato in UI; test `stdio_test.py` e download reale NLLB sotto pythonw (647,4 MB) OK; handoff aggiornato.
 - 2026-12-02: **Pulisci** (pulsante + Ctrl+L): conferma, svuota testo/`transcript`/cue/overlay/contatori, la sessione in corso continua; file di sessione intatto; smoke UI esteso e screenshot verificato.
 - 2026-12-02: issue **#1 chiusa** come completata (fix nella v1.0.4, conferma dell'utente) con commento pubblico e link alla release.
+- 2026-12-02: pubblicata release **v1.0.5** (`noscribe-live-20261202-0107.zip`, 655 KB) con Pulisci (Ctrl+L) e fix download NLLB; pubblicazione via REST API (gh in crash).
