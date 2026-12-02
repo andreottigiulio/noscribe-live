@@ -355,7 +355,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `ec5df02` (Pulisci + fix NLLB; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `6bc7053` (handoff release v1.0.5; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Release **v1.0.5**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.5
 con asset `noscribe-live-20261202-0107.zip` (655 KB, Pulisci + fix download NLLB).
 Release **v1.0.4**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.4
