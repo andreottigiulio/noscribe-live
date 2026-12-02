@@ -166,7 +166,12 @@ class Engine:
         self.compute_type = None
         self.model = None
         self.beam_size = 2 if device == "cuda" else 1
-        self.cpu_threads = 1 if device == "cuda" else (cpu_threads or physical_cores())
+        if device == "cuda":
+            self.cpu_threads = 1
+        else:
+            # leave one core for audio capture and UI: CT2/OpenMP saturates
+            # every core and can starve the capture thread
+            self.cpu_threads = cpu_threads or max(1, physical_cores() - 1)
 
         add_cuda_dll_dirs()
         from faster_whisper import WhisperModel

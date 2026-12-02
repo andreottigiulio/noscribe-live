@@ -68,6 +68,19 @@ def _ensure_com():
         pass
 
 
+def _boost_current_thread():
+    """Raise the capture thread priority so the engine cannot starve it."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 2)  # HIGHEST
+    except Exception:
+        pass
+
+
 def list_input_devices():
     """Return WASAPI input devices when available, else MME, else non-WDM-KS."""
     hostapis = sd.query_hostapis()
@@ -176,6 +189,7 @@ class AudioSource:
         self._loop_stop = None
         self._loop_thread = None
         self._error_reported = False
+        self._priority_set = False
 
     @staticmethod
     def _same_device(name_a, name_b):
@@ -196,11 +210,15 @@ class AudioSource:
         if device_index is None:
             raise RuntimeError("Nessun dispositivo audio selezionato")
         self._error_reported = False
+        self._priority_set = False
         if loopback:
             self._start_loopback(device_index, callback, blocksize, on_error)
             return
 
         def _callback(indata, frames, time_info, status):
+            if not self._priority_set:
+                self._priority_set = True
+                _boost_current_thread()
             if status:
                 log.warning("audio status: %s", status)
                 if getattr(status, "input_overflow", False):
@@ -298,6 +316,7 @@ class AudioSource:
         failure = {"error": None}
 
         def run():
+            _boost_current_thread()
             try:
                 import ctypes
 

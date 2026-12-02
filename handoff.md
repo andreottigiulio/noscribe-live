@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 00:55
+Ultimo aggiornamento: 2026-12-03 01:05
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -56,6 +56,10 @@ loopback del 21:40 invece è pulita, 0 duplicati). Aggiunti i contatori `capture
 chunk all'ingresso del motore), mostrati come `ripetuti` nella diagnostica, più un avviso
 in UI dopo 5 blocchi identici: la prossima sessione dice se il loop nasce dal
 dispositivo/driver o a valle.
+Release **v1.0.14** pubblicata su GitHub (`noscribe-live-20261203-0057.zip`, 702 KB):
+più priorità alla cattura audio — motore con un core riservato su CPU, thread di cattura
+(callback PortAudio e loop del loopback) a priorità HIGHEST, `OMP_WAIT_POLICY=PASSIVE`;
+nessun effetto su GPU.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -446,7 +450,11 @@ resta com'è (log completo della sessione). A finestra già vuota mostra "Niente
 ## Adattamento hardware (requisito permanente)
 
 - GPU: `float16` (fallback `int8_float16`, `int8`), `beam_size=2`; se mancano le lib CUDA → ripiego automatico su CPU con avviso.
-- CPU: `int8`, thread = core fisici (psutil), funziona anche senza AVX; AVX2/AVX512 usati se presenti.
+- CPU: `int8`, thread = core fisici − 1 (un core resta alla cattura/UI, così il motore non
+  affama il thread audio), funziona anche senza AVX; AVX2/AVX512 usati se presenti.
+  All'avvio `config.py` imposta `OMP_WAIT_POLICY=PASSIVE` (OpenMP non fa spin-wait e non
+  tiene occupati i core tra le chiamate CT2); i thread di cattura (callback PortAudio e
+  loop del loopback) vengono portati a `THREAD_PRIORITY_HIGHEST`.
 - Modello auto: GPU ≥4 GB VRAM → `large-v3-turbo`; GPU <4 GB VRAM o RAM <7.5 GB → `small`; CPU ≥8 core fisici → `medium`; altrimenti `small`.
 - `setup.ps1 -Model auto` replica la stessa scelta e predownloada il modello.
 - Traduzione locale (NLLB): segue la scelta Motore (CPU/GPU); su GPU usa i compute type
@@ -690,7 +698,10 @@ La v1.0.12 aggiunge la diagnostica dei campioni per stadio (**Log audio** opzion
 delle interruzioni WASAPI) per individuare dove si perdono pezzi di parlato.
 La v1.0.13 aggiunge il rilevamento dei blocchi ripetuti (`ripetuti` in cattura e al
 motore) e l'avviso UI dopo 5 blocchi identici, per il loop di 100 ms della issue #4.
-`APP_VERSION` in `app/update.py` è `1.0.13`.
+La v1.0.14 dà più priorità alla cattura: motore CPU con un core riservato, thread di
+cattura ad alta priorità, OpenMP in attesa passiva. `APP_VERSION` in `app/update.py` è `1.0.14`.
+Release **v1.0.14**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.14
+con asset `noscribe-live-20261203-0057.zip` (702 KB).
 Release **v1.0.13**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.13
 con asset `noscribe-live-20261203-0049.zip` (704 KB).
 Release **v1.0.12**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.12
@@ -725,6 +736,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: pubblicata release **v1.0.11** (`noscribe-live-20261202-2329.zip`, 694 KB, commit `056e180`): fix issue #4, slider Opacità testo, log/OGG di sessione opzionali (default off), updater senza console residua; `APP_VERSION` = 1.0.11.
 - 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.
 - 2026-12-03: pubblicata release **v1.0.13** (`noscribe-live-20261203-0049.zip`, 704 KB): rilevamento dei blocchi identici consecutivi in cattura (`capture_repeats`) e all'ingresso del motore (`feed_repeats`), campo `ripetuti` nella diagnostica e avviso UI dopo 5 blocchi uguali; analisi della issue #4: gli OGG da microfono sono un blocco da 100 ms ripetuto (corr 0,95) e quasi silenzioso, la sessione loopback è pulita; test smoke/segmenter/fallback OK; `APP_VERSION` = 1.0.13.
+- 2026-12-03: pubblicata release **v1.0.14** (`noscribe-live-20261203-0057.zip`, 702 KB): più priorità alla cattura audio — `Engine` usa `core fisici − 1` su CPU, i thread di cattura (callback PortAudio del device e thread del loopback soundcard) passano a priorità HIGHEST, `config.py` imposta `OMP_WAIT_POLICY=PASSIVE`; smoke UI, segmenter e audio fallback OK; `APP_VERSION` = 1.0.14.
 - 2026-12-02: **issue #4 (stuttering/ripetizioni)**: `streaming.Segmenter` non duplica più il blocco che rileva l'inizio del parlato (`cur = list(pending)`) e non riporta audio già emesso nel chunk successivo (niente pre-roll sovrapposto, 12→0 blocchi duplicati sulla sessione dell'issue); prompt di continuità a 120 caratteri tagliati a parola intera e non usato sotto 1 s; `collapse_repeats` elimina i loop di ≥3 parole in `_clean_text`; regressione in `segmenter_test.py`.
 - 2026-12-02: **trasparenza e salvataggi opzionali**: slider **Opacità testo** 30–100% nella finestra principale (sincronizzato con Ctrl+rotella e menu overlay, salvataggio debounce 300 ms), caselle **Salva log testo** e **Salva audio OGG 128 kbps** (`save_session_text`/`save_session_audio`, **default false**: il salvataggio è una scelta esplicita), `OggRecorder` a 128 kbps; smoke UI esteso e README aggiornato.
 - 2026-12-02: **updater senza console residua**: il riavvio senza `noScribeLive.exe` usa `start "" /D "%ROOT%" cmd /c start.cmd` (START su un .cmd lasciava il prompt aperto); test `update_test.py` aggiornato.

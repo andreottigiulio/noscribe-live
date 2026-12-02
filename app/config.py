@@ -26,6 +26,9 @@ _ensure_standard_streams()
 os.environ.setdefault("HF_HOME", MODELS_DIR)
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+# OpenMP spin-waiting keeps every core busy between CT2 calls and starves the
+# capture thread; PASSIVE makes idle workers sleep instead.
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 
 DEFAULTS = {
     "source_mode": "device",  # device | loopback
