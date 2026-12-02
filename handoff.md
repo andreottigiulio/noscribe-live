@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 12:07
+Ultimo aggiornamento: 2026-12-02 12:08
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,7 +19,8 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.7**: primo avvio senza console PowerShell ma con pannello GUI (elenco
+Release **v1.0.7** pubblicata su GitHub (`noscribe-live-20261202-1207.zip`, 677 KB):
+primo avvio senza console PowerShell ma con pannello GUI (elenco
 componenti con dimensioni e totale, consenso «Procedi?», due barre di avanzamento), e
 pannello **Modelli…** nell'app (stato, dimensione, download, Usa, Rimuovi) con consenso
 prima di scaricare un modello mancante.
@@ -443,9 +444,11 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `44cb577` (download modelli Whisper mancanti con avanzamento MB; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
-Modifiche correnti **non ancora committate**: Blocchi/Filtro voce/Soglia, launcher GUI di primo
-avvio, pannello Modelli… e consenso sul modello mancante.
+Ultimo commit pubblicato: `5ee24a7` (primo avvio GUI e gestore modelli; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Nessuna modifica in sospeso: Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio,
+pannello Modelli… e consenso sul modello mancante sono nella v1.0.7.
+Release **v1.0.7**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.7
+con asset `noscribe-live-20261202-1207.zip` (677 KB, primo avvio GUI e gestore modelli).
 Release **v1.0.6**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.6
 con asset `noscribe-live-20261202-0201.zip` (656 KB, download modelli Whisper al primo uso).
 Release **v1.0.5**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.5
@@ -496,3 +499,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **latenza e dialoghi mancanti**: segmenter a blocchi brevi (pausa 0,4 s, target 4 s, max 6 s, pre-roll 0,5 s); coda audio senza limite (nessuno scarto) con `coda`/`ritardo` nella barra e avviso oltre 15 s; log `chunk … infer … coda`; overflow dell'input e interruzioni del loopback segnalati; fallback GPU→CPU con modello consigliato e avviso per modelli pesanti su CPU; test `segmenter_test.py`, smoke backlog e audio overflow; README aggiornato.
 - 2026-12-02: **Blocchi configurabili, filtro voce e soglia VAD**: selettore `Blocchi` 2–15 s (default 4, max 1,5×) salvato in `segment_seconds`; checkbox `Filtro voce` per attivare/disattivare il VAD (`vad_filter`); slider `Soglia` 0,10–0,90 (`vad_threshold`, default 0,50, attivo solo col filtro) passato a Silero via `vad_parameters`; `Engine.transcribe` accetta `vad_filter`/`vad_threshold`; test `engine_flags_test.py`, segmenter con target 2 s e smoke UI esteso; README aggiornato.
 - 2026-12-02: **setup iniziale GUI e pannello modelli**: `setup.ps1` con `-Plan` (elenco componenti e dimensioni) e `-Gui` (marker `@@COUNT/@@STEP/@@DONE/@@ERROR`), pip/download con log separati; `launcher/launcher.cs` riscritto con finestra di consenso (ListView componenti/dimensioni/totale) e avanzamento (barra generale + passo, dettaglio MB, Annulla), marker `.setup-failed` per riprovare; `build.ps1` referenzia `System.Drawing`; `start.cmd` usa l'exe; in `main.py` pulsante **Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e conferma con dimensione se si avvia con modello mancante; `engine.remove_model`; smoke UI e README/handoff aggiornati.
+- 2026-12-02: pubblicata release **v1.0.7** (`noscribe-live-20261202-1207.zip`, 677 KB) con pannello GUI di primo avvio, gestore Modelli…, consenso sul modello mancante, Blocchi/Filtro voce/Soglia e fix latenza/coda; `Test-RepoReady` evita di riproporre modelli già completi nel piano; pubblicazione via REST API (gh in crash).
