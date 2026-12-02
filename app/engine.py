@@ -121,6 +121,33 @@ class EngineError(RuntimeError):
     pass
 
 
+def model_cache_dir(model_name):
+    """HF cache folder of a faster-whisper model (flat cache under models/)."""
+    from faster_whisper.utils import _MODELS
+
+    repo = _MODELS.get(model_name)
+    if not repo:
+        return None
+    return os.path.join(config.MODELS_DIR, "models--" + repo.replace("/", "--"))
+
+
+def model_downloaded(model_name):
+    from faster_whisper.utils import download_model
+
+    try:
+        download_model(model_name, cache_dir=config.MODELS_DIR, local_files_only=True)
+    except Exception:
+        return False
+    return True
+
+
+def ensure_model(model_name):
+    """Download a Whisper model into the local cache (resumes partial blobs)."""
+    from faster_whisper.utils import download_model
+
+    return download_model(model_name, cache_dir=config.MODELS_DIR)
+
+
 class Engine:
     """faster-whisper wrapper (same Whisper/CTranslate2 stack used by noScribe)."""
 

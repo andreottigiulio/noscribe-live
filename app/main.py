@@ -123,6 +123,9 @@ class App(tk.Tk):
         self._rendering = False
         self._render_last_progress = 0.0
         self._ffmpeg_downloading = False
+        self._model_dl_name = None
+        self._model_dl_dir = None
+        self._model_dl_last = 0.0
         self.overlay = None
         self.overlay_text = None
         self._overlay_geo_after = None
@@ -602,6 +605,17 @@ class App(tk.Tk):
         ).start()
 
     def _start_worker(self, stop_event, device, model, audio_index, loopback, tr_cfg):
+        if not engine_mod.model_downloaded(model):
+            self.ui_q.put(("model_dl", model, engine_mod.model_cache_dir(model)))
+            try:
+                engine_mod.ensure_model(model)
+            except Exception as exc:
+                log.exception("download modello %s fallito", model)
+                self.ui_q.put(
+                    ("failed", "Download del modello %s non riuscito: %s" % (model, exc))
+                )
+                return
+            self.ui_q.put(("model_ready", model))
         try:
             eng = engine_mod.Engine(model, device)
         except Exception as exc:
@@ -741,6 +755,17 @@ class App(tk.Tk):
         if seconds >= 3600:
             return time.strftime("%H:%M:%S", time.gmtime(seconds))
         return "%02d:%02d" % (seconds // 60, seconds % 60)
+
+    @staticmethod
+    def _dir_size(path):
+        total = 0
+        for root, _dirs, files in os.walk(path or ""):
+            for name in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, name))
+                except OSError:
+                    pass
+        return total
 
     # ---------- transcript ----------
 
@@ -1273,6 +1298,12 @@ class App(tk.Tk):
             self._dl_last_update = time.time()
             size_mb = translate_mod.local_model_size() / 1e6
             self.trans_key_var.set("scarico modello… %.0f MB" % size_mb)
+        if self._model_dl_dir and time.time() - self._model_dl_last > 0.5:
+            self._model_dl_last = time.time()
+            size_mb = self._dir_size(self._model_dl_dir) / 1e6
+            self.status_var.set(
+                "Scarico modello %s… %.0f MB" % (self._model_dl_name, size_mb)
+            )
         if self.state == "running":
             pending = self.queue.qsize() if self.queue else 0
             extra = " · %d saltati" % self.dropped if self.dropped else ""
@@ -1287,7 +1318,23 @@ class App(tk.Tk):
         if kind == "tray_quit":
             self._quit()
             return
+        if kind == "model_dl":
+            self._model_dl_name = msg[1]
+            self._model_dl_dir = msg[2]
+            self._model_dl_last = 0.0
+            self.status_var.set("Scarico modello %s…" % msg[1])
+            self._insert(
+                None,
+                "Modello %s non presente: scarico da Hugging Face (una tantum)…" % msg[1],
+                "meta",
+            )
+            return
+        if kind == "model_ready":
+            self._model_dl_dir = None
+            self.status_var.set("Carico modello %s…" % msg[1])
+            return
         if kind == "started":
+            self._model_dl_dir = None
             self.state = "running"
             self.engine_desc = msg[1]
             self.btn_toggle.configure(text="Ferma", state="normal", bg="#1a73e8")
@@ -1297,6 +1344,7 @@ class App(tk.Tk):
             self.session_lbl.set(os.path.basename(self.session_path or ""))
             log.info("sessione avviata (%s)", self.engine_desc)
         elif kind == "failed":
+            self._model_dl_dir = None
             self.state = "idle"
             self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
             self._set_inputs_enabled(True)

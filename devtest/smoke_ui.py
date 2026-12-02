@@ -205,6 +205,24 @@ assert app.status_var.get() == "Niente da pulire"
 print("clear:", app.status_var.get())
 app._close_overlay()
 
+dl_dir = os.path.join(os.environ["TEMP"], "noscribe_dl_smoke")
+os.makedirs(dl_dir, exist_ok=True)
+with open(os.path.join(dl_dir, "blob"), "wb") as fh:
+    fh.write(b"x" * 2_500_000)
+app._handle_ui_msg(("model_dl", "medium", dl_dir))
+assert app.status_var.get() == "Scarico modello medium…"
+assert app._model_dl_dir == dl_dir
+app._pump_ui()
+print("model download status:", app.status_var.get())
+assert app.status_var.get().startswith("Scarico modello medium… ")
+assert "MB" in app.status_var.get()
+app._handle_ui_msg(("model_ready", "medium"))
+assert app.status_var.get() == "Carico modello medium…"
+assert app._model_dl_dir is None
+print("model download UI: OK")
+os.remove(os.path.join(dl_dir, "blob"))
+os.rmdir(dl_dir)
+
 
 class FakeTray:
     def __init__(self, on_show, on_quit, title="noScribe Live"):

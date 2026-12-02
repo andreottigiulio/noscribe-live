@@ -73,7 +73,8 @@ build.cmd
 3. **Modello**: `tiny`, `base`, `small`, `medium`, `large-v3`, `large-v3-turbo`.
    Al primo avvio viene scelto in base all'hardware: `large-v3-turbo` su GPU con ≥4 GB di
    VRAM, `medium` su CPU con ≥8 core fisici e ≥7.5 GB di RAM, `small` altrimenti.
-   Poi resta memorizzata la scelta.
+   Poi resta memorizzata la scelta. Se scegli un modello non ancora presente nel PC,
+   viene scaricato al primo uso (una tantum) con l'avanzamento in MB nella barra di stato.
 4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
 5. **Avvia**. La trascrizione appare man mano che si parla; `Copia` e `Salva` esportano il testo.

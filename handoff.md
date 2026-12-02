@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 01:30
+Ultimo aggiornamento: 2026-12-02 02:15
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -29,6 +29,10 @@ Issue #2 (download modello NLLB da UI) corretta: sotto `pythonw` mancava la cons
 sono ricostruiti su `nul` e le progress bar HF sono disattivate nell'app. Fix pubblicato
 nella v1.0.5; issue ancora aperta in attesa di conferma dell'utente.
 Aggiunto **Pulisci** (Ctrl+L) per svuotare la finestra del testo (chiede conferma).
+Modelli Whisper non pre-scaricati (tutti tranne quello scelto da `setup.ps1`): prima restavano
+su «Caricamento» perché faster-whisper li scaricava in silenzio; ora l'app controlla la cache,
+scarica il modello mancante prima di creare il motore e mostra l'avanzamento in MB nella barra
+di stato. Fix pronto e testato, non ancora pubblicato in una release.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
@@ -40,13 +44,13 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), download del modello Whisper mancante con avanzamento in MB, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
-| `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
+| `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `model_cache_dir`/`model_downloaded`/`ensure_model` per scaricare in cache i modelli Whisper al primo uso |
 | `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
@@ -61,8 +65,8 @@ l'icona di Windows), stato salvato in `config.json`.
 | `tools/ffmpeg/` | ffmpeg statico portatile (ignorato da git, scaricato su richiesta) |
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
-| `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
+| `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -280,7 +284,9 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato
+- `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
+- `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
@@ -319,6 +325,11 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   (nessuna console) e `sys.stdout/stderr` sono `None`; `tqdm` di huggingface_hub va in crash
   (`'NoneType' object has no attribute 'write'`) durante il download NLLB. Corretto in `config.py`
   (stream su `nul` + `HF_HUB_DISABLE_PROGRESS_BARS=1`), verificato con pythonw reale.
+- Modelli Whisper diversi da quello predownloadato restavano su «Caricamento»: faster-whisper
+  scaricava la cache in silenzio (`tqdm_class=disabled_tqdm`) e solo `setup.ps1` predownloada
+  il modello auto. Corretto: `_start_worker` verifica `model_downloaded` e chiama `ensure_model`
+  prima del motore, con messaggi `model_dl`/`model_ready` e dimensione in MB via `_pump_ui`.
+  Il primo uso di un modello nuovo richiede quindi Internet e qualche minuto (una tantum).
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
   `app/tray.py`); se mancano l'opzione mostra un avviso e resta disattivata, il resto funziona.
@@ -399,3 +410,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **Pulisci** (pulsante + Ctrl+L): conferma, svuota testo/`transcript`/cue/overlay/contatori, la sessione in corso continua; file di sessione intatto; smoke UI esteso e screenshot verificato.
 - 2026-12-02: issue **#1 chiusa** come completata (fix nella v1.0.4, conferma dell'utente) con commento pubblico e link alla release.
 - 2026-12-02: pubblicata release **v1.0.5** (`noscribe-live-20261202-0107.zip`, 655 KB) con Pulisci (Ctrl+L) e fix download NLLB; pubblicazione via REST API (gh in crash).
+- 2026-12-02: **download modelli Whisper al primo uso**: `engine.model_cache_dir/model_downloaded/ensure_model`; `_start_worker` scarica il modello mancante prima di creare il motore, messaggi `model_dl`/`model_ready` e avanzamento in MB nella barra di stato (`_pump_ui`, `_dir_size`); test `model_download_test.py`, `model_fetch_test.py` (base reale 147,9 MB + load) e smoke UI esteso; README aggiornato.
