@@ -1,6 +1,7 @@
 import logging
 import os
 import threading
+import warnings
 
 import numpy as np
 import sounddevice as sd
@@ -9,6 +10,40 @@ log = logging.getLogger("audio")
 
 SAMPLE_RATE = 16000
 BLOCK = 1600  # 100 ms
+
+_discontinuities = 0
+_discontinuities_lock = threading.Lock()
+_showwarning_default = warnings.showwarning
+
+
+def capture_losses():
+    """Perdite segnalate dal driver: data discontinuity WASAPI + overflow di ingresso."""
+    with _discontinuities_lock:
+        return _discontinuities
+
+
+def _note_loss(reason):
+    global _discontinuities
+    with _discontinuities_lock:
+        _discontinuities += 1
+        count = _discontinuities
+    if count <= 3 or count % 20 == 0:
+        log.warning("%s (#%d): campioni persi", reason, count)
+
+
+def _showwarning(message, category, filename, lineno, file=None, line=None):
+    text = str(message)
+    if "discontinuity" in text.lower():
+        _note_loss("loopback: data discontinuity dal driver")
+        return
+    if file is None:
+        logging.getLogger("py.warnings").warning("%s:%s: %s", filename, lineno, text)
+    else:
+        _showwarning_default(message, category, filename, lineno, file, line)
+
+
+warnings.showwarning = _showwarning
+
 
 VIRTUAL_HINTS = (
     "cable output",
@@ -168,10 +203,12 @@ class AudioSource:
         def _callback(indata, frames, time_info, status):
             if status:
                 log.warning("audio status: %s", status)
-                if getattr(status, "input_overflow", False) and not self._error_reported:
-                    self._error_reported = True
-                    if on_error is not None:
-                        on_error("overflow dell'ingresso audio: possibili parole perse")
+                if getattr(status, "input_overflow", False):
+                    _note_loss("overflow dell'ingresso audio")
+                    if not self._error_reported:
+                        self._error_reported = True
+                        if on_error is not None:
+                            on_error("overflow dell'ingresso audio: possibili parole perse")
             block = np.ascontiguousarray(indata[:, 0], dtype=np.float32)
             if self.sample_rate != SAMPLE_RATE:
                 block = _resample(block, self.sample_rate)

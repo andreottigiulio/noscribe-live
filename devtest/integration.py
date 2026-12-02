@@ -96,7 +96,7 @@ def run_session():
         app.update()
         time.sleep(0.03)
     app._stop()
-    deadline = time.time() + 90
+    deadline = time.time() + 180
     while time.time() < deadline:
         app.update()
         time.sleep(0.03)

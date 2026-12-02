@@ -292,18 +292,48 @@ print("text clean: OK")
 
 assert main.config.DEFAULTS["save_session_text"] is False
 assert main.config.DEFAULTS["save_session_audio"] is False
+assert main.config.DEFAULTS["save_audio_diag"] is False
 app.save_text_var.set(True)
 app._on_session_save_changed()
 assert app.cfg["save_session_text"] is True
 app.save_audio_var.set(True)
 app._on_session_save_changed()
 assert app.cfg["save_session_audio"] is True
+app.save_diag_var.set(True)
+app._on_session_save_changed()
+assert app.cfg["save_audio_diag"] is True
 app.save_text_var.set(False)
 app._on_session_save_changed()
 assert app.cfg["save_session_text"] is False
 app.save_text_var.set(True)
 app._on_session_save_changed()
 assert app.cfg["save_session_text"] is True
+diag = main.audio_diag_mod.AudioDiag()
+diag.add("capture_samples", 16000 * 2)
+diag.add("seg_out", 16000)
+line = main.audio_diag_mod.AudioDiag.line(diag.snapshot())
+assert "catturati" in line and "seg_out" in line, line
+assert "catturati" in line and "2.00s" in line and "1.00s" in line, line
+app.cfg["save_audio_diag"] = True
+app._begin_audio_diag("smoke")
+app.audio_diag.add("capture_samples", 16000)
+deadline = time.time() + 3
+while time.time() < deadline:
+    app.update()
+    time.sleep(0.05)
+app._end_audio_diag()
+deadline = time.time() + 3
+while time.time() < deadline and app.diag_path and not os.path.exists(app.diag_path):
+    time.sleep(0.05)
+time.sleep(0.3)
+assert app.diag_path and os.path.exists(app.diag_path), app.diag_path
+with open(app.diag_path, encoding="utf-8") as fh:
+    diag_text = fh.read()
+assert "catturati" in diag_text and "diag audio:" in diag_text, diag_text
+os.remove(app.diag_path)
+app.cfg["save_audio_diag"] = False
+print("audio diag file: OK")
+print("audio diag: OK", line)
 rec_path = os.path.join(os.environ["TEMP"], "noscribe_rec_smoke.ogg")
 rec = main.session_audio_mod.OggRecorder(rec_path)
 assert rec._stream.codec_context.bit_rate == 128000, rec._stream.codec_context.bit_rate
@@ -563,6 +593,7 @@ cfg["vad_filter"] = True
 cfg["vad_threshold"] = 0.5
 cfg["save_session_text"] = False
 cfg["save_session_audio"] = False
+cfg["save_audio_diag"] = False
 cfg["model"] = orig_model
 main.config.save(cfg)
 print("UI smoke OK")

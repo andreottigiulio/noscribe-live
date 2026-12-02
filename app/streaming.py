@@ -20,8 +20,10 @@ class Segmenter:
         max_segment_s=4.0,
         min_threshold=0.0035,
         max_threshold=0.05,
+        stats=None,
     ):
         self.on_segment = on_segment
+        self.stats = stats
         self.sr = sample_rate
         self.pre_roll = int(pre_roll_s * sample_rate)
         self.min_speech = int(min_speech_s * sample_rate)
@@ -41,6 +43,10 @@ class Segmenter:
         self.in_speech = False
         self.last_time = 0.0
 
+    def _count(self, key, n=1):
+        if self.stats is not None:
+            self.stats.add(key, n)
+
     def push(self, block, end_time):
         block = np.asarray(block, dtype=np.float32)
         if block.ndim > 1:
@@ -49,6 +55,7 @@ class Segmenter:
         n = len(block)
         if n == 0:
             return
+        self._count("seg_samples", n)
         self.last_time = end_time
 
         rms = float(np.sqrt(np.mean(np.square(block, dtype=np.float64))))
@@ -60,7 +67,9 @@ class Segmenter:
             self.pending.append(block)
             self.pending_n += n
             while self.pending_n > self.pre_roll and len(self.pending) > 1:
-                self.pending_n -= len(self.pending.pop(0))
+                dropped = self.pending.pop(0)
+                self.pending_n -= len(dropped)
+                self._count("seg_drop_pre", len(dropped))
             self.speech_hits = self.speech_hits + 1 if voiced else 0
             if self.speech_hits >= 2 or rms > 0.2:
                 self.in_speech = True
@@ -90,6 +99,8 @@ class Segmenter:
     def flush(self):
         if self.cur_n > 0:
             self._emit(self.last_time, 0)
+        if self.pending_n:
+            self._count("seg_drop_pre", self.pending_n)
         self.pending = []
         self.pending_n = 0
 
@@ -97,6 +108,7 @@ class Segmenter:
         audio = np.concatenate(self.cur)
         if drop_tail > 0:
             audio = audio[:-drop_tail]
+            self._count("seg_drop_tail", drop_tail)
         self.pending = []
         self.pending_n = 0
         self.cur = []
@@ -106,4 +118,9 @@ class Segmenter:
         self.in_speech = False
         self.speech_hits = 0
         if len(audio) >= self.min_speech:
+            self._count("seg_out", len(audio))
+            self._count("seg_chunks")
             self.on_segment(np.ascontiguousarray(audio, dtype=np.float32), end_time)
+        else:
+            self._count("seg_drop_short", len(audio))
+            self._count("seg_short_chunks")

@@ -7,6 +7,7 @@ import numpy as np
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app")))
 
 from streaming import Segmenter  # noqa: E402
+from audio_diag import AudioDiag  # noqa: E402
 
 SR = 16000
 BLOCK = 1600
@@ -18,10 +19,16 @@ def run(audio, **kwargs):
     def on_seg(a, _t):
         out.append((seg.last_time, len(a) / SR))
 
-    seg = Segmenter(on_seg, sample_rate=SR, **kwargs)
+    diag = AudioDiag()
+    seg = Segmenter(on_seg, sample_rate=SR, stats=diag, **kwargs)
     for i in range(0, len(audio) - BLOCK + 1, BLOCK):
         seg.push(audio[i:i + BLOCK], end_time=(i + BLOCK) / SR)
     seg.flush()
+    snap = diag.snapshot()
+    accounted = (snap["seg_out"] + snap["seg_drop_pre"]
+                 + snap["seg_drop_tail"] + snap["seg_drop_short"])
+    assert snap["seg_samples"] == accounted, (snap["seg_samples"], accounted)
+    assert snap["seg_out"] == int(round(sum(d for _, d in out) * SR)), (snap, out)
     return out
 
 

@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 23:34
+Ultimo aggiornamento: 2026-12-03 00:20
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -37,6 +37,16 @@ Release **v1.0.11** pubblicata su GitHub (`noscribe-live-20261202-2329.zip`, 694
 - updater: il riavvio senza `noScribeLive.exe` ora usa
   `start "" /D "%ROOT%" cmd /c start.cmd`; prima `start "" start.cmd` (START su un file
   .cmd) lasciava una finestra cmd aperta al prompt dopo il riavvio.
+Release **v1.0.12** pubblicata su GitHub (`noscribe-live-20261203-0009.zip`, 700 KB):
+diagnostica dei campioni per stadio, per capire dove si perdono parti di parlato.
+L'utente segnala che lo stuttering è sparito ma "mancano totalmente parti di discorso". Aggiunta la **diagnostica dei campioni** per
+stadio (cattura loopback → VAD → motore → OGG), con riepilogo in `logs/app.log` e file
+opzionale `logs/audio-<data>.txt` (casella **Log audio**, `save_audio_diag`, default off):
+serve a stabilire se la perdita è nella cattura (`persi_driver`/`buchi`) o nel filtro
+voce/segmenter (`vad -`, `pre`, `coda`).
+Nota ambiente: il PC di sviluppo **non ha scheda audio**, quindi i contatori della
+cattura reale si possono leggere solo sulla macchina dell'utente (con il cavo virtuale);
+in locale la diagnostica è validata con `FakeSource`/probe sintetici.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -203,6 +213,15 @@ il modello consigliato per la macchina (`recommended_model`) e lo segnala, invec
 modello scelto per la GPU (es. turbo) che su CPU sarebbe molto più lento del tempo reale.
 Su CPU i modelli `medium`/`large-v3`/`large-v3-turbo` mostrano un avviso all'avvio.
 
+**Diagnosi delle perdite** (dopo la v1.0.11): la riga di log per blocco ora include
+`vad -Xs` (campioni tolti dal filtro) e ogni 15 s compare `diag audio:` con i totali:
+catturati, buchi di cattura stimati, `persi_driver` (data discontinuity WASAPI), scarti del
+segmenter (pre-roll, coda, blocchi corti), VAD in/out e chunk senza voce/testo. Con **Log
+audio** attivo le stesse misure sono una riga al secondo in `logs/audio-<data>.txt`.
+Interpretazione: catturati < tempo trascorso o `persi_driver` > 0 → si perde nella cattura;
+`vad -` quasi pari al blocco → è il filtro voce; `pre`/`coda` → silenzio scartato dal
+segmenter (normale, ma valori alti su parlato piano indicano soglia energia troppo alta).
+
 ## Trascrizione di file
 
 Pulsante **File…** accanto ad Avvia (`_transcribe_file`, stato `file`). Fasi:
@@ -250,7 +269,20 @@ Pulsante **File…** accanto ad Avvia (`_transcribe_file`, stato `file`). Fasi:
   `finally` del worker; errori di registrazione sono loggati e non fermano la sessione;
   se l'avvio audio fallisce il recorder viene chiuso prima del messaggio `failed`.
 - I file restano in `transcripts/` (ignorata da git): utili per riascoltare ciò che il
-  motore ha effettivamente ricevuto (VAD compreso).
+  motore ha effettivamente ricevuto (VAD compreso). I "salti" nell'OGG sono quindi in parte
+  attesi (il VAD toglie i silenzi), non sono prova di perdita nella cattura.
+- **Diagnostica campioni** (dopo la v1.0.11): `app/audio_diag.py` conta la pipeline per
+  stadio con l'identità
+  `capture_samples = seg_out + seg_drop_pre + seg_drop_tail + seg_drop_short`,
+  `seg_out = worker_short + vad_in`, `vad_in = vad_out + vad_removed`.
+  `_on_audio` conta i campioni ricevuti e stima gli stalli della cattura (>0,5 s sull'orologio);
+  `audio.py` intercetta `warnings.showwarning` e conta i `data discontinuity` di soundcard
+  (campioni persi dal driver WASAPI); il `Segmenter` conta pre-roll/coda/blocchi corti
+  scartati; il worker conta VAD in/out, chunk senza voce, chunk senza testo e campioni OGG.
+  Riepilogo `diag audio:` ogni 15 s e a fine sessione in `logs/app.log`; con la casella
+  **Log audio** (`save_audio_diag`, default off) anche una riga al secondo in
+  `logs/audio-<data>.txt`. Utile per capire se il parlato manca per cattura (buchi/persi_driver),
+  filtro voce (`vad -Xs`) o segmentazione (`pre`/`coda`).
 
 ## Traduzione (opzionale)
 
@@ -505,9 +537,16 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `build.ps1` → build sorgenti OK (zip 20 KB con app/script), clean OK
 - `build.ps1 -Full` → OK: zip 635,6 MB (956 MB decompressi) con `runtime/`, `runtime/vcredist/` e `models/`
 - loopback con id inesistente → `RuntimeError: Uscita audio non disponibile` (percorso di errore OK)
+- **diagnostica campioni** (`segmenter_test.py` + `smoke_ui.py`, dopo la v1.0.11) → ogni scenario del segmenter verifica l'identità dei contatori `AudioDiag` (`seg_samples = seg_out + pre + coda + corti`, `seg_out` = campioni emessi); smoke UI: default `save_audio_diag` false, toggle persistito in `config.json`, `AudioDiag.line` con "catturati 2.00s", file `logs/audio-smoke.txt` scritto con righe e riepilogo `diag audio:`; `integration.py` rilanciato OK con i contatori attivi
 
 ## Problemi noti / limitazioni
 
+- **Mancano parti di parlato (segnalazione dopo la v1.0.11)**: stuttering risolto ma interi
+  pezzi di discorso assenti. In corso la diagnosi con i contatori per stadio: il sospetto
+  principale è il **VAD** (Silero dentro ogni blocco, che filtra anche la musica) e, in
+  seconda battuta, l'overflow del loopback WASAPI (`data discontinuity`), che prima non
+  veniva né contato né loggato. I "salti" nell'OGG di sessione da soli non provano una
+  perdita: l'OGG è registrato dopo il VAD.
 - Su questa macchina 0 dispositivi audio: test audio solo via FakeSource/jfk.wav.
 - Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
 - Issue #1 ("ERRORE premendo il pulsante avvio", 2026-12-01): `0x800401f0` = COM non inizializzato
@@ -571,6 +610,17 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **Diagnosi perdita di parlato** (segnalazione dopo la v1.0.11): chiedere all'utente una
+  sessione con **Log audio** attivo e poi leggere `logs/audio-<data>.txt` / le righe
+  `diag audio:` in `logs/app.log`. Guardare nell'ordine: `persi_driver`/`buchi` (cattura),
+  `vad -` (filtro voce), `pre`/`coda` (segmenter). Se il colpevole è il VAD, valutare
+  l'uso della soglia o il VAD solo su blocchi più lunghi; se è la cattura, aumentare il
+  buffer di `soundcard` o registrare il loopback a 48 kHz senza ricampionare a blocchi.
+  Ipotesi emersa dai probe: il motore usa `physical_cores()` senza riservarne uno
+  (`engine.py`); con loopback la cattura gira in un thread Python e l'inferenza OpenMP
+  può affamarlo (nel probe sintetico il feed si ferma per la fame di CPU, senza perdita
+  reale: il driver nativo riempie i suoi buffer). Se `persi_driver` cresce durante
+  l'inferenza, provare `cpu_threads = max(1, core - 1)` o `OMP_WAIT_POLICY=PASSIVE`.
 - Chiedere conferma all'utente sulla **issue #4** (fix nella v1.0.11): riprovare la
   sessione allegata e chiudere la issue se lo stuttering/le ripetizioni sono spariti.
 - Prova su un PC con GPU NVIDIA reale (verifica CUDA/cuDNN via `setup.cmd` + `diagnostica.cmd`,
@@ -603,7 +653,12 @@ nella v1.0.8. `File…`, OGG di sessione, blocchi a pausa e overlay senza bordo 
 v1.0.9. La v1.0.10 corregge l'aggiornamento in-app (issue #3). La v1.0.11 corregge lo
 stuttering/le ripetizioni (issue #4), aggiunge lo slider **Opacità testo**, rende
 opzionali i log di sessione (spenti di default, OGG 128 kbps) e toglie la console
-residua dopo l'aggiornamento. `APP_VERSION` in `app/update.py` è `1.0.11`.
+residua dopo l'aggiornamento. `APP_VERSION` in `app/update.py` è `1.0.12`.
+La v1.0.12 aggiunge la diagnostica dei campioni per stadio (**Log audio** opzionale,
+`logs/audio-<data>.txt`, righe `diag audio:` in `logs/app.log`, conteggio `persi_driver`
+delle interruzioni WASAPI) per individuare dove si perdono pezzi di parlato.
+Release **v1.0.12**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.12
+con asset `noscribe-live-20261203-0009.zip` (700 KB).
 Release **v1.0.11**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.11
 con asset `noscribe-live-20261202-2329.zip` (694 KB).
 Release **v1.0.10**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.10
@@ -630,7 +685,9 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
+- 2026-12-02: **diagnostica campioni** (dopo la v1.0.11, non pubblicata): nuovo `app/audio_diag.py` (contatori per stadio + riga/riepilogo), `_on_audio` conta i campioni catturati e stima gli stalli >0,5 s, `audio.py` intercetta i `data discontinuity` di soundcard, `Segmenter` conta pre-roll/coda/blocchi corti, il worker conta VAD in/out, chunk vuoti e campioni OGG; casella **Log audio** (`save_audio_diag`, default off) → `logs/audio-<data>.txt`, riepilogo ogni 15 s in `logs/app.log`; `chunk … vad -Xs` nel log; test segmenter/smoke aggiornati.
 - 2026-12-02: pubblicata release **v1.0.11** (`noscribe-live-20261202-2329.zip`, 694 KB, commit `056e180`): fix issue #4, slider Opacità testo, log/OGG di sessione opzionali (default off), updater senza console residua; `APP_VERSION` = 1.0.11.
+- 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.
 - 2026-12-02: **issue #4 (stuttering/ripetizioni)**: `streaming.Segmenter` non duplica più il blocco che rileva l'inizio del parlato (`cur = list(pending)`) e non riporta audio già emesso nel chunk successivo (niente pre-roll sovrapposto, 12→0 blocchi duplicati sulla sessione dell'issue); prompt di continuità a 120 caratteri tagliati a parola intera e non usato sotto 1 s; `collapse_repeats` elimina i loop di ≥3 parole in `_clean_text`; regressione in `segmenter_test.py`.
 - 2026-12-02: **trasparenza e salvataggi opzionali**: slider **Opacità testo** 30–100% nella finestra principale (sincronizzato con Ctrl+rotella e menu overlay, salvataggio debounce 300 ms), caselle **Salva log testo** e **Salva audio OGG 128 kbps** (`save_session_text`/`save_session_audio`, **default false**: il salvataggio è una scelta esplicita), `OggRecorder` a 128 kbps; smoke UI esteso e README aggiornato.
 - 2026-12-02: **updater senza console residua**: il riavvio senza `noScribeLive.exe` usa `start "" /D "%ROOT%" cmd /c start.cmd` (START su un .cmd lasciava il prompt aperto); test `update_test.py` aggiornato.

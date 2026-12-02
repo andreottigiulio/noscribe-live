@@ -14,6 +14,8 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import numpy as np
 
 import config
+import audio as audio_mod
+import audio_diag as audio_diag_mod
 import download as download_mod
 import engine as engine_mod
 import export as export_mod
@@ -158,6 +160,13 @@ class App(tk.Tk):
         self.engine_desc = "Pronto"
         self.audio = AudioSource()
         self.segmenter = None
+        self.audio_diag = None
+        self.diag_path = None
+        self.diag_stop = None
+        self._diag_lost0 = 0
+        self._cap_n = 0
+        self._cap_mark_n = 0
+        self._cap_mark_t = 0.0
         self.queue = None
         self.ui_q = queue.Queue()
         self.worker = None
@@ -368,7 +377,13 @@ class App(tk.Tk):
             row2c, text="Salva audio OGG 128 kbps", variable=self.save_audio_var,
             command=self._on_session_save_changed,
         )
-        self.save_audio_check.pack(side="left")
+        self.save_audio_check.pack(side="left", padx=(0, 10))
+        self.save_diag_var = tk.BooleanVar(value=bool(self.cfg.get("save_audio_diag", False)))
+        self.save_diag_check = ttk.Checkbutton(
+            row2c, text="Log audio", variable=self.save_diag_var,
+            command=self._on_session_save_changed,
+        )
+        self.save_diag_check.pack(side="left")
 
         row3 = ttk.Frame(controls)
         row3.pack(fill="x", pady=(6, 0))
@@ -461,7 +476,7 @@ class App(tk.Tk):
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.seg_combo, self.pause_combo, self.vad_check, self.vad_scale,
-            self.save_text_check, self.save_audio_check,
+            self.save_text_check, self.save_audio_check, self.save_diag_check,
             self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
@@ -1241,15 +1256,16 @@ class App(tk.Tk):
         self.engine = eng
         self.queue = session_queue
         secs = self._segment_seconds()
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        self._begin_audio_diag(stamp)
         self.segmenter = Segmenter(
             lambda audio, ts: self._enqueue(session_queue, audio, ts),
             pause_s=self._pause_seconds(),
             max_segment_s=secs,
+            stats=self.audio_diag,
         )
         self.session_start = time.time()
-        base = os.path.join(
-            config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S")
-        )
+        base = os.path.join(config.TRANSCRIPTS_DIR, "sessione-" + stamp)
         self.session_path = (
             (base + ".txt") if self.cfg.get("save_session_text", False) else None
         )
@@ -1291,6 +1307,7 @@ class App(tk.Tk):
                     recorder.close()
                 except Exception:
                     log.warning("chiusura audio sessione fallita", exc_info=True)
+            self._end_audio_diag()
             self.ui_q.put(("failed", str(exc)))
             return
         self.worker = threading.Thread(
@@ -1301,9 +1318,62 @@ class App(tk.Tk):
         self.worker.start()
         self.ui_q.put(("started", eng.describe()))
 
+    def _begin_audio_diag(self, stamp):
+        self.audio_diag = audio_diag_mod.AudioDiag()
+        self.diag_path = None
+        self.diag_stop = None
+        self._diag_lost0 = audio_mod.capture_losses()
+        self._cap_n = 0
+        self._cap_mark_n = 0
+        self._cap_mark_t = time.time()
+        if not self.cfg.get("save_audio_diag", False):
+            return
+        self.diag_path = os.path.join(config.LOGS_DIR, "audio-%s.txt" % stamp)
+        stop = threading.Event()
+        self.diag_stop = stop
+        threading.Thread(
+            target=self._diag_writer,
+            args=(self.audio_diag, self.diag_path, stop, self._diag_lost0),
+            daemon=True,
+        ).start()
+
+    def _end_audio_diag(self):
+        stop, self.diag_stop = self.diag_stop, None
+        if stop is not None:
+            stop.set()
+
+    def _diag_lost(self):
+        return audio_mod.capture_losses() - self._diag_lost0
+
+    def _diag_writer(self, diag, path, stop, lost0):
+        prev = None
+        lost = lambda: audio_mod.capture_losses() - lost0
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("noScribe Live — diagnostica audio %s\n"
+                         % time.strftime("%Y-%m-%d %H:%M:%S"))
+                fh.write("catturati = campioni ricevuti dal loopback; buchi = stalli > 0.5 s "
+                         "stimati sull'orologio; persi_driver = data discontinuity WASAPI "
+                         "o overflow dell'ingresso; "
+                         "pre/coda/corti = campioni scartati dal segmenter; "
+                         "vad = filtro voce (in -> al motore); ogg = campioni registrati\n")
+                while not stop.wait(1.0):
+                    snap = diag.snapshot()
+                    fh.write(audio_diag_mod.AudioDiag.line(snap, prev, lost()) + "\n")
+                    fh.flush()
+                    prev = snap
+                fh.write(audio_diag_mod.AudioDiag.line(
+                    diag.snapshot(), prev, lost()) + "\n")
+                fh.write(diag.summary(lost()) + "\n")
+            log.info("diagnostica audio salvata: %s", path)
+        except Exception:
+            log.exception("scrittura diagnostica audio fallita")
+
     def _worker(self, session_queue, stop_event, eng, translator, recorder=None):
         vad_enabled = bool(self.cfg.get("vad_filter", True))
         vad_threshold = self._vad_threshold()
+        diag = self.audio_diag
+        last_diag_log = time.time()
         try:
             while True:
                 try:
@@ -1315,21 +1385,28 @@ class App(tk.Tk):
                 duration = len(audio) / 16000.0
                 with self._backlog_lock:
                     self.backlog_s = max(0.0, self.backlog_s - duration)
+                diag.add("worker_chunks")
                 if len(audio) < 4000:
+                    diag.add("worker_short", len(audio))
                     continue
                 feed = audio
+                diag.add("vad_in", len(audio))
                 if vad_enabled:
                     try:
                         feed = media_mod.speech_only(audio, vad_threshold)
                     except Exception:
                         log.exception("filtro voce fallito, uso l'audio intero")
                         feed = audio
+                diag.add("vad_out", len(feed))
+                diag.add("vad_removed", len(audio) - len(feed))
                 if len(feed) == 0:
+                    diag.add("vad_silent")
                     self.dropped += 1
                     continue
                 if recorder is not None:
                     try:
                         recorder.write(feed)
+                        diag.add("ogg_samples", len(feed))
                     except Exception as exc:
                         log.warning("scrittura audio sessione fallita: %s", exc)
                         try:
@@ -1340,6 +1417,7 @@ class App(tk.Tk):
                 started = time.time()
                 detected = "en"
                 prompt = self.prompt_tail if duration >= PROMPT_MIN_DURATION else None
+                diag.add("engine_chunks")
                 try:
                     text, detected = eng.transcribe(
                         feed,
@@ -1355,11 +1433,15 @@ class App(tk.Tk):
                 elapsed = time.time() - started
                 text = self._clean_text(text, duration)
                 log.info(
-                    "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
+                    "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs vad -%.2fs",
                     duration, elapsed, elapsed / duration if duration else 0.0,
-                    self.backlog_s,
+                    self.backlog_s, (len(audio) - len(feed)) / 16000.0,
                 )
+                if time.time() - last_diag_log >= 15:
+                    last_diag_log = time.time()
+                    log.info(diag.summary(self._diag_lost()))
                 if not text:
+                    diag.add("engine_empty")
                     self.dropped += 1
                     continue
                 self.prompt_tail = trim_prompt(self.prompt_tail + " " + text)
@@ -1383,6 +1465,8 @@ class App(tk.Tk):
                              recorder.path, recorder.duration_s)
                 except Exception as exc:
                     log.warning("chiusura audio sessione fallita: %s", exc)
+            log.info(diag.summary(self._diag_lost()))
+            self._end_audio_diag()
 
     def _stop(self):
         if self.state != "running":
@@ -1402,6 +1486,9 @@ class App(tk.Tk):
 
     def _enqueue(self, session_queue, audio, end_ts):
         session_queue.put_nowait((audio, end_ts))
+        if self.audio_diag is not None:
+            self.audio_diag.add("queue_chunks")
+            self.audio_diag.add("queue_samples", len(audio))
         with self._backlog_lock:
             self.backlog_s += len(audio) / 16000.0
             backlog = self.backlog_s
@@ -1418,6 +1505,23 @@ class App(tk.Tk):
 
     def _on_audio(self, block):
         self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
+        diag = self.audio_diag
+        if diag is not None:
+            n = len(block)
+            diag.add("capture_blocks")
+            diag.add("capture_samples", n)
+            self._cap_n += n
+            now = time.time()
+            lag = (now - self._cap_mark_t) * 16000.0 - (self._cap_n - self._cap_mark_n)
+            if lag > 0.5 * 16000:
+                # stallo della cattura: il driver ha smesso di consegnare per >0.5 s
+                diag.add("capture_gaps")
+                diag.add("capture_gap_samples", int(lag))
+                self._cap_mark_t = now
+                self._cap_mark_n = self._cap_n
+            elif lag < -0.5 * 16000:
+                self._cap_mark_t = now
+                self._cap_mark_n = self._cap_n
         seg = self.segmenter
         if seg is not None:
             seg.push(block, time.time() - self.session_start)
@@ -1496,6 +1600,7 @@ class App(tk.Tk):
     def _on_session_save_changed(self):
         self.cfg["save_session_text"] = bool(self.save_text_var.get())
         self.cfg["save_session_audio"] = bool(self.save_audio_var.get())
+        self.cfg["save_audio_diag"] = bool(self.save_diag_var.get())
         config.save(self.cfg)
 
     def _open_overlay(self):

@@ -110,6 +110,14 @@ build.cmd
    attivo). Sono entrambe **spente di default**: spunta ciò che vuoi salvare, la scelta
    resta in `config.json` e vale dalla sessione successiva. L'intestazione del `.txt`
    riporta il nome del file audio.
+   La casella **Log audio** (anch'essa opzionale, spenta di default) scrive in
+   `logs/audio-<data>.txt` una riga al secondo con i **campioni catturati** dal loopback,
+   gli stalli della cattura (`buchi`), le perdite segnalate dal driver WASAPI
+   (`persi_driver`), i campioni scartati dal segmentatore (pre-roll, coda di silenzio,
+   blocchi troppo corti), quelli rimossi dal **filtro voce** e quelli arrivati al motore,
+   oltre all'audio effettivamente registrato. Lo stesso riepilogo compare ogni 15 s in
+   `logs/app.log` (righe `diag audio:`), così si vede subito se l'audio si perde nella
+   cattura, nel filtro o nella trascrizione.
 
 ### Trascrivere un file
 
@@ -301,6 +309,11 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   in esclusiva e premi **Ricarica**.
 - *GPU non rilevata*: aggiorna il driver NVIDIA e lancia `setup.cmd` (oppure `setup.cmd -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
+- *Mancano pezzi di parlato*: attiva **Log audio** e guarda `logs/audio-<data>.txt` (o le
+  righe `diag audio:` in `logs/app.log`). Se `catturati` cresce meno del tempo trascorso o
+  `persi_driver`/`buchi` aumentano, l'audio si perde nella cattura (loopback o driver);
+  se quasi tutto è in `vad -`, è il **Filtro voce** a tagliare (abbassa la Soglia o
+  disattivalo); i campioni in `pre`/`coda` sono silenzio scartato dal segmentatore.
 - *La trascrizione arriva in ritardo o a blocchi lunghi*: la barra di stato mostra `coda` e
   `ritardo ~Ns` quando il modello non tiene il tempo reale; passa a `small` su CPU (o alla GPU)
   e controlla in `logs/app.log` le righe `chunk … infer … coda`. L'app non scarta più l'audio:
