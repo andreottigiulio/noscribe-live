@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 15:01
+Ultimo aggiornamento: 2026-12-02 15:03
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -359,6 +359,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/engine_flags_test.py` → `Engine.transcribe` inoltra `vad_filter=False/True`, `vad_threshold` (default 0,5 e valore 0,3) e `language` solo se richiesta (modello finto, nessun caricamento); `remove_model` cancella la cartella del modello (con `model_cache_dir` monkeypatchato su temp)
 - `devtest/update_test.py` → confronto versioni (`v1.0.8` > `1.0.7`), release finta con asset zip scelto, zip valido estratto in `updates/staging-1.0.8`, rifiuto di percorsi `../` e di versione interna diversa, script con robocopy/esclusioni, pulizia di zip/staging (nessuna rete)
 - **controllo aggiornamenti reale** → `latest_release()` legge l'ultima release con asset `noscribe-live-*.zip`; `check()` restituisce `None` quando la versione installata non è più vecchia della latest
+- **release v1.0.8** → tag e asset `noscribe-live-20261202-1501.zip` (698.271 byte) `uploaded`; `latest_release()` = 1.0.8, `check("1.0.7")` = 1.0.8, `check()` = `None`
 - `devtest/smoke_ui.py` (aggiornamenti) → `update_checked` mostra il pulsante "Aggiorna a v9.9.9" (packed) e la status; con `state=running` il click mostra "Ferma la trascrizione"; `update_error` ripristina il pulsante e lo stato "non riuscito"
 - `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
 - `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
@@ -463,12 +464,14 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 Repository **pubblico**: https://github.com/andreottigiulio/noscribe-live (branch `main`, remote `origin`).
 Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.exe`
 (account `andreottigiulio`, token nel keyring, protocol https).
-Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
+Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `5ee24a7` (primo avvio GUI e gestore modelli; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `7b37a03` (avviso nuova versione e aggiornamento in-app; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8 (`APP_VERSION` in `app/update.py`).
+Release **v1.0.8**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.8
+con asset `noscribe-live-20261202-1501.zip` (682 KB, avviso nuova versione e aggiornamento in-app).
 Release **v1.0.7**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.7
 con asset `noscribe-live-20261202-1207.zip` (677 KB, primo avvio GUI e gestore modelli).
 Release **v1.0.6**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.6
