@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 16:30
+Ultimo aggiornamento: 2026-12-02 22:45
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -559,11 +559,14 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `d59346f` (trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `c200a80` (fix updater issue #3; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8. `File…`, OGG di sessione, blocchi a pausa e overlay senza bordo sono nella
-v1.0.9 (`APP_VERSION` in `app/update.py`). Al prossimo rilascio portarla a `1.0.10` e nel tag.
+v1.0.9. La v1.0.10 corregge l'aggiornamento in-app (issue #3). `APP_VERSION` in
+`app/update.py` è `1.0.10`; al prossimo rilascio portarla a `1.0.11` e nel tag.
+Release **v1.0.10**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.10
+con asset `noscribe-live-20261202-2235.zip` (691 KB, fix aggiornamento in-app: root/stage/PID allo script).
 Release **v1.0.9**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.9
 con asset `noscribe-live-20261202-1621.zip` (690 KB, trascrizione file, audio di sessione OGG, blocchi a pausa e overlay senza bordo).
 Release **v1.0.8**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.8
@@ -634,3 +637,5 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **blocchi variabili guidati dalla pausa**: `app/streaming.py` chiude il blocco quando la pausa nel parlato raggiunge `pause_s` (opzione **Pausa**, 0,2–2,0 s, default 0,4, `pause_seconds` in `config.json`), altrimenti al tetto `Blocchi` (2–15 s, ora massimo rigido, niente più 1,5×); rimossi il taglio sul calo di energia dopo il target e le relative variabili; coda di silenzio oltre 0,12 s tagliata, pre-roll 0,5 s invariato; UI con combo **Pausa** accanto a Blocchi (persistita, inclusa nei widget disabilitati durante la trascrizione); test `segmenter_test.py` riscritto (pausa breve non taglia, pausa più lunga ritarda l'emissione) e smoke UI esteso; README/handoff aggiornati; incluso nella v1.0.9.
 - 2026-12-02: **overlay senza bordo**: `overrideredirect(True)` sulla finestra sovrapposta (niente cornice/titolo, non appare in taskbar/Alt-Tab); spostamento trascinando il testo e ridimensionamento trascinando i bordi (zona 7 px, cursore `size_*`, qualsiasi lato/angolo, minimo 320×90 applicato nel codice); chiusura dal menu destro o dalla casella; `_overlay_press/_overlay_drag_move/_overlay_release/_overlay_hit/_overlay_hover`, stato drag azzerato alla chiusura; smoke UI esteso (overrideredirect, drag +30/+20, resize +20/+15 da `se`); README/handoff aggiornati; incluso nella v1.0.9.
 - 2026-12-02: pubblicata release **v1.0.9** (`noscribe-live-20261202-1621.zip`, 690 KB) con trascrizione file (`File…`, `app/media.py`, `Engine.transcribe_file`), audio di sessione OGG, blocchi variabili a pausa (`Pausa` 0,2–2,0 s, `Blocchi` come tetto) e overlay senza bordo; `APP_VERSION = 1.0.9`; pubblicazione via REST API con token dal Credential Manager (blob UTF-8; `gh` in crash).
+- 2026-12-02: **fix issue #3 (aggiornamento in-app)**: `_handle_ui_msg("update_ready")` avvia `cmd.exe /c apply_update.cmd <BASE_DIR> <stage> <pid>`; prima gli argomenti non venivano passati e lo script tentava `\start.cmd` (screenshot dell'issue); aggiunta guardia `exit /b 2` se root/stage mancano; smoke UI verifica la riga di comando e `update_test.py` lancia lo script senza argomenti (exit 2); incluso nella v1.0.10.
+- 2026-12-02: pubblicata release **v1.0.10** (`noscribe-live-20261202-2235.zip`, 691 KB) con il fix dell'updater; nota: da v1.0.8/v1.0.9 il primo passaggio va fatto a mano (updater rotto), dalla v1.0.10 il pulsante Aggiorna funziona; `APP_VERSION = 1.0.10`.
