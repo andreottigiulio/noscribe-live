@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 23:31
+Ultimo aggiornamento: 2026-12-02 23:34
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -596,7 +596,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `c200a80` (fix updater issue #3; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `056e180` (release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8. `File…`, OGG di sessione, blocchi a pausa e overlay senza bordo sono nella
@@ -630,6 +630,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
+- 2026-12-02: pubblicata release **v1.0.11** (`noscribe-live-20261202-2329.zip`, 694 KB, commit `056e180`): fix issue #4, slider Opacità testo, log/OGG di sessione opzionali (default off), updater senza console residua; `APP_VERSION` = 1.0.11.
 - 2026-12-02: **issue #4 (stuttering/ripetizioni)**: `streaming.Segmenter` non duplica più il blocco che rileva l'inizio del parlato (`cur = list(pending)`) e non riporta audio già emesso nel chunk successivo (niente pre-roll sovrapposto, 12→0 blocchi duplicati sulla sessione dell'issue); prompt di continuità a 120 caratteri tagliati a parola intera e non usato sotto 1 s; `collapse_repeats` elimina i loop di ≥3 parole in `_clean_text`; regressione in `segmenter_test.py`.
 - 2026-12-02: **trasparenza e salvataggi opzionali**: slider **Opacità testo** 30–100% nella finestra principale (sincronizzato con Ctrl+rotella e menu overlay, salvataggio debounce 300 ms), caselle **Salva log testo** e **Salva audio OGG 128 kbps** (`save_session_text`/`save_session_audio`, **default false**: il salvataggio è una scelta esplicita), `OggRecorder` a 128 kbps; smoke UI esteso e README aggiornato.
 - 2026-12-02: **updater senza console residua**: il riavvio senza `noScribeLive.exe` usa `start "" /D "%ROOT%" cmd /c start.cmd` (START su un .cmd lasciava il prompt aperto); test `update_test.py` aggiornato.
