@@ -137,7 +137,7 @@ def download_local_model():
     try:
         return snapshot_download(LOCAL_MODEL, cache_dir=config.MODELS_DIR)
     except Exception as exc:
-        raise TranslationError("download modello NLLB fallito: %s" % exc) from exc
+        raise TranslationError(str(exc)) from exc
 
 
 def remove_local_model():

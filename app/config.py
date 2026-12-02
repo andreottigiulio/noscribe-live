@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_DIR = os.path.join(BASE_DIR, "app")
@@ -9,8 +10,22 @@ TRANSCRIPTS_DIR = os.path.join(BASE_DIR, "transcripts")
 LOGS_DIR = os.path.join(BASE_DIR, "logs")
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 
+
+def _ensure_standard_streams():
+    """pythonw has no console and leaves sys.stdout/stderr as None (tqdm crashes)."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except OSError:
+                pass
+
+
+_ensure_standard_streams()
+
 os.environ.setdefault("HF_HOME", MODELS_DIR)
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
 DEFAULTS = {
     "source_mode": "device",  # device | loopback

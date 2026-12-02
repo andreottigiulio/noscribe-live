@@ -144,6 +144,7 @@ class App(tk.Tk):
         self._build_ui()
         self._refresh_devices(initial=True)
         self._init_engine_choices()
+        self.bind("<Control-l>", lambda _event: self._clear())
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._pump_ui)
         if self.overlay_var.get():
@@ -252,9 +253,11 @@ class App(tk.Tk):
         self.btn_copy = ttk.Button(actions, text="Copia", width=8, command=self._copy)
         self.btn_copy.pack(side="left", padx=(8, 0))
         self.btn_save = ttk.Button(actions, text="Salva", width=8, command=self._save)
-        self.btn_save.pack(side="left", padx=(6, 12))
+        self.btn_save.pack(side="left", padx=(6, 0))
+        self.btn_clear = ttk.Button(actions, text="Pulisci", width=8, command=self._clear)
+        self.btn_clear.pack(side="left", padx=(6, 0))
         self.btn_export = ttk.Button(actions, text="Esporta…", width=9, command=self._export)
-        self.btn_export.pack(side="left", padx=(0, 12))
+        self.btn_export.pack(side="left", padx=(12, 12))
         self.btn_video = ttk.Button(actions, text="Video…", width=9, command=self._render_video)
         self.btn_video.pack(side="left", padx=(0, 12))
 
@@ -1027,6 +1030,32 @@ class App(tk.Tk):
                 fh.write(line + "\n")
         except OSError:
             pass
+
+    def _clear(self):
+        if not self.transcript and not self.text.get("1.0", "end-1c").strip():
+            self.status_var.set("Niente da pulire")
+            return
+        if not messagebox.askyesno(
+            "Pulisci",
+            "Cancellare tutto il testo della finestra?\nL'operazione non è annullabile.",
+            parent=self,
+        ):
+            return
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.configure(state="disabled")
+        self.transcript = []
+        self.cues = []
+        self.prompt_tail = ""
+        self.dropped = 0
+        self.latencies.clear()
+        self.last_perf = {"elapsed": None, "duration": None}
+        if self.overlay_text is not None and self.overlay_text.winfo_exists():
+            self.overlay_text.configure(state="normal")
+            self.overlay_text.delete("1.0", "end")
+            self.overlay_text.configure(state="disabled")
+        log.info("finestra trascrizione pulita")
+        self.status_var.set("Finestra pulita")
 
     def _copy(self):
         if not self.transcript:

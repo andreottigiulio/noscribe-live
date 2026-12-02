@@ -187,6 +187,24 @@ assert app.stats_vars["gpu"].get()
 app._close_stats()
 assert app.stats_win is None and app.cfg["stats_enabled"] is False
 
+app._insert("00:01", "Da cancellare")
+app.transcript.append(("00:01", "Da cancellare", ""))
+app.cues.append({"start": 0.0, "end": 1.0, "text": "Da cancellare", "translation": ""})
+app.overlay_var.set(True)
+app._toggle_overlay()
+for _ in range(3):
+    app.update()
+assert "Da cancellare" in app.overlay_text.get("1.0", "end")
+app._clear()
+assert app.transcript == [] and app.cues == []
+assert app.text.get("1.0", "end-1c") == ""
+assert app.overlay_text.get("1.0", "end-1c") == ""
+assert app.status_var.get() == "Finestra pulita"
+app._clear()
+assert app.status_var.get() == "Niente da pulire"
+print("clear:", app.status_var.get())
+app._close_overlay()
+
 
 class FakeTray:
     def __init__(self, on_show, on_quit, title="noScribe Live"):

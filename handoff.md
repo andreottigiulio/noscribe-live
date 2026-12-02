@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 00:46
+Ultimo aggiornamento: 2026-12-02 01:25
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -22,8 +22,12 @@ su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili
 Release **v1.0.4** pubblicata su GitHub: zip leggero self-bootstrap con launcher
 (`noScribeLive.exe`), fix audio della issue #1 (COM loopback + fallback WASAPI/MME).
 Release precedente v1.0.3: finestre sovrapposta/statistiche/tray e download wget/curl.
-Issue #1 (avvio audio) corretta: COM del loopback e fallback WASAPI/MME per l'input
-(vedi "Sorgenti audio"); in attesa di verifica su un PC con periferiche audio.
+Issue #1 (avvio audio) corretta e **verificata dall'utente dalla v1.0.4**: COM del loopback
+e fallback WASAPI/MME per l'input (vedi "Sorgenti audio"); issue GitHub chiusa come completata.
+Issue #2 (download modello NLLB da UI) corretta: sotto `pythonw` mancava la console
+(`sys.stdout/stderr = None`) e `tqdm` di huggingface_hub andava in crash; ora gli stream
+sono ricostruiti su `nul` e le progress bar HF sono disattivate nell'app.
+Aggiunto **Pulisci** (Ctrl+L) per svuotare la finestra del testo (chiede conferma).
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
@@ -35,7 +39,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# (.NET Framework) compilato in `noScribeLive.exe`: al primo avvio esegue `setup.ps1` (console visibile), poi lancia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
@@ -44,7 +48,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute |
 | `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz |
 | `app/streaming.py` | Segmenter VAD a energia (pre-roll 0.25s, silenzio 0.55s, max 12s) |
-| `app/config.py` | path, HF_HOME, config.json (impostazioni salvate) |
+| `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
 | `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale/ffmpeg |
@@ -57,7 +61,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -199,6 +203,14 @@ Pulsante `Video…` accanto a Esporta… (solo a sessione ferma e con cue presen
    errori con ultime righe di log in messagebox. `CREATE_NO_WINDOW` per niente console.
 5. Pulsante disabilitato durante il render (`_rendering`); messaggi `render_*` su `ui_q`.
 
+## Finestra del testo (Pulisci)
+
+Pulsante **Pulisci** (scorciatoia **Ctrl+L**) accanto a Salva: chiede conferma e svuota il
+testo a schermo, `self.transcript` (usato da Copia/Salva/sovrapposta), i cue di export,
+`prompt_tail`, contatori/latenze e il contenuto della finestra sovrapposta. La sessione in
+corso continua: le nuove frasi ricompaiono da zero. Il file di sessione in `transcripts/`
+resta com'è (log completo della sessione). A finestra già vuota mostra "Niente da pulire".
+
 ## Adattamento hardware (requisito permanente)
 
 - GPU: `float16` (fallback `int8_float16`, `int8`), `beam_size=2`; se mancano le lib CUDA → ripiego automatico su CPU con avviso.
@@ -267,11 +279,13 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
-- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata
+- `devtest/smoke_ui.py` → UI OK; switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
 - `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
+- `devtest/stdio_test.py` → `config` imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; con `sys.stdout/stderr = None` (pythonw) `_ensure_standard_streams` li sostituisce con stream scrivibili; stream esistenti non toccati
+- **download NLLB sotto pythonw reale** (Start-Process, nessuna console): rimozione modello → `download_local_model()` completa (647,4 MB) senza l'errore `'NoneType' object has no attribute 'write'`; `local_translate_test.py` poi traduce EN/DE→IT
 - **ffmpeg download mock** → `download_ffmpeg` chiama l'helper URL BtbN e `_extract` installa solo `ffmpeg.exe`+DLL in `tools\ffmpeg`, zip temporaneo rimosso
 - **setup.ps1 Download-File** → parsing PowerShell OK; funzione estratta dall'AST ed eseguita: scarica il README (13.883 byte) via curl con fallback funzionante
 - **tray reale end-to-end** (demo script): toggle → icona creata, X → `withdrawn` con processo vivo, *Mostra* → `normal`, *Esci* → mainloop terminato e icona rimossa; screenshot UI con barra di stato e casella "Chiudi in tray" visibili
@@ -298,8 +312,12 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
 - Issue #1 ("ERRORE premendo il pulsante avvio", 2026-12-01): `0x800401f0` = COM non inizializzato
   sul thread del loopback (`soundcard` inizializza COM solo all'import); `WdmSyncIoctl` = apertura
-  WDM-KS fallita. Corretto in `audio.py` (COM init + fallback WASAPI/MME); manca la verifica reale
-  su un PC con periferiche audio.
+  WDM-KS fallita. Corretto in `audio.py` (COM init + fallback WASAPI/MME), **risolta nella v1.0.4
+  e verificata dall'utente**; issue chiusa con commento.
+- Issue #2 ("Error downloading Local Translation Model", 2026-12-01): l'app parte con `pythonw`
+  (nessuna console) e `sys.stdout/stderr` sono `None`; `tqdm` di huggingface_hub va in crash
+  (`'NoneType' object has no attribute 'write'`) durante il download NLLB. Corretto in `config.py`
+  (stream su `nul` + `HF_HUB_DISABLE_PROGRESS_BARS=1`), verificato con pythonw reale.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
   `app/tray.py`); se mancano l'opzione mostra un avviso e resta disattivata, il resto funziona.
@@ -324,7 +342,6 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 ## Prossimi passi suggeriti
 
 - Prova su un PC con GPU NVIDIA reale (verifica CUDA/cuDNN via `setup.cmd` + `diagnostica.cmd`).
-- Prova con virtual cable attiva su PC con periferiche audio.
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
 - Pannello Video già presente: provarlo su un video reale lungo (AVI/MOV/HEVC) e su un PC con GPU.
@@ -375,3 +392,6 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: pubblicata release **v1.0.3** (`noscribe-live-20261202-0021.zip`, 652 KB) con download wget/curl e launcher; pubblicazione via REST API (gh in crash).
 - 2026-12-02: **fix issue #1 (avvio audio)**: `_ensure_com()` in `audio.py` prima di ogni chiamata a `soundcard` (loopback su thread worker: `0x800401f0`); `list_input_devices` preferisce WASAPI→MME ed esclude WDM-KS; `AudioSource.start` ripiega sulla stessa periferica per nome su WASAPI/MME quando PortAudio non apre il device WDM-KS (`WdmSyncIoctl`), errore finale con tutti i tentativi; test `audio_fallback_test.py`, README/handoff aggiornati.
 - 2026-12-02: pubblicata release **v1.0.4** (`noscribe-live-20261202-0048.zip`, 653 KB) con il fix audio della issue #1; pubblicazione via REST API (gh in crash).
+- 2026-12-02: **fix issue #2 (download NLLB)**: `config._ensure_standard_streams()` ricostruisce `sys.stdout/stderr` su `nul` quando mancano (pythonw) e imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; messaggio d'errore non più duplicato in UI; test `stdio_test.py` e download reale NLLB sotto pythonw (647,4 MB) OK; handoff aggiornato.
+- 2026-12-02: **Pulisci** (pulsante + Ctrl+L): conferma, svuota testo/`transcript`/cue/overlay/contatori, la sessione in corso continua; file di sessione intatto; smoke UI esteso e screenshot verificato.
+- 2026-12-02: issue **#1 chiusa** come completata (fix nella v1.0.4, conferma dell'utente) con commento pubblico e link alla release.

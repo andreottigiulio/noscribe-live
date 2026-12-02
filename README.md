@@ -77,6 +77,7 @@ build.cmd
 4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
 5. **Avvia**. La trascrizione appare man mano che si parla; `Copia` e `Salva` esportano il testo.
+   `Pulisci` (o `Ctrl+L`) svuota la finestra, chiedendo conferma; la sessione in corso continua.
    `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
    timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/`.
 
