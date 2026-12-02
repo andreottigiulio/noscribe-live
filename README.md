@@ -102,6 +102,16 @@ build.cmd
    `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
    timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/`.
 
+### Aggiornamenti
+
+All'avvio l'app interroga le release GitHub e, se ne esiste una più recente, lo segnala
+nella barra di stato e mostra il pulsante **Aggiorna a vX** accanto a **Modelli…**.
+Il pulsante scarica lo zip della release (avanzamento nella barra di stato), chiude l'app,
+sostituisce i file del programma e la riapre: `models\`, `runtime\`, `config.json`,
+`transcripts\`, `logs\` e `tools\` non vengono toccati. Il controllo usa la rete solo per
+pochi KB; senza connessione l'app parte normalmente senza avvisi. In alternativa si può
+aggiornare a mano sostituendo i file del programma con quelli dello zip della release.
+
 ### Finestra sovrapposta (opzionale)
 
 La casella **Testo sovrapposto** nella barra in alto apre una seconda finestra sempre in

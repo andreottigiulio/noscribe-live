@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 12:08
+Ultimo aggiornamento: 2026-12-02 15:01
 
 Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -19,7 +19,10 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.7** pubblicata su GitHub (`noscribe-live-20261202-1207.zip`, 677 KB):
+Release **v1.0.8** pubblicata su GitHub: avviso di nuova versione basato sulle release
+GitHub e pulsante **Aggiorna a vX** che scarica lo zip, sostituisce i file e riavvia
+l'app, preservando runtime, modelli, impostazioni e trascrizioni.
+Release precedente v1.0.7 (`noscribe-live-20261202-1207.zip`, 677 KB):
 primo avvio senza console PowerShell ma con pannello GUI (elenco
 componenti con dimensioni e totale, consenso «Procedi?», due barre di avanzamento), e
 pannello **Modelli…** nell'app (stato, dimensione, download, Usa, Rimuovi) con consenso
@@ -57,6 +60,16 @@ riprova al prossimo avvio. Nell'app il pulsante **Modelli…** elenca i sei mode
 stato (installato/in uso/non installato) e dimensione, permette Scarica con avanzamento, Usa e
 Rimuovi; avviare con un modello assente chiede conferma con la dimensione prima di scaricarlo,
 così non parte mai senza modello. Incluso nella v1.0.7.
+**Aggiornamenti**: all'avvio l'app interroga `api.github.com/.../releases/latest` in un
+thread separato (errori di rete silenziosi) e, se la release è più recente della costante
+`APP_VERSION` in `app/update.py`, mostra la versione nell'intestazione e il pulsante
+**Aggiorna a vX** accanto a Modelli…; il click scarica lo zip con avanzamento, valida
+l'archivio (percorsi sicuri, `app/main.py`, `setup.ps1`, versione interna), lo estrae in
+`updates\staging-X` e avvia `updates\apply_update.cmd`, che attende l'uscita del processo,
+copia i file con robocopy escludendo `runtime`, `models`, `transcripts`, `logs`, `tools`,
+`dist`, `updates`, `.git`, `config.json`, `.setup-failed`, riapre l'app e lascia
+`updates\update.log`. Pubblicata nella v1.0.8 con `APP_VERSION = "1.0.8"` in
+`app/update.py`: al prossimo rilascio va incrementata lì e nel tag.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
 Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
@@ -68,10 +81,11 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s, **Filtro voce** (VAD) e **Soglia** VAD (0,10–0,90, slider attivo solo con il filtro) configurabili, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s, **Filtro voce** (VAD) e **Soglia** VAD (0,10–0,90, slider attivo solo con il filtro) configurabili, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
+| `app/update.py` | `APP_VERSION`, controllo `releases/latest` (asset `noscribe-live-*.zip`), confronto versioni, validazione/estrazione zip in `updates\staging-X`, script `apply_update.cmd` (attende il PID, robocopy con esclusioni, riavvio), pulizia zip/staging |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
@@ -90,7 +104,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -343,6 +357,9 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/smoke_ui.py` (dettaglio) → switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato; **coda**: 16 blocchi da 1 s accodati → `backlog_s=16`, nessuno scartato e avviso "ritardo" emesso una volta; **Blocchi/Filtro voce/Soglia**: combo popolata (default 4 s), cambio a 10 s persistito, checkbox VAD salvato in `config.json`, slider abilitato solo col filtro attivo e soglia 0,30 persistita (label `0,30`)
 - `devtest/segmenter_test.py` → tono continuo 10 s → blocchi da 6,0 s (cap) e 4,2 s, nessuna perdita (somma ≥ 9,5 s); pause → blocchi separati (1,7 s e 1,1 s); cali di energia → taglio morbido a ~4,3 s; solo rumore → nessun blocco; target 2 s/max 3 s → blocchi da 3,0/3,0/2,3 s (opzione `Blocchi` rispettata)
 - `devtest/engine_flags_test.py` → `Engine.transcribe` inoltra `vad_filter=False/True`, `vad_threshold` (default 0,5 e valore 0,3) e `language` solo se richiesta (modello finto, nessun caricamento); `remove_model` cancella la cartella del modello (con `model_cache_dir` monkeypatchato su temp)
+- `devtest/update_test.py` → confronto versioni (`v1.0.8` > `1.0.7`), release finta con asset zip scelto, zip valido estratto in `updates/staging-1.0.8`, rifiuto di percorsi `../` e di versione interna diversa, script con robocopy/esclusioni, pulizia di zip/staging (nessuna rete)
+- **controllo aggiornamenti reale** → `latest_release()` legge l'ultima release con asset `noscribe-live-*.zip`; `check()` restituisce `None` quando la versione installata non è più vecchia della latest
+- `devtest/smoke_ui.py` (aggiornamenti) → `update_checked` mostra il pulsante "Aggiorna a v9.9.9" (packed) e la status; con `state=running` il click mostra "Ferma la trascrizione"; `update_error` ripristina il pulsante e lo stato "non riuscito"
 - `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
 - `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
@@ -431,6 +448,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   e **primo avvio con la nuova GUI**: elenco ~3 GB, barre, Annulla/ripresa, `.setup-failed`).
 - Provare il pannello **Modelli…** su un PC pulito: download di un modello non presente,
   avanzamento, rimozione e nuovo download; avvio con modello mancante e conferma.
+- Provare l'**aggiornamento end-to-end** su un'installazione reale (v1.0.7 → v1.0.8):
+  click Aggiorna, chiusura automatica, robocopy, riavvio; verificare che `runtime\`,
+  `models\`, `config.json` e `transcripts\` restino intatti e controllare `updates\update.log`.
+  Al prossimo rilascio incrementare `APP_VERSION` in `app/update.py` (ora 1.0.8).
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
 - Pannello Video già presente: provarlo su un video reale lungo (AVI/MOV/HEVC) e su un PC con GPU.
@@ -445,8 +466,9 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
 Ultimo commit pubblicato: `5ee24a7` (primo avvio GUI e gestore modelli; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
-Nessuna modifica in sospeso: Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio,
-pannello Modelli… e consenso sul modello mancante sono nella v1.0.7.
+Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
+modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
+nella v1.0.8 (`APP_VERSION` in `app/update.py`).
 Release **v1.0.7**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.7
 con asset `noscribe-live-20261202-1207.zip` (677 KB, primo avvio GUI e gestore modelli).
 Release **v1.0.6**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.6
@@ -500,3 +522,4 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **Blocchi configurabili, filtro voce e soglia VAD**: selettore `Blocchi` 2–15 s (default 4, max 1,5×) salvato in `segment_seconds`; checkbox `Filtro voce` per attivare/disattivare il VAD (`vad_filter`); slider `Soglia` 0,10–0,90 (`vad_threshold`, default 0,50, attivo solo col filtro) passato a Silero via `vad_parameters`; `Engine.transcribe` accetta `vad_filter`/`vad_threshold`; test `engine_flags_test.py`, segmenter con target 2 s e smoke UI esteso; README aggiornato.
 - 2026-12-02: **setup iniziale GUI e pannello modelli**: `setup.ps1` con `-Plan` (elenco componenti e dimensioni) e `-Gui` (marker `@@COUNT/@@STEP/@@DONE/@@ERROR`), pip/download con log separati; `launcher/launcher.cs` riscritto con finestra di consenso (ListView componenti/dimensioni/totale) e avanzamento (barra generale + passo, dettaglio MB, Annulla), marker `.setup-failed` per riprovare; `build.ps1` referenzia `System.Drawing`; `start.cmd` usa l'exe; in `main.py` pulsante **Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e conferma con dimensione se si avvia con modello mancante; `engine.remove_model`; smoke UI e README/handoff aggiornati.
 - 2026-12-02: pubblicata release **v1.0.7** (`noscribe-live-20261202-1207.zip`, 677 KB) con pannello GUI di primo avvio, gestore Modelli…, consenso sul modello mancante, Blocchi/Filtro voce/Soglia e fix latenza/coda; `Test-RepoReady` evita di riproporre modelli già completi nel piano; pubblicazione via REST API (gh in crash).
+- 2026-12-02: pubblicata release **v1.0.8** (`noscribe-live-20261202-1501.zip`, 682 KB) con **avviso nuova versione e aggiornamento in-app**: `app/update.py` (controllo `releases/latest` in background, confronto versioni, validazione ed estrazione zip in `updates\staging-X`, `apply_update.cmd` che attende il PID, copia con robocopy escludendo dati utente e riavvia), versione nell'intestazione e pulsante **Aggiorna a vX**, avanzamento nella status, blocco durante trascrizione/download, gestione errori; `updates/` in `.gitignore`; test `update_test.py` (incluso robocopy/riavvio reale su cartella temporanea) e smoke UI; README aggiornato; pubblicazione via REST API (gh in crash).

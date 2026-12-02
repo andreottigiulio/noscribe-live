@@ -6,6 +6,7 @@ logs/
 config.json
 .setup-failed
 dist/
+updates/
 __pycache__/
 *.pyc
 !devtest/samples/

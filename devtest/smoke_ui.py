@@ -9,6 +9,8 @@ import numpy as np
 
 import main
 
+main.update_mod.check = lambda current=None: None  # nessuna rete durante lo smoke test
+
 # gestione modello locale simulata (nessun download/rimozione reale dal disco)
 tr_state = {"ready": True, "removed": 0, "downloaded": 0}
 main.translate_mod.local_model_ready = lambda: tr_state["ready"]
@@ -291,6 +293,32 @@ assert "non è ancora" in missing_asked.get("text", "")
 main.engine_mod.model_downloaded = real_model_downloaded
 main.messagebox.askyesno = lambda *a, **k: True
 print("missing model consent: OK")
+
+info = {
+    "version": "9.9.9", "tag": "v9.9.9", "name": "noscribe-live-20990101-0000.zip",
+    "url": "http://example.invalid/x.zip", "size": 1000, "notes": "",
+}
+app._handle_ui_msg(("update_checked", info))
+app.update()
+assert app.btn_update.winfo_manager() == "pack"
+assert "9.9.9" in app.btn_update.cget("text")
+assert "9.9.9" in app.status_var.get()
+info_seen = {}
+real_showinfo = main.messagebox.showinfo
+main.messagebox.showinfo = lambda title, text, **k: info_seen.update(text=text)
+app.state = "running"
+app._start_update()
+assert "Ferma la trascrizione" in info_seen.get("text", "")
+app.state = "idle"
+app._updating = True
+main.messagebox.showerror = lambda *a, **k: None
+app._handle_ui_msg(("update_error", "errore finto"))
+assert str(app.btn_update.cget("state")) == "normal"
+assert "non riuscito" in app.status_var.get().lower()
+app._update_info = None
+app.btn_update.pack_forget()
+main.messagebox.showinfo = real_showinfo
+print("update notice: OK")
 
 q = main.queue.Queue()
 app._lag_warned = False

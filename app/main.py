@@ -3,6 +3,7 @@ import math
 import os
 import queue
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -13,12 +14,14 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import numpy as np
 
 import config
+import download as download_mod
 import engine as engine_mod
 import export as export_mod
 import ffmpeg as ffmpeg_mod
 import stats as stats_mod
 import translate as translate_mod
 import tray as tray_mod
+import update as update_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
 )
@@ -164,6 +167,15 @@ class App(tk.Tk):
         self._in_tray = False
         self._closing = False
         self.tray_var = tk.BooleanVar(value=bool(self.cfg.get("close_to_tray")))
+        self._update_info = None
+        self._updating = False
+        self._update_zip = None
+        self._update_last = 0.0
+
+        try:
+            update_mod.cleanup_updates(config.BASE_DIR)
+        except OSError:
+            pass
 
         self.title("noScribe Live")
         self.geometry("780x600")
@@ -175,6 +187,7 @@ class App(tk.Tk):
         self.bind("<Control-l>", lambda _event: self._clear())
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._pump_ui)
+        self.after(1500, self._check_updates_async)
         if self.overlay_var.get():
             self.after(400, self._open_overlay)
         if self.stats_var.get():
@@ -198,6 +211,8 @@ class App(tk.Tk):
         ttk.Label(header, text="noScribe Live", style="Title.TLabel").pack(side="left")
         ttk.Label(header, text="  trascrizione in tempo reale · motore noScribe (Whisper)",
                   style="Sub.TLabel").pack(side="left", pady=(6, 0))
+        ttk.Label(header, text="v" + update_mod.APP_VERSION,
+                  style="Hint.TLabel").pack(side="left", padx=(10, 0), pady=(8, 0))
         self.on_top_var = tk.BooleanVar(value=bool(self.cfg.get("always_on_top")))
         ttk.Checkbutton(header, text="In primo piano", variable=self.on_top_var,
                         command=self._toggle_topmost).pack(side="right")
@@ -255,6 +270,7 @@ class App(tk.Tk):
         row2b.pack(fill="x", pady=(6, 0))
         self.btn_models = ttk.Button(row2b, text="Modelli…", width=10, command=self._open_models)
         self.btn_models.pack(side="right")
+        self.btn_update = ttk.Button(row2b, text="Aggiorna", width=16, command=self._start_update)
         ttk.Label(row2b, text="Blocchi").pack(side="left")
         self.seg_combo = ttk.Combobox(
             row2b, state="readonly", width=5,
@@ -1670,6 +1686,17 @@ class App(tk.Tk):
                 expected = MODEL_BYTES.get(name) or 1
                 row["bar"]["value"] = min(99, int(size * 100 / expected))
                 row["status"].set("scarico… " + _size_text(size))
+        if self._updating and self._update_zip and time.time() - self._update_last > 0.5:
+            self._update_last = time.time()
+            size = os.path.getsize(self._update_zip) if os.path.exists(self._update_zip) else 0
+            total = self._update_info.get("size") if self._update_info else 0
+            version = self._update_info["version"] if self._update_info else ""
+            if total and size:
+                self.status_var.set(
+                    "Scarico aggiornamento v%s… %d%%" % (version, min(99, int(size * 100 / total)))
+                )
+            else:
+                self.status_var.set("Scarico aggiornamento v%s… %s" % (version, _size_text(size)))
         if self.state == "running":
             pending = self.queue.qsize() if self.queue else 0
             with self._backlog_lock:
@@ -1685,6 +1712,45 @@ class App(tk.Tk):
             return
         if kind == "tray_quit":
             self._quit()
+            return
+        if kind == "update_checked":
+            info = msg[1]
+            if info and not self._closing:
+                self._update_info = info
+                label = "Aggiorna a v%s" % info["version"]
+                self.btn_update.configure(text=label, width=len(label) + 2)
+                if not self.btn_update.winfo_ismapped():
+                    self.btn_update.pack(side="right", padx=(0, 6))
+                self.status_var.set("Nuova versione v%s disponibile" % info["version"])
+                self._insert(
+                    None,
+                    "Nuova versione v%s disponibile: premi «%s» per aggiornare."
+                    % (info["version"], label),
+                    "meta",
+                )
+            return
+        if kind == "update_ready":
+            script = msg[1]
+            self._update_zip = None
+            self.status_var.set("Riavvio per completare l'aggiornamento…")
+            self._insert(None, "Aggiornamento scaricato: riavvio dell'app…", "meta")
+            try:
+                subprocess.Popen(
+                    ["cmd.exe", "/c", script],
+                    cwd=config.BASE_DIR,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    close_fds=True,
+                )
+            except Exception as exc:
+                self._update_error("impossibile avviare l'aggiornamento: %s" % exc)
+                return
+            self.after(500, self._quit)
+            return
+        if kind == "update_error":
+            self._update_error(msg[1])
             return
         if kind == "model_dl":
             self._model_dl_name = msg[1]
@@ -1829,6 +1895,73 @@ class App(tk.Tk):
         else:
             color = "#34a853"
         self.meter.itemconfigure(self.meter_bar, fill=color)
+
+    # ---------- aggiornamenti ----------
+
+    def _check_updates_async(self):
+        def work():
+            try:
+                info = update_mod.check()
+            except Exception as exc:
+                log.info("controllo aggiornamenti non riuscito: %s", exc)
+                info = None
+            self.ui_q.put(("update_checked", info))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _start_update(self):
+        info = self._update_info
+        if not info or self._updating:
+            return
+        if (self.state != "idle" or self._mgr_downloading or self._downloading
+                or self._ffmpeg_downloading):
+            messagebox.showinfo(
+                "Aggiornamento",
+                "Ferma la trascrizione e attendi i download in corso prima di aggiornare.",
+                parent=self,
+            )
+            return
+        if not messagebox.askyesno(
+            "Aggiornamento",
+            "Scaricare e installare la versione v%s?\n\n"
+            "L'app verrà chiusa e riaperta automaticamente. Modelli, runtime e "
+            "impostazioni restano invariati." % info["version"],
+            parent=self,
+        ):
+            return
+        self._updating = True
+        self.btn_update.configure(state="disabled")
+        self.btn_toggle.configure(state="disabled")
+        self.btn_models.configure(state="disabled")
+        self.status_var.set("Scarico aggiornamento v%s…" % info["version"])
+        threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
+
+    def _update_worker(self, info):
+        try:
+            folder = os.path.join(config.BASE_DIR, "updates")
+            os.makedirs(folder, exist_ok=True)
+            dest = os.path.join(folder, info["name"])
+            self._update_zip = dest
+            self._update_last = 0.0
+            download_mod.download(info["url"], dest)
+            stage = update_mod.prepare_update(dest, config.BASE_DIR, info["version"])
+            script = update_mod.write_updater(config.BASE_DIR, stage, os.getpid())
+            self.ui_q.put(("update_ready", script))
+        except Exception as exc:
+            log.exception("aggiornamento non riuscito")
+            self.ui_q.put(("update_error", str(exc)))
+
+    def _update_error(self, detail):
+        self._updating = False
+        self._update_zip = None
+        self.status_var.set("Aggiornamento non riuscito")
+        self._insert(None, "Aggiornamento non riuscito: %s" % detail, "err")
+        log.error("aggiornamento: %s", detail)
+        self.btn_update.configure(state="normal")
+        if not self._closing:
+            messagebox.showerror("Aggiornamento non riuscito", detail, parent=self)
+            if self.state == "idle":
+                self._set_inputs_enabled(True)
 
     def _set_inputs_enabled(self, enabled):
         for widget in self._input_widgets:
