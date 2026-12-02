@@ -19,6 +19,8 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
+Release **v1.0.10** pubblicata su GitHub: fix dell'aggiornamento in-app (issue #3), che non
+riceveva root/stage/PID e non riusciva né a copiare i file né a riavviare l'app.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -40,6 +42,10 @@ Issue #2 (download modello NLLB da UI) corretta: sotto `pythonw` mancava la cons
 (`sys.stdout/stderr = None`) e `tqdm` di huggingface_hub andava in crash; ora gli stream
 sono ricostruiti su `nul` e le progress bar HF sono disattivate nell'app. Fix pubblicato
 nella v1.0.5; issue ancora aperta in attesa di conferma dell'utente.
+Issue #3 (Errore in update) corretta nella v1.0.10: il processo batch dell'aggiornamento
+riceveva `root`, `stage` e PID come argomenti solo nei test, non dall'app; ora `update_ready`
+li passa e lo script si ferma (exit 2) se mancano. Issue #2 resta aperta per la conferma,
+la #3 attende la verifica su un'installazione reale.
 Aggiunto **Pulisci** (Ctrl+L) per svuotare la finestra del testo (chiede conferma).
 Modelli Whisper non pre-scaricati (tutti tranne quello scelto da `setup.ps1`): prima restavano
 su «Caricamento» perché faster-whisper li scaricava in silenzio; ora l'app controlla la cache,
@@ -75,8 +81,15 @@ l'archivio (percorsi sicuri, `app/main.py`, `setup.ps1`, versione interna), lo e
 `updates\staging-X` e avvia `updates\apply_update.cmd`, che attende l'uscita del processo,
 copia i file con robocopy escludendo `runtime`, `models`, `transcripts`, `logs`, `tools`,
 `dist`, `updates`, `.git`, `config.json`, `.setup-failed`, riapre l'app e lascia
-`updates\update.log`. Pubblicata nella v1.0.8 con `APP_VERSION = "1.0.8"` in
-`app/update.py`: al prossimo rilascio va incrementata lì e nel tag.
+`updates\update.log`. Pubblicato inizialmente nella v1.0.8; **fix issue #3 nella v1.0.10**:
+`_handle_ui_msg("update_ready")` avvia `cmd.exe /c apply_update.cmd <root> <stage> <pid>`
+con gli argomenti che lo script legge (`%~1/%~2/%~3`), mentre prima mancavano e il riavvio
+tentava `\start.cmd` (errore "Impossibile trovare il file"); lo script esce con codice 2 se
+gli argomenti mancano. `APP_VERSION` in `app/update.py`: al prossimo rilascio va incrementata
+lì e nel tag.
+**Aggiornamento dalla v1.0.8/v1.0.9**: l'updater di quelle versioni è rotto, quindi il primo
+passaggio alla v1.0.10 va fatto a mano (zip della release estratto sopra la cartella, senza
+toccare `runtime\`, `models\`, `config.json`); dalla v1.0.10 in poi il pulsante funziona.
 **Trascrizione su file** (inclusa nella v1.0.9): pulsante **File…**
 accanto ad Avvia che apre un file audio/video, lo decodifica in locale con PyAV
 (16 kHz mono float32) e lo trascrive con segmenti timestampati
@@ -427,10 +440,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/media_test.py` → `OggRecorder` produce Opus mono con durata corretta (3,0 s, 144000 campioni @48k); `decode_media` riporta l'OGG a 16 kHz/3,00 s e ricampiona un WAV 48 kHz a 0,5 s; stop → `MediaCancelled`; `speech_only` su jfk.wav tiene 128.512/176.000 campioni e scarta 2 s di silenzio
 - `devtest/file_mode_test.py` → decodifica jfk.wav (11,00 s), `Engine("small","cpu").transcribe_file` produce 1 segmento 0,24–10,54 s con "country", progresso 0,96, timestamp validi; stop preimpostato → nessun segmento
 - `devtest/smoke_ui.py` (**File…**, engine/media finti) → trascrizione con 2 righe in `transcript`/`cues`, sessione `Sorgente: File: fake_file.wav` + righe scritte, status "File trascritto: 2 righe", pulsante ripristinato; seconda esecuzione con motore lento + Annulla → stato `idle`, "Trascrizione annullata", finestra svuotata
-- `devtest/update_test.py` → confronto versioni (`v1.0.8` > `1.0.7`), release finta con asset zip scelto, zip valido estratto in `updates/staging-1.0.8`, rifiuto di percorsi `../` e di versione interna diversa, script con robocopy/esclusioni, pulizia di zip/staging (nessuna rete)
+- `devtest/update_test.py` → confronto versioni (`v1.0.8` > `1.0.7`), release finta con asset zip scelto, zip valido estratto in `updates/staging-1.0.8`, rifiuto di percorsi `../` e di versione interna diversa, script con robocopy/esclusioni e guardia argomenti (senza argomenti esce con codice 2 e non riavvia), esecuzione reale con root/stage/PID e verifica del riavvio, pulizia di zip/staging (nessuna rete); smoke UI verifica che `update_ready` avvii `cmd.exe /c apply_update.cmd <BASE_DIR> <stage> <pid>`
 - **controllo aggiornamenti reale** → `latest_release()` legge l'ultima release con asset `noscribe-live-*.zip`; `check()` restituisce `None` quando la versione installata non è più vecchia della latest
 - **release v1.0.8** → tag e asset `noscribe-live-20261202-1501.zip` (698.271 byte) `uploaded`; `latest_release()` = 1.0.8, `check("1.0.7")` = 1.0.8, `check()` = `None`
-- `devtest/smoke_ui.py` (aggiornamenti) → `update_checked` mostra il pulsante "Aggiorna a v9.9.9" (packed) e la status; con `state=running` il click mostra "Ferma la trascrizione"; `update_error` ripristina il pulsante e lo stato "non riuscito"
+- `devtest/smoke_ui.py` (aggiornamenti) → `update_checked` mostra il pulsante "Aggiorna a v9.9.9" (packed) e la status; con `state=running` il click mostra "Ferma la trascrizione"; `update_error` ripristina il pulsante e lo stato "non riuscito"; `update_ready` avvia `cmd.exe /c <script> <BASE_DIR> <stage> <pid>` (Popen simulato) e la status dice "Riavvio"
 - `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
 - `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
@@ -527,10 +540,12 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   e **primo avvio con la nuova GUI**: elenco ~3 GB, barre, Annulla/ripresa, `.setup-failed`).
 - Provare il pannello **Modelli…** su un PC pulito: download di un modello non presente,
   avanzamento, rimozione e nuovo download; avvio con modello mancante e conferma.
-- Provare l'**aggiornamento end-to-end** su un'installazione reale (v1.0.7 → v1.0.8):
+- Provare l'**aggiornamento end-to-end** su un'installazione reale (v1.0.9 → v1.0.10):
   click Aggiorna, chiusura automatica, robocopy, riavvio; verificare che `runtime\`,
   `models\`, `config.json` e `transcripts\` restino intatti e controllare `updates\update.log`.
-  Al prossimo rilascio incrementare `APP_VERSION` in `app/update.py` (ora 1.0.9).
+  La v1.0.10 corregge l'avvio dello script senza argomenti (issue #3); da v1.0.8/v1.0.9 il
+  primo passaggio va fatto a mano. Al prossimo rilascio incrementare `APP_VERSION` in
+  `app/update.py` (ora 1.0.10).
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
 - Pannello Video già presente: provarlo su un video reale lungo (AVI/MOV/HEVC) e su un PC con GPU.

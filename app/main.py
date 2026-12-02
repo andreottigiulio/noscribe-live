@@ -2074,13 +2074,13 @@ class App(tk.Tk):
                 )
             return
         if kind == "update_ready":
-            script = msg[1]
+            script, stage = msg[1], msg[2]
             self._update_zip = None
             self.status_var.set("Riavvio per completare l'aggiornamento…")
             self._insert(None, "Aggiornamento scaricato: riavvio dell'app…", "meta")
             try:
                 subprocess.Popen(
-                    ["cmd.exe", "/c", script],
+                    ["cmd.exe", "/c", script, config.BASE_DIR, stage, str(os.getpid())],
                     cwd=config.BASE_DIR,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
@@ -2335,7 +2335,7 @@ class App(tk.Tk):
             download_mod.download(info["url"], dest)
             stage = update_mod.prepare_update(dest, config.BASE_DIR, info["version"])
             script = update_mod.write_updater(config.BASE_DIR, stage, os.getpid())
-            self.ui_q.put(("update_ready", script))
+            self.ui_q.put(("update_ready", script, stage))
         except Exception as exc:
             log.exception("aggiornamento non riuscito")
             self.ui_q.put(("update_error", str(exc)))

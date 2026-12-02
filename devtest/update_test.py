@@ -92,6 +92,7 @@ script = update_mod.write_updater(root, stage, 4242)
 text = open(script, "r", encoding="ascii").read()
 assert "robocopy" in text and "/XD" in text and "config.json" in text, text
 assert "noScribeLive.exe" in text and "%APPPID%" in text
+assert 'if "%~1"=="" exit /b 2' in text and 'if "%~2"=="" exit /b 2' in text
 
 os.makedirs(os.path.join(root, "updates", "staging-0.9"), exist_ok=True)
 with open(os.path.join(root, "updates", "noscribe-live-old.zip"), "w") as fh:
@@ -120,6 +121,12 @@ if os.name == "nt" and shutil.which("robocopy") and shutil.which("tasklist"):
     with open(os.path.join(root2, "start.cmd"), "w", encoding="ascii", newline="\r\n") as fh:
         fh.write('@echo off\r\n> "%~dp0restarted.txt" echo ok\r\n')
     script2 = update_mod.write_updater(root2, stage2, 999999)
+    noargs = subprocess.run(
+        ["cmd.exe", "/c", script2], cwd=root2, timeout=30,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    assert noargs.returncode == 2, noargs.returncode
+    assert not os.path.exists(os.path.join(root2, "restarted.txt"))
     subprocess.run(
         ["cmd.exe", "/c", script2, root2, stage2, "999999"],
         cwd=root2, timeout=60,

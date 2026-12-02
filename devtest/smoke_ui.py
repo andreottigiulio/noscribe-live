@@ -432,6 +432,25 @@ main.messagebox.showerror = lambda *a, **k: None
 app._handle_ui_msg(("update_error", "errore finto"))
 assert str(app.btn_update.cget("state")) == "normal"
 assert "non riuscito" in app.status_var.get().lower()
+captured = {}
+real_popen = main.subprocess.Popen
+class FakePopen:
+    def __init__(self, args, **kwargs):
+        captured["args"] = list(args)
+        captured["kwargs"] = kwargs
+main.subprocess.Popen = FakePopen
+real_after = app.after
+app.after = lambda ms, fn=None: None
+app._handle_ui_msg(("update_ready", r"C:\app\updates\apply_update.cmd",
+                    r"C:\app\updates\staging-1.0.10"))
+args = captured["args"]
+assert args[0] == "cmd.exe" and args[1] == "/c" and args[2].endswith("apply_update.cmd")
+assert args[3] == main.config.BASE_DIR
+assert args[4].endswith("staging-1.0.10")
+assert args[5] == str(os.getpid()), captured
+assert "Riavvio" in app.status_var.get()
+main.subprocess.Popen = real_popen
+app.after = real_after
 app._update_info = None
 app.btn_update.pack_forget()
 main.messagebox.showinfo = real_showinfo

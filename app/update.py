@@ -6,7 +6,7 @@ import shutil
 import urllib.request
 import zipfile
 
-APP_VERSION = "1.0.9"
+APP_VERSION = "1.0.10"
 REPO = "andreottigiulio/noscribe-live"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 
@@ -124,6 +124,8 @@ def write_updater(root, stage, pid):
         'set "ROOT=%~1"',
         'set "STAGE=%~2"',
         'set "APPPID=%~3"',
+        'if "%~1"=="" exit /b 2',
+        'if "%~2"=="" exit /b 2',
         "title noScribe Live - aggiornamento",
         ":wait",
         "timeout /t 1 /nobreak >nul",
