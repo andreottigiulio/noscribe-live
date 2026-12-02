@@ -2,12 +2,12 @@ import numpy as np
 
 
 class Segmenter:
-    """Energy-based live segmenter tuned for low display latency.
+    """Energy-based live segmenter driven by pauses.
 
-    Speech is emitted as soon as possible: at the first energy dip after
-    target_segment_s, at a short silence, or at max_segment_s (hard cap).
-    A small pre-roll is carried into the next chunk so words cut at a
-    boundary are still understandable.
+    A block ends when the silence after speech reaches pause_s; if the
+    speaker never pauses it is emitted at max_segment_s. A small pre-roll
+    is carried into the next chunk so words cut at a boundary are still
+    understandable.
     """
 
     def __init__(
@@ -16,10 +16,8 @@ class Segmenter:
         sample_rate=16000,
         pre_roll_s=0.5,
         min_speech_s=0.3,
-        silence_s=0.4,
-        target_segment_s=4.0,
-        max_segment_s=6.0,
-        quiet_blocks=1,
+        pause_s=0.4,
+        max_segment_s=4.0,
         min_threshold=0.0035,
         max_threshold=0.05,
     ):
@@ -27,10 +25,8 @@ class Segmenter:
         self.sr = sample_rate
         self.pre_roll = int(pre_roll_s * sample_rate)
         self.min_speech = int(min_speech_s * sample_rate)
-        self.silence_limit = int(silence_s * sample_rate)
-        self.target_segment = int(target_segment_s * sample_rate)
+        self.pause_limit = int(pause_s * sample_rate)
         self.max_segment = int(max_segment_s * sample_rate)
-        self.quiet_blocks = quiet_blocks
         self.min_thr = min_threshold
         self.max_thr = max_threshold
 
@@ -44,8 +40,6 @@ class Segmenter:
         self.speech_hits = 0
         self.in_speech = False
         self.last_time = 0.0
-        self.voiced_rms = 0.01
-        self.quiet_run = 0
 
     def push(self, block, end_time):
         block = np.asarray(block, dtype=np.float32)
@@ -77,8 +71,6 @@ class Segmenter:
                 self.voiced_n = n if voiced else 0
                 self.silence_n = 0
                 self.speech_hits = 0
-                self.voiced_rms = max(rms, self.min_thr)
-                self.quiet_run = 0
             return
 
         self.cur.append(block)
@@ -86,17 +78,12 @@ class Segmenter:
         if voiced:
             self.voiced_n += n
             self.silence_n = 0
-            self.voiced_rms = 0.9 * self.voiced_rms + 0.1 * rms
         else:
             self.silence_n += n
-        quiet = (not voiced) or rms < 0.7 * max(self.voiced_rms, self.min_thr)
-        self.quiet_run = self.quiet_run + 1 if quiet else 0
 
-        if self.silence_n >= self.silence_limit and self.voiced_n >= self.min_speech:
+        if self.silence_n >= self.pause_limit and self.voiced_n >= self.min_speech:
             drop_tail = max(0, self.silence_n - int(0.12 * self.sr))
             self._emit(end_time - drop_tail / self.sr, drop_tail)
-        elif self.cur_n >= self.target_segment and self.quiet_run >= self.quiet_blocks:
-            self._emit(end_time, 0)
         elif self.cur_n >= self.max_segment:
             self._emit(end_time, 0)
 
@@ -119,7 +106,5 @@ class Segmenter:
         self.silence_n = 0
         self.in_speech = False
         self.speech_hits = 0
-        self.quiet_run = 0
-        self.voiced_rms = 0.01
         if len(audio) >= self.min_speech:
             self.on_segment(np.ascontiguousarray(audio, dtype=np.float32), end_time)

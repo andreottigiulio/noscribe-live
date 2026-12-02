@@ -56,6 +56,15 @@ assert app.seg_combo.get().endswith(" s")
 app.seg_combo.current(6)  # 10 s
 app._on_segment_selected()
 assert app.cfg["segment_seconds"] == 10, app.cfg["segment_seconds"]
+print("pause:", app.pause_combo.get(), "| cfg:", app.cfg.get("pause_seconds"))
+assert app.pause_combo.get().endswith(" s")
+app.pause_combo.current(main.PAUSE_CHOICES.index(1.0))
+app._on_pause_selected()
+assert app.cfg["pause_seconds"] == 1.0, app.cfg["pause_seconds"]
+assert app.pause_combo.get() == "1.0 s"
+app.pause_combo.current(main.PAUSE_CHOICES.index(0.4))
+app._on_pause_selected()
+assert app.cfg["pause_seconds"] == 0.4, app.cfg["pause_seconds"]
 assert str(app.vad_scale.cget("state")) == "normal"
 app.vad_var.set(False)
 app._on_vad_changed()
@@ -182,6 +191,28 @@ print("overlay:", overlay_body.replace("\n", " | ").replace("→", "->"),
 assert "Ciao overlay" in overlay_body and "→ Hello overlay" in overlay_body
 app._overlay_set_alpha(0.65)
 assert abs(float(app.overlay.attributes("-alpha")) - 0.65) < 0.01
+assert app.overlay.overrideredirect()
+from types import SimpleNamespace
+
+app.overlay.geometry("620x200+150+400")
+app.update()
+mx, my = app.overlay.winfo_rootx(), app.overlay.winfo_rooty()
+app._overlay_press(SimpleNamespace(x=100, y=100, x_root=1000, y_root=1000))
+app._overlay_drag_move(SimpleNamespace(x=100, y=100, x_root=1030, y_root=1020))
+app._overlay_release(SimpleNamespace(x=100, y=100, x_root=1030, y_root=1020))
+app.update()
+print("overlay move:", app.overlay.geometry())
+assert abs(app.overlay.winfo_rootx() - (mx + 30)) <= 2
+assert abs(app.overlay.winfo_rooty() - (my + 20)) <= 2
+rw, rh = app.overlay.winfo_width(), app.overlay.winfo_height()
+app._overlay_press(SimpleNamespace(x=rw - 1, y=rh - 1, x_root=2000, y_root=2000))
+assert app._overlay_drag["edge"] == "se"
+app._overlay_drag_move(SimpleNamespace(x=rw - 1, y=rh - 1, x_root=2020, y_root=2015))
+app._overlay_release(SimpleNamespace(x=rw - 1, y=rh - 1, x_root=2020, y_root=2015))
+app.update()
+print("overlay resize:", app.overlay.geometry())
+assert abs(app.overlay.winfo_width() - (rw + 20)) <= 2
+assert abs(app.overlay.winfo_height() - (rh + 15)) <= 2
 app.overlay.geometry("500x150+200+300")
 deadline = time.time() + 3
 while time.time() < deadline and app._overlay_geo_after is not None:
@@ -281,6 +312,92 @@ main.engine_mod.model_cache_dir = real_model_cache_dir
 os.remove(os.path.join(dl_dir, "blob"))
 os.rmdir(dl_dir)
 print("model manager: OK")
+
+real_decode = main.media_mod.decode_media
+real_engine_cls = main.engine_mod.Engine
+real_askopen = main.filedialog.askopenfilename
+real_askync = main.messagebox.askyesnocancel
+
+
+class FakeFileEngine:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def describe(self):
+        return "fake · CPU"
+
+    def transcribe_file(self, audio, **kwargs):
+        progress = kwargs.get("progress")
+        if progress:
+            progress(0.5)
+
+        def gen():
+            yield (0.0, 1.0, "Ciao file")
+            yield (1.2, 2.4, "Seconda riga")
+
+        return gen(), "it"
+
+
+class SlowFileEngine(FakeFileEngine):
+    def transcribe_file(self, audio, **kwargs):
+        stop = kwargs.get("stop")
+        deadline = time.time() + 5
+        while time.time() < deadline and not (stop and stop.is_set()):
+            time.sleep(0.02)
+        return [], "it"
+
+
+main.media_mod.decode_media = lambda path, stop=None: (
+    np.zeros(32000, dtype=np.float32), 2.0)
+main.engine_mod.Engine = FakeFileEngine
+main.engine_mod.model_downloaded = lambda name: True
+main.filedialog.askopenfilename = lambda **k: os.path.join(
+    os.environ["TEMP"], "fake_file.wav")
+app.btn_file.invoke()
+deadline = time.time() + 5
+while time.time() < deadline and app.state != "idle":
+    app.update()
+    time.sleep(0.02)
+assert app.state == "idle", app.state
+assert app.btn_toggle.cget("text") == "Avvia"
+assert str(app.btn_file.cget("state")) == "normal"
+assert any(text == "Ciao file" for _ts, text, _tr in app.transcript), app.transcript
+assert any(c["text"] == "Seconda riga" and c["end"] == 2.4 for c in app.cues), app.cues
+file_session = app.session_path
+with open(file_session, encoding="utf-8") as fh:
+    session_text = fh.read()
+print("file transcribe:", session_text.replace("\n", " | "))
+assert "Sorgente: File: fake_file.wav" in session_text
+assert "00:00  Ciao file" in session_text
+assert app.status_var.get().startswith("File trascritto: 2 righe")
+os.remove(file_session)
+
+main.engine_mod.Engine = SlowFileEngine
+main.messagebox.askyesnocancel = lambda *a, **k: True
+app.btn_file.invoke()
+deadline = time.time() + 5
+while time.time() < deadline and app.state != "file":
+    app.update()
+    time.sleep(0.02)
+assert app.state == "file", app.state
+app._toggle()
+deadline = time.time() + 5
+while time.time() < deadline and app.state != "idle":
+    app.update()
+    time.sleep(0.02)
+print("file cancel:", app.state, "|", app.status_var.get())
+assert app.state == "idle"
+assert app.status_var.get() == "Trascrizione annullata"
+assert app.transcript == []
+if app.session_path and os.path.exists(app.session_path):
+    os.remove(app.session_path)
+
+main.media_mod.decode_media = real_decode
+main.engine_mod.Engine = real_engine_cls
+main.engine_mod.model_downloaded = real_model_downloaded
+main.filedialog.askopenfilename = real_askopen
+main.messagebox.askyesnocancel = real_askync
+print("file transcribe: OK")
 
 missing_asked = {}
 main.engine_mod.model_downloaded = lambda name: False

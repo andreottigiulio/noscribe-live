@@ -1,8 +1,8 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-02 15:03
+Ultimo aggiornamento: 2026-12-02 16:40
 
-Trascrizione realtime locale con UI minimale. Motore = stack di noScribe (Whisper via
+Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
 la stessa usata da ShareX) oppure da audio di sistema (WASAPI loopback). Traduzione
 opzionale frase-per-frase: offline con NLLB-200 (CTranslate2) o cloud con DeepL.
@@ -19,9 +19,12 @@ al primo avvio si scarica runtime, dipendenze e modello; il pacchetto include
 su `start.cmd`); runtime VC++ controllato prima sul sistema, poi copie portabili da
 `vendor\vcredist`. Pannello **Video…** con ffmpeg portatile scaricato su richiesta
 (burn-in o traccia soft).
-Release **v1.0.8** pubblicata su GitHub: avviso di nuova versione basato sulle release
-GitHub e pulsante **Aggiorna a vX** che scarica lo zip, sostituisce i file e riavvia
-l'app, preservando runtime, modelli, impostazioni e trascrizioni.
+Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
+in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
+`Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
+Release precedente v1.0.8: avviso di nuova versione basato sulle release GitHub e pulsante
+**Aggiorna a vX** che scarica lo zip, sostituisce i file e riavvia l'app, preservando
+runtime, modelli, impostazioni e trascrizioni.
 Release precedente v1.0.7 (`noscribe-live-20261202-1207.zip`, 677 KB):
 primo avvio senza console PowerShell ma con pannello GUI (elenco
 componenti con dimensioni e totale, consenso «Procedi?», due barre di avanzamento), e
@@ -51,6 +54,10 @@ Il limite dei blocchi è ora scegliibile in UI (**Blocchi**, 2–15 s, default 4
 Whisper è disattivabile con **Filtro voce**: serve per i brani musicali, dove il VAD tarato
 sulla voce può scartare la voce sopra lo strumentale. Con il filtro attivo compare lo slider
 **Soglia** (0,10–0,90, default 0,50; basso = più permissivo). Incluse nella v1.0.7.
+**Blocchi variabili guidati dalla pausa** (incluso nella v1.0.9): il
+segmenter chiude il blocco quando la pausa nel parlato raggiunge **Pausa** (0,2–2,0 s,
+default 0,4, salvata in `pause_seconds`) e altrimenti al limite massimo **Blocchi**
+(2–15 s, ora tetto rigido, niente più 1,5×); niente tagli sui cali di energia a metà frase.
 Primo avvio e modelli: il launcher non apre più una console PowerShell; mostra una finestra
 WinForms con l'elenco dei componenti da scaricare (Python, dipendenze, CUDA, modello Whisper,
 NLLB, ffmpeg) con dimensioni e totale, e chiede «Procedi?». `setup.ps1` emette marker di
@@ -70,9 +77,18 @@ copia i file con robocopy escludendo `runtime`, `models`, `transcripts`, `logs`,
 `dist`, `updates`, `.git`, `config.json`, `.setup-failed`, riapre l'app e lascia
 `updates\update.log`. Pubblicata nella v1.0.8 con `APP_VERSION = "1.0.8"` in
 `app/update.py`: al prossimo rilascio va incrementata lì e nel tag.
+**Trascrizione su file** (inclusa nella v1.0.9): pulsante **File…**
+accanto ad Avvia che apre un file audio/video, lo decodifica in locale con PyAV
+(16 kHz mono float32) e lo trascrive con segmenti timestampati
+(`Engine.transcribe_file`, `condition_on_previous_text=True`), con avanzamento
+percentuale, Annulla, traduzione e integrazione con sessione/Esporta/Video.
+**Audio delle sessioni**: ogni sessione realtime salva accanto a
+`sessione-<data>.txt` un `sessione-<data>.ogg` (Opus mono) con i blocchi PCM
+effettivamente inviati al motore — cioè dopo il filtro voce quando attivo; il nome
+è riportato nell'header del `.txt`. Errori di registrazione non fermano la trascrizione.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
-Finestre opzionali: **testo sovrapposto** (opacità/dimensione), **statistiche**
+Finestre opzionali: **testo sovrapposto** senza bordo (opacità/dimensione), **statistiche**
 (CPU/RAM/GPU/VRAM/prestazioni) e **chiusura nella tray** (l'app resta in ascolto con
 l'icona di Windows), stato salvato in `config.json`.
 
@@ -81,16 +97,18 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s, **Filtro voce** (VAD) e **Soglia** VAD (0,10–0,90, slider attivo solo con il filtro) configurabili, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Filtro voce** (VAD) e **Soglia** VAD (0,10–0,90, slider attivo solo con il filtro) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/media.py` | decodifica file audio/video con PyAV in PCM float32 mono 16 kHz (`decode_media`, cancellabile) e `speech_only` che replica il VAD Silero di faster-whisper (stessi parametri: threshold, min_silence 300 ms, pad 80 ms) per salvare l'audio effettivamente trascritto |
+| `app/session_audio.py` | `OggRecorder`: OGG/Opus mono con i chunk PCM inviati al motore (frame `fltp` 16 kHz, pts cumulativi, flush alla chiusura) |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
 | `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
 | `app/update.py` | `APP_VERSION`, controllo `releases/latest` (asset `noscribe-live-*.zip`), confronto versioni, validazione/estrazione zip in `updates\staging-X`, script `apply_update.cmd` (attende il PID, robocopy con esclusioni, riavvio), pulizia zip/staging |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
-| `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
+| `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `transcribe_file(...)` per file interi con segmenti `(start, end, text)`, `condition_on_previous_text=True`, progresso e stop; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
 | `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso e interruzioni del loopback riportati all'app (`on_error`) |
-| `app/streaming.py` | Segmenter VAD a energia per blocchi brevi: taglio alla pausa (0,4 s), al calo di energia dopo il target scelto in UI (default 4 s) o al massimo 1,5× il target (default 6 s); pre-roll 0,5 s |
+| `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
@@ -104,7 +122,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -122,9 +140,12 @@ per sessione) e l'interruzione del loopback (errore fatale: la sessione viene fe
 
 ## Latenza e blocchi di trascrizione
 
-Il segmenter emette audio a blocchi brevi per non aspettare la fine del discorso: pausa di
-0,4 s, calo di energia dopo il target scelto in UI (`Blocchi`: 2–15 s, default 4) oppure
-massimo 1,5× il target (default 6 s); 0,5 s di pre-roll passa al blocco successivo e il
+Il segmenter emette un blocco quando rileva una pausa nel parlato lunga `pause_seconds`
+(**Pausa**, 0,2–2,0 s, default 0,4) e, se il parlato non si ferma, al raggiungimento del
+limite **Blocchi** (2–15 s, default 4, tetto rigido). Una pausa più lunga raggruppa frasi
+più complete ma ritarda l'uscita; valori bassi sono più reattivi. I cali di energia a metà
+frase non tagliano più il blocco (prima c'era un taglio morbido dopo il target). La coda di
+silenzio oltre 0,12 s viene tagliata, 0,5 s di pre-roll passa al blocco successivo e il
 `prompt_tail` dà continuità tra blocchi. Il worker trascrive in ordine FIFO e aggiorna la UI
 appena il blocco è pronto (con la traduzione, se attiva).
 
@@ -134,7 +155,7 @@ strumentale. Con il filtro attivo lo slider **Soglia** (`vad_threshold`, 0,10–
 0,50) regola la sensibilità Silero: valori bassi tengono più voce (anche sopra la musica),
 valori alti sono più selettivi; è disabilitato quando il filtro è spento. Per un brano conviene
 abbassare la soglia (es. 0,30), scegliere la lingua invece di `Auto` e, se serve più contesto,
-alzare `Blocchi` a 10–15 s. Non è una separazione voce/musica: per quella servirebbe un modello
+alzare `Pausa` (es. 1,0 s) e `Blocchi` a 10–15 s. Non è una separazione voce/musica: per quella servirebbe un modello
 dedicato (Demucs), escluso perché troppo pesante per il realtime e per i PC senza GPU.
 
 La coda non ha più limite e l'audio non viene mai scartato: se il modello è più lento del
@@ -144,6 +165,48 @@ parlato la coda cresce e la barra mostra `coda N · ritardo ~Xs`; oltre 15 s com
 il modello consigliato per la macchina (`recommended_model`) e lo segnala, invece di usare il
 modello scelto per la GPU (es. turbo) che su CPU sarebbe molto più lento del tempo reale.
 Su CPU i modelli `medium`/`large-v3`/`large-v3-turbo` mostrano un avviso all'avvio.
+
+## Trascrizione di file
+
+Pulsante **File…** accanto ad Avvia (`_transcribe_file`, stato `file`). Fasi:
+
+1. filedialog audio/video (mp3, wav, m4a, aac, flac, ogg, opus, wma, mp4, mkv, mov,
+   avi, webm); se il modello manca chiede conferma e lo scarica come all'avvio.
+2. Se la finestra contiene già testo, `askyesnocancel`: Sì = `_reset_content()`, No =
+   aggiunge in coda, Annulla = abortisce.
+3. `state="file"`, input disabilitati, `btn_toggle` diventa **Annulla** (bg rosso)
+   e `file_stop` (Event) è anche
+   `active_stop` (la X lo segnala). Sessione: `transcripts/sessione-file-<data>.txt`.
+4. `_file_worker` (thread): `_ensure_model_ui`, `_create_engine` (fallback GPU→CPU
+   condiviso con la sessione realtime), `_build_translator`, header
+   (`Sorgente: File: <nome>`), `media.decode_media(path, stop=stop_event)`.
+5. `Engine.transcribe_file` con `condition_on_previous_text=True`,
+   `without_timestamps=False`, VAD di faster-whisper, callback di avanzamento
+   (max ~3 aggiornamenti/s) e stop tra un segmento e l'altro.
+6. Messaggi `file_line` (start, end, text, translation) → GUI: riga con
+   `_fmt_ts(start)`, `transcript`, `cues`, file sessione, overlay. `file_done`
+   (righe, durata, cancellato) o `file_error` ripristinano `idle`, pulsante Avvia e
+   input; `_finish_file_ui()` azzera `file_stop`/`active_stop`.
+7. Il testo prodotto è normale trascrizione: Copia/Salva/Esporta/Video funzionano come
+   per una sessione dal vivo. La decodifica tiene tutto l'audio in RAM
+   (~110 MB/ora a 16 kHz float32), limite accettato per file molto lunghi.
+
+## Audio delle sessioni (debug)
+
+- `OggRecorder` (`app/session_audio.py`) creato in `_start_worker` prima dell'header,
+  accanto al `.txt`: stesso stem, estensione `.ogg`; il nome è scritto nell'header
+  (`Audio: … (Opus mono, chunk inviati al motore)`).
+- Nel worker, per ogni blocco con ≥4000 campioni, si applica `media.speech_only`
+  (stesse opzioni Silero del motore: threshold UI, min_silence 300 ms, pad 80 ms) e si
+  passa l'audio filtrato a `eng.transcribe(..., vad_filter=False)`: il modello riceve
+  esattamente il PCM salvato in OGG. Con **Filtro voce** spento l'audio salvato è il
+  blocco intero. Blocchi senza parlato non arrivano al motore e non vengono scritti.
+- L'OGG è Opus mono (container 48 kHz, sorgente 16 kHz); dura quanto il parlato
+  effettivamente trascritto, non quanto la cattura. Scrittura e chiusura sono nel
+  `finally` del worker; errori di registrazione sono loggati e non fermano la sessione;
+  se l'avvio audio fallisce il recorder viene chiuso prima del messaggio `failed`.
+- I file restano in `transcripts/` (ignorata da git): utili per riascoltare ciò che il
+  motore ha effettivamente ricevuto (VAD compreso).
 
 ## Traduzione (opzionale)
 
@@ -179,18 +242,22 @@ La traduzione usa la lingua rilevata da Whisper (`Engine.transcribe` ora restitu
 ## Finestra sovrapposta (opzionale)
 
 Casella **Testo sovrapposto** nella barra in alto (`overlay_var`): apre un `Toplevel`
-sempre in primo piano con la trascrizione che scorre (traduzione in blu corsivo).
+sempre in primo piano, **senza bordo** (`overrideredirect(True)`), con la trascrizione che
+scorre (traduzione in blu corsivo). Non compare nella barra delle applicazioni/Alt-Tab.
 
 - Trasparenza: tasto destro → *Opacità 100–30%*, oppure `Ctrl+rotella` (±0,05);
   clamp 0,3–1,0, applicata con `attributes("-alpha")`.
-- Dimensione/posizione: libere (drag); `minsize(320, 90)`; geometria salvata con
-  debounce 600 ms (`overlay_geometry`), *Ripristina* torna a `720x230+120+520`.
+- Spostamento/ridimensionamento senza cornice: trascinando il testo si sposta la finestra;
+  sui bordi (7 px, cursore `size_*`) si ridimensiona da qualsiasi lato/angolo, minimo 320×90
+  applicato anche nel codice; geometria salvata con debounce 600 ms (`overlay_geometry`),
+  *Ripristina* torna a `720x230+120+520`.
 - Stato (`overlay_enabled`), geometria e opacità (`overlay_alpha`) in `config.json`;
   alla riapertura la finestra ricompare com'era (apertura ritardata di 400 ms all'avvio).
 - Contenuto: testo del widget nero senza timestamp, auto-scroll, trim a 300 righe;
   all'apertura ripopola le ultime 60 frasi di `self.transcript`. Aggiornata dal messaggio
   `line` insieme alla UI principale (solo per la sessione in corso, errore/metadati esclusi).
-- Chiusura con la X → deseleziona la casella e salva `overlay_enabled=False`.
+- Chiusura solo dal menu destro (*Chiudi finestra*) o deselezionando la casella (niente X,
+  il bordo non c'è) → `overlay_enabled=False` salvato.
 
 ## Finestra statistiche (opzionale)
 
@@ -354,9 +421,12 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
 - `devtest/smoke_ui.py` → UI OK; **pannello Modelli…**: 6 righe, stato "in uso · 2 MB" e "non installato · ~1.5 GB", passaggio a `tiny`, pulsanti disabilitati durante `loading`, chiusura; **consenso modello mancante**: con modello non installato e risposta «No» lo stato resta `idle` e il messaggio contiene "non è ancora"
 - **launcher WinForms** → compilato con `csc` (`/r:System.Windows.Forms.dll /r:System.Drawing.dll`) senza errori; `setup.ps1 -Plan -Gui` → `@@PLAN|Dipendenze Python|230686720` (runtime e modello `small` già presenti su questa macchina); con `-Model large-v3-turbo` aggiunge `@@PLAN|Modello Whisper large-v3-turbo|1730150400` (nuovo `Test-RepoReady`: considera non pronti i modelli con `*.incomplete` o senza `refs\main`/`snapshots`); `setup.ps1 -Gui -NoGpu` → `@@COUNT|2`, due `@@STEP` (deps/model) e `@@DONE`; corretto il `NativeCommandError` vuoto di PowerShell 5.1 usando `Start-Process` con log separati per pip e download
-- `devtest/smoke_ui.py` (dettaglio) → switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, riga+traduzione presenti, alpha 0,65 applicata, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato; **coda**: 16 blocchi da 1 s accodati → `backlog_s=16`, nessuno scartato e avviso "ritardo" emesso una volta; **Blocchi/Filtro voce/Soglia**: combo popolata (default 4 s), cambio a 10 s persistito, checkbox VAD salvato in `config.json`, slider abilitato solo col filtro attivo e soglia 0,30 persistita (label `0,30`)
-- `devtest/segmenter_test.py` → tono continuo 10 s → blocchi da 6,0 s (cap) e 4,2 s, nessuna perdita (somma ≥ 9,5 s); pause → blocchi separati (1,7 s e 1,1 s); cali di energia → taglio morbido a ~4,3 s; solo rumore → nessun blocco; target 2 s/max 3 s → blocchi da 3,0/3,0/2,3 s (opzione `Blocchi` rispettata)
-- `devtest/engine_flags_test.py` → `Engine.transcribe` inoltra `vad_filter=False/True`, `vad_threshold` (default 0,5 e valore 0,3) e `language` solo se richiesta (modello finto, nessun caricamento); `remove_model` cancella la cartella del modello (con `model_cache_dir` monkeypatchato su temp)
+- `devtest/smoke_ui.py` (dettaglio) → switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, `overrideredirect()` attivo, riga+traduzione presenti, alpha 0,65 applicata, drag simulato (+30,+20) e resize dall'angolo `se` (+20,+15) con `_overlay_press/_overlay_drag_move/_overlay_release`, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato; **coda**: 16 blocchi da 1 s accodati → `backlog_s=16`, nessuno scartato e avviso "ritardo" emesso una volta; **Blocchi/Filtro voce/Soglia/Pausa**: combo popolata (default 4 s), cambio a 10 s persistito, checkbox VAD salvato in `config.json`, slider abilitato solo col filtro attivo e soglia 0,30 persistita (label `0,30`), combo **Pausa** con default da `pause_seconds` e cambio a 1,0 s persistito (poi ripristinato a 0,4)
+- `devtest/segmenter_test.py` → tono continuo 10 s → blocchi da 4,0/4,0/2,3 s (tetto `Blocchi` rispettato, somma ≥ 9,5 s); pause → blocchi separati (1,7 s e 1,1 s); pausa breve 0,2 s con soglia 0,4 → nessun taglio (un solo blocco ≥ 4,3 s); `pause_s=1,0` → stessa resa ma emissione ≥ 0,5 s più tardi; cali di energia → taglio solo al massimo (4,0 s); solo rumore → nessun blocco; max 3 s → blocchi da 3,0/3,0/2,3 s
+- `devtest/engine_flags_test.py` → `Engine.transcribe` inoltra `vad_filter=False/True`, `vad_threshold` (default 0,5 e valore 0,3) e `language` solo se richiesta; `transcribe_file` restituisce segmenti con timestamp, salta i testi vuoti, imposta `without_timestamps=False`, `condition_on_previous_text=True`, avanza il progresso fino a 1,0 e rispetta lo stop; `remove_model` cancella la cartella del modello (con `model_cache_dir` monkeypatchato su temp)
+- `devtest/media_test.py` → `OggRecorder` produce Opus mono con durata corretta (3,0 s, 144000 campioni @48k); `decode_media` riporta l'OGG a 16 kHz/3,00 s e ricampiona un WAV 48 kHz a 0,5 s; stop → `MediaCancelled`; `speech_only` su jfk.wav tiene 128.512/176.000 campioni e scarta 2 s di silenzio
+- `devtest/file_mode_test.py` → decodifica jfk.wav (11,00 s), `Engine("small","cpu").transcribe_file` produce 1 segmento 0,24–10,54 s con "country", progresso 0,96, timestamp validi; stop preimpostato → nessun segmento
+- `devtest/smoke_ui.py` (**File…**, engine/media finti) → trascrizione con 2 righe in `transcript`/`cues`, sessione `Sorgente: File: fake_file.wav` + righe scritte, status "File trascritto: 2 righe", pulsante ripristinato; seconda esecuzione con motore lento + Annulla → stato `idle`, "Trascrizione annullata", finestra svuotata
 - `devtest/update_test.py` → confronto versioni (`v1.0.8` > `1.0.7`), release finta con asset zip scelto, zip valido estratto in `updates/staging-1.0.8`, rifiuto di percorsi `../` e di versione interna diversa, script con robocopy/esclusioni, pulizia di zip/staging (nessuna rete)
 - **controllo aggiornamenti reale** → `latest_release()` legge l'ultima release con asset `noscribe-live-*.zip`; `check()` restituisce `None` quando la versione installata non è più vecchia della latest
 - **release v1.0.8** → tag e asset `noscribe-live-20261202-1501.zip` (698.271 byte) `uploaded`; `latest_release()` = 1.0.8, `check("1.0.7")` = 1.0.8, `check()` = `None`
@@ -376,7 +446,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
-- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso
+- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso; per ogni sessione verifica che `sessione-*.ogg` esista, sia Opus mono e contenga >0,5 s di audio (qui 414.144 campioni @48k dal campione jfk filtrato dal VAD)
 - `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto; `parse_time` (secondi, `MM:SS`, `HH:MM:SS.mmm`, virgola, segno, input invalidi → `ValueError`); offset positivo/negativo, clamp a 0, cue scartati
 - `devtest/ffmpeg_test.py` → `build_command` burn/soft (mov_text MP4, srt MKV), `parse_progress`, estrazione zip (solo `ffmpeg.exe`+DLL, niente ffprobe), zip-slip rifiutato, remove; `ffmpeg.render` reale: download BtbN 173 MB in 17 s, video lavfi 3 s → burn-in OK (progresso "velocità 18.7x") e traccia soft OK
 - `devtest/hf_download_test.py` → fallback symlink: con `os.symlink` forzato a `OSError 1314`, il file viene copiato (blob conservato) o spostato (`new_blob`), patch attiva nel modulo hub
@@ -415,9 +485,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   non può restare in tempo reale. L'app non scarta più l'audio: la coda cresce, la barra mostra
   `ritardo ~Ns` e oltre 15 s compare un avviso; rimedio: `small` su CPU o la GPU. Se la GPU non
   si inizializza il fallback usa il modello consigliato per la CPU, non quello scelto per la GPU.
-- Whisper non produce ipotesi parziali: la UI mostra blocchi brevi (target configurabile 2–15 s,
-  default 4; max 1,5×). Tagli lontani da una pausa possono spezzare una parola; pre-roll 0,5 s
-  e `prompt_tail` riducono il problema, ma la qualità migliore si ottiene con pause naturali.
+- Whisper non produce ipotesi parziali: la UI mostra blocchi variabili (fine alla pausa
+  configurata 0,2–2,0 s, default 0,4; tetto `Blocchi` 2–15 s, default 4). Con pause più lunghe
+  il blocco è più completo ma arriva più tardi; tagli lontani da una pausa possono spezzare una
+  parola; pre-roll 0,5 s e `prompt_tail` riducono il problema.
 - Musica: il VAD di Whisper è tarato sulla voce e può scartare la voce sopra lo strumentale;
   per i brani togliere **Filtro voce**, scegliere la lingua e usare blocchi 10–15 s. Non c'è
   separazione dei sorgenti: un servizio online con `large-v3` su GPU e file intero può restare
@@ -435,6 +506,13 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - VC++: il controllo è per presenza dei file in `System32` (non versione); se manca anche un solo file si copia il set portabile completo (versione coerente 14.44).
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
 - `integration.py` è sensibile ai tempi del feeder finto: occasionalmente una sessione può risultare vuota/corta per scheduling; rilanciare il test (le esecuzioni buone stampano "integration OK").
+- Trascrizione file: tutta la traccia decodificata resta in RAM (~110 MB/ora a 16 kHz
+  float32) più il modello; file di molte ore possono esaurire la memoria su PC con 4 GB.
+  La decodifica non è interrompibile all'istante: l'Annulla agisce tra un frame PyAV e
+  l'altro e tra un segmento e l'altro.
+- L'OGG di sessione contiene solo i blocchi inviati al motore (dopo il VAD), quindi è
+  più corto della cattura e non è un backup dell'audio originale; il container Opus è
+  48 kHz anche se la sorgente è 16 kHz.
 - `noScribeLive.exe` non è firmato: SmartScreen/antivirus possono avvisare; è solo un launcher
   (non un bundle autonomo) e richiede .NET Framework 4 per essere compilato in fase di build.
   Su un PC di build senza `csc.exe` il pacchetto viene creato senza exe (resta `start.cmd`).
@@ -452,7 +530,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - Provare l'**aggiornamento end-to-end** su un'installazione reale (v1.0.7 → v1.0.8):
   click Aggiorna, chiusura automatica, robocopy, riavvio; verificare che `runtime\`,
   `models\`, `config.json` e `transcripts\` restino intatti e controllare `updates\update.log`.
-  Al prossimo rilascio incrementare `APP_VERSION` in `app/update.py` (ora 1.0.8).
+  Al prossimo rilascio incrementare `APP_VERSION` in `app/update.py` (ora 1.0.9).
 - Prova DeepL con chiave reale (free `:fx`) e local su PC moderno (più veloce).
 - Prova l'export SRT su un video registrato in contemporanea e l'embedding con ffmpeg.
 - Pannello Video già presente: provarlo su un video reale lungo (AVI/MOV/HEVC) e su un PC con GPU.
@@ -470,6 +548,10 @@ Ultimo commit pubblicato: `7b37a03` (avviso nuova versione e aggiornamento in-ap
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8 (`APP_VERSION` in `app/update.py`).
+Working tree (non commit): `File…`, `app/media.py`, `app/session_audio.py`,
+`Engine.transcribe_file`, OGG di sessione, test `media_test`/`file_mode_test`, README
+e questo handoff. `APP_VERSION` è ancora `1.0.8`: al prossimo rilascio portarla a
+`1.0.9` in `app/update.py` e nel tag.
 Release **v1.0.8**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.8
 con asset `noscribe-live-20261202-1501.zip` (682 KB, avviso nuova versione e aggiornamento in-app).
 Release **v1.0.7**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.7
@@ -526,3 +608,14 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-02: **setup iniziale GUI e pannello modelli**: `setup.ps1` con `-Plan` (elenco componenti e dimensioni) e `-Gui` (marker `@@COUNT/@@STEP/@@DONE/@@ERROR`), pip/download con log separati; `launcher/launcher.cs` riscritto con finestra di consenso (ListView componenti/dimensioni/totale) e avanzamento (barra generale + passo, dettaglio MB, Annulla), marker `.setup-failed` per riprovare; `build.ps1` referenzia `System.Drawing`; `start.cmd` usa l'exe; in `main.py` pulsante **Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e conferma con dimensione se si avvia con modello mancante; `engine.remove_model`; smoke UI e README/handoff aggiornati.
 - 2026-12-02: pubblicata release **v1.0.7** (`noscribe-live-20261202-1207.zip`, 677 KB) con pannello GUI di primo avvio, gestore Modelli…, consenso sul modello mancante, Blocchi/Filtro voce/Soglia e fix latenza/coda; `Test-RepoReady` evita di riproporre modelli già completi nel piano; pubblicazione via REST API (gh in crash).
 - 2026-12-02: pubblicata release **v1.0.8** (`noscribe-live-20261202-1501.zip`, 682 KB) con **avviso nuova versione e aggiornamento in-app**: `app/update.py` (controllo `releases/latest` in background, confronto versioni, validazione ed estrazione zip in `updates\staging-X`, `apply_update.cmd` che attende il PID, copia con robocopy escludendo dati utente e riavvia), versione nell'intestazione e pulsante **Aggiorna a vX**, avanzamento nella status, blocco durante trascrizione/download, gestione errori; `updates/` in `.gitignore`; test `update_test.py` (incluso robocopy/riavvio reale su cartella temporanea) e smoke UI; README aggiornato; pubblicazione via REST API (gh in crash).
+- 2026-12-02: **trascrizione file e audio di sessione**: pulsante **File…** (`state="file"`,
+  Annulla, avanzamento, traduzione, sessione/export/video) con `app/media.py`
+  (decode PyAV → 16 kHz mono, `speech_only` con lo stesso VAD Silero del motore) e
+  `Engine.transcribe_file` (segmenti con timestamp, `condition_on_previous_text`, stop);
+  ogni sessione realtime salva `sessione-*.ogg` (Opus mono, `app/session_audio.py`) con i
+  blocchi PCM inviati al motore dopo il filtro voce e lo cita nell'header; worker
+  pre-filtra con `speech_only` e chiama `transcribe(..., vad_filter=False)` per non
+  eseguire il VAD due volte; test `media_test.py`, `file_mode_test.py`, `engine_flags_test.py`,
+  smoke UI e integration aggiornati; README/handoff aggiornati; incluso nella v1.0.9.
+- 2026-12-02: **blocchi variabili guidati dalla pausa**: `app/streaming.py` chiude il blocco quando la pausa nel parlato raggiunge `pause_s` (opzione **Pausa**, 0,2–2,0 s, default 0,4, `pause_seconds` in `config.json`), altrimenti al tetto `Blocchi` (2–15 s, ora massimo rigido, niente più 1,5×); rimossi il taglio sul calo di energia dopo il target e le relative variabili; coda di silenzio oltre 0,12 s tagliata, pre-roll 0,5 s invariato; UI con combo **Pausa** accanto a Blocchi (persistita, inclusa nei widget disabilitati durante la trascrizione); test `segmenter_test.py` riscritto (pausa breve non taglia, pausa più lunga ritarda l'emissione) e smoke UI esteso; README/handoff aggiornati; incluso nella v1.0.9.
+- 2026-12-02: **overlay senza bordo**: `overrideredirect(True)` sulla finestra sovrapposta (niente cornice/titolo, non appare in taskbar/Alt-Tab); spostamento trascinando il testo e ridimensionamento trascinando i bordi (zona 7 px, cursore `size_*`, qualsiasi lato/angolo, minimo 320×90 applicato nel codice); chiusura dal menu destro o dalla casella; `_overlay_press/_overlay_drag_move/_overlay_release/_overlay_hit/_overlay_hover`, stato drag azzerato alla chiusura; smoke UI esteso (overrideredirect, drag +30/+20, resize +20/+15 da `se`); README/handoff aggiornati; incluso nella v1.0.9.

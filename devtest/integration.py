@@ -4,6 +4,7 @@ import threading
 import time
 import wave
 
+import av
 import numpy as np
 
 try:
@@ -30,7 +31,7 @@ class FakeSource:
         self.sr = w.getframerate()
         self.running = False
 
-    def start(self, device_index, callback, blocksize=1600, loopback=False):
+    def start(self, device_index, callback, blocksize=1600, loopback=False, on_error=None):
         self.running = True
 
         def feed():
@@ -97,6 +98,14 @@ def run_session():
         time.sleep(0.03)
         if app.transcript[baseline:] and app.worker is not None and not app.worker.is_alive():
             break
+    ogg = os.path.splitext(app.session_path)[0] + ".ogg"
+    assert os.path.exists(ogg), ogg
+    with av.open(ogg) as container:
+        stream = container.streams.audio[0]
+        rate = stream.rate
+        samples = sum(frame.samples for frame in container.decode(stream))
+    print("session ogg:", os.path.basename(ogg), samples, "samples @", rate)
+    assert samples / rate > 0.5, (samples, rate)
     return app.transcript[baseline:]
 
 

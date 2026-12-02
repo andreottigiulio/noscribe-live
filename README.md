@@ -1,6 +1,7 @@
 # noScribe Live
 
-Trascrizione **in tempo reale** e completamente locale, con interfaccia minimale.
+Trascrizione **in tempo reale e su file** (audio/video), completamente locale, con
+interfaccia minimale.
 Il motore è lo stesso di [noScribe](https://github.com/kaixxx/noScribe): Whisper via
 **faster-whisper / CTranslate2**, con modelli Whisper ufficiali.
 
@@ -89,9 +90,11 @@ build.cmd
    scaricarlo: non parte mai senza modello né va in errore per un download mancante.
 4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
-5. **Avvia**. La trascrizione appare a **blocchi brevi** e si aggiorna alla prima pausa.
-   **Blocchi** imposta il limite in secondi (2–15, default 4): più basso = più reattivo, più
-   alto = più contesto. **Filtro voce** attiva il VAD di Whisper, utile per la voce ma non per
+5. **Avvia**. La trascrizione appare a **blocchi variabili**: il motore chiude il blocco
+   quando rileva una pausa nel parlato (**Pausa**, 0,2–2,0 s, default 0,4) e altrimenti al
+   raggiungimento del limite massimo (**Blocchi**, 2–15 s, default 4). Una pausa più lunga
+   raggruppa frasi più complete ma ritarda l'uscita; valori bassi sono più reattivi.
+   **Filtro voce** attiva il VAD di Whisper, utile per la voce ma non per
    la musica (può tagliare la voce sopra lo strumentale): toglilo per i brani musicali.
    La **Soglia** (0,10–0,90, default 0,50) è attiva solo con il filtro: valori bassi tengono
    più voce (anche sopra la musica), valori alti sono più selettivi.
@@ -100,7 +103,29 @@ build.cmd
    `Copia` e `Salva` esportano il testo.
    `Pulisci` (o `Ctrl+L`) svuota la finestra, chiedendo conferma; la sessione in corso continua.
    `Esporta…` salva la **sessione corrente con i tempi** in `SRT`, `WebVTT` o testo con
-   timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/`.
+   timestamp (vedi sotto). Ogni sessione viene comunque salvata in `transcripts/` come
+   `sessione-<data>.txt`, **insieme a `sessione-<data>.ogg`**: un file Opus mono con
+   l'audio effettivamente inviato al motore (quindi dopo il filtro voce, se attivo),
+   utile per diagnosi. L'intestazione del `.txt` riporta il nome del file audio.
+
+### Trascrivere un file
+
+Il pulsante **File…** trascrive un file audio o video già esistente invece di ascoltare
+la scheda audio. Accetta i formati più comuni (`mp3`, `wav`, `m4a`, `aac`, `flac`, `ogg`,
+`opus`, `wma`, `mp4`, `mkv`, `mov`, `avi`, `webm`): l'audio viene decodificato in locale
+con PyAV/ffmpeg, quindi non serve convertirlo prima.
+
+- usa **Modello**, **Lingua**, **Filtro voce/Soglia** e **Traduzione** impostati nella
+  finestra; se il modello manca lo scarica con la solita conferma;
+- mostra l'avanzamento percentuale nella barra di stato e il pulsante **Avvia** diventa
+  **Annulla** durante l'elaborazione;
+- se c'è già una trascrizione nella finestra, chiede se svuotarla o aggiungere il file
+  in coda;
+- frasi e tempi finiscono nella finestra, nel file di sessione e nei sottotitoli, quindi
+  **Esporta…** e **Video…** funzionano come per una sessione dal vivo.
+
+La decodifica carica in memoria l'audio a 16 kHz mono: per file molto lunghi serve RAM
+sufficiente (circa 110 MB per ora di audio, oltre al modello).
 
 ### Aggiornamenti
 
@@ -115,9 +140,10 @@ aggiornare a mano sostituendo i file del programma con quelli dello zip della re
 ### Finestra sovrapposta (opzionale)
 
 La casella **Testo sovrapposto** nella barra in alto apre una seconda finestra sempre in
-primo piano con la trascrizione che scorre (traduzione inclusa, se attiva):
+primo piano, **senza bordo**, con la trascrizione che scorre (traduzione inclusa, se attiva):
 
-- **trascina i bordi** per ridimensionarla e la barra del titolo per spostarla;
+- **trascina il testo** per spostare la finestra; **trascina un bordo** (il cursore cambia)
+  per ridimensionarla, minimo 320×90;
 - **tasto destro** sulla finestra → *Opacità* (100%–30%), *Ripristina posizione/dimensione*,
   *Chiudi*;
 - **Ctrl + rotella** per regolare la trasparenza al volo; l'ultima frase resta sempre visibile;
@@ -276,8 +302,9 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   se il ritardo cresce, ferma la sessione e riavviala con un modello più leggero. Su CPU i
   modelli `medium`, `large-v3` e `large-v3-turbo` possono non essere in tempo reale.
 - *Un brano musicale esce peggio di un servizio online*: il VAD è tarato sulla voce e può
-  scartare la voce sopra la musica. Abbassa la **Soglia** (es. 0,30), porta **Blocchi** a 10–15 s
-  e scegli la lingua invece di `Auto`: il contesto più lungo e la lingua fissa recuperano molto.
+  scartare la voce sopra la musica. Abbassa la **Soglia** (es. 0,30), alza **Pausa** (es. 1,0 s)
+  e porta **Blocchi** a 10–15 s, e scegli la lingua invece di `Auto`: il contesto più lungo e la
+  lingua fissa recuperano molto.
   Se restano buchi, prova a togliere del tutto **Filtro voce**, sapendo che nei passaggi
   strumentali possono comparire parole inventate. Non è
   una separazione voce/musica vera: per quella serve un modello dedicato (es. Demucs), non

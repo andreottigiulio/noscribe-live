@@ -1,4 +1,4 @@
-"""Segmenter: chunked live output, soft cuts, no silent losses (no model)."""
+"""Segmenter: blocks close on a configurable pause, else at the max size."""
 import os
 import sys
 
@@ -14,7 +14,11 @@ BLOCK = 1600
 
 def run(audio, **kwargs):
     out = []
-    seg = Segmenter(lambda a, t: out.append((t, len(a) / SR)), sample_rate=SR, **kwargs)
+
+    def on_seg(a, _t):
+        out.append((seg.last_time, len(a) / SR))
+
+    seg = Segmenter(on_seg, sample_rate=SR, **kwargs)
     for i in range(0, len(audio) - BLOCK + 1, BLOCK):
         seg.push(audio[i:i + BLOCK], end_time=(i + BLOCK) / SR)
     seg.flush()
@@ -34,40 +38,53 @@ def silence(seconds, amp=0.0005):
 cont = run(tone(10.0))
 print("continuo:", [(round(t, 2), round(d, 2)) for t, d in cont])
 assert len(cont) >= 2
-assert max(d for _, d in cont) <= 6.2
+assert max(d for _, d in cont) <= 4.2
 assert sum(d for _, d in cont) >= 9.5
 assert all(d >= 0.3 for _, d in cont)
 
-bursts = np.concatenate([
+bursts_audio = np.concatenate([
     silence(1.0),
     tone(1.2),
     silence(1.0),
     tone(0.6),
     silence(1.0),
 ])
-out = run(bursts)
+out = run(bursts_audio)
 print("interruzioni:", [(round(t, 2), round(d, 2)) for t, d in out])
 assert len(out) >= 2
 assert sum(d for _, d in out) >= 1.6
 assert any(d >= 1.0 for _, d in out)
 
-# "parole" separate da brevi cali di energia: taglio morbido vicino a 2 s
+# a pause shorter than the configured one must NOT close the block
+short = run(np.concatenate([
+    tone(2.0), silence(0.2), tone(2.0), silence(0.6),
+]), pause_s=0.4, max_segment_s=8.0)
+print("pausa breve:", [(round(t, 2), round(d, 2)) for t, d in short])
+assert len(short) == 1, short
+assert short[0][1] >= 4.3, short
+
+# longer pause option -> same audio, later emission
+late = run(bursts_audio, pause_s=1.0)
+print("pausa 1,0s:", [(round(t, 2), round(d, 2)) for t, d in late])
+assert out and late
+assert late[0][0] - out[0][0] >= 0.5, (out[0][0], late[0][0])
+
+# no real pauses: cuts only at the max, not on small energy dips
 parts = []
 for i in range(10):
     parts.append(tone(0.45, amp=0.1))
     parts.append(tone(0.15, amp=0.02))
-soft = run(np.concatenate(parts))
+soft = run(np.concatenate(parts), max_segment_s=4.0)
 print("cali:", [(round(t, 2), round(d, 2)) for t, d in soft])
 assert len(soft) >= 2
-first = soft[0][1]
-assert 3.9 <= first <= 5.2, first
+assert 3.9 <= soft[0][1] <= 4.2, soft[0][1]
 
 noise = run(silence(3.0, amp=0.001))
 print("rumore:", noise)
 assert noise == []
 
-fast = run(tone(8.0), target_segment_s=2.0, max_segment_s=3.0)
-print("blocchi 2s:", [(round(t, 2), round(d, 2)) for t, d in fast])
+fast = run(tone(8.0), max_segment_s=3.0)
+print("blocchi max 3s:", [(round(t, 2), round(d, 2)) for t, d in fast])
 assert fast and max(d for _, d in fast) <= 3.2
 assert sum(d for _, d in fast) >= 7.0
 

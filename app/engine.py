@@ -223,3 +223,34 @@ class Engine:
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
         text = re.sub(r"\s+", " ", " ".join(parts)).strip()
         return text, (info.language or "en")
+
+    def transcribe_file(self, audio, language=None, prompt=None, vad_filter=True,
+                        vad_threshold=0.5, total_duration=0.0, progress=None, stop=None):
+        """Trascrivere un file intero restituendo segmenti (start, end, text)."""
+        kwargs = dict(
+            beam_size=self.beam_size,
+            temperature=0.0,
+            vad_filter=vad_filter,
+            vad_parameters=dict(
+                threshold=vad_threshold, min_silence_duration_ms=300, speech_pad_ms=80
+            ),
+            condition_on_previous_text=True,
+            without_timestamps=False,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+        )
+        if language and language != "auto":
+            kwargs["language"] = language
+        if prompt:
+            kwargs["initial_prompt"] = prompt
+        segments, info = self.model.transcribe(audio, **kwargs)
+        out = []
+        for seg in segments:
+            if stop is not None and stop.is_set():
+                break
+            text = seg.text.strip()
+            if text:
+                out.append((float(seg.start), float(seg.end), text))
+            if progress is not None and total_duration:
+                progress(min(1.0, float(seg.end) / total_duration))
+        return out, (info.language or "en")

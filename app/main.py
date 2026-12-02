@@ -18,6 +18,8 @@ import download as download_mod
 import engine as engine_mod
 import export as export_mod
 import ffmpeg as ffmpeg_mod
+import media as media_mod
+import session_audio as session_audio_mod
 import stats as stats_mod
 import translate as translate_mod
 import tray as tray_mod
@@ -45,6 +47,7 @@ def _size_text(num_bytes):
 
 
 SEGMENT_CHOICES = (2, 3, 4, 5, 6, 8, 10, 12, 15)
+PAUSE_CHOICES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0)
 SOURCE_MODES = [
     ("Periferica di input", "device"),
     ("Audio di sistema (loopback)", "loopback"),
@@ -133,7 +136,9 @@ class App(tk.Tk):
         self.transcript = []
         self.cues = []
         self.session_path = None
+        self.session_audio_path = None
         self.session_start = 0.0
+        self.file_stop = None
         self.prompt_tail = ""
         self.level = 0.0
         self.dropped = 0
@@ -157,6 +162,8 @@ class App(tk.Tk):
         self.overlay = None
         self.overlay_text = None
         self._overlay_geo_after = None
+        self._overlay_drag = None
+        self._overlay_edge = 7
         self.overlay_var = tk.BooleanVar(value=bool(self.cfg.get("overlay_enabled")))
         self.stats_win = None
         self.stats_vars = {}
@@ -276,8 +283,15 @@ class App(tk.Tk):
             row2b, state="readonly", width=5,
             values=["%d s" % secs for secs in SEGMENT_CHOICES],
         )
-        self.seg_combo.pack(side="left", padx=(6, 14))
+        self.seg_combo.pack(side="left", padx=(6, 12))
         self.seg_combo.bind("<<ComboboxSelected>>", self._on_segment_selected)
+        ttk.Label(row2b, text="Pausa").pack(side="left")
+        self.pause_combo = ttk.Combobox(
+            row2b, state="readonly", width=5,
+            values=["%.1f s" % secs for secs in PAUSE_CHOICES],
+        )
+        self.pause_combo.pack(side="left", padx=(6, 14))
+        self.pause_combo.bind("<<ComboboxSelected>>", self._on_pause_selected)
         self.vad_var = tk.BooleanVar(value=bool(self.cfg.get("vad_filter", True)))
         self.vad_check = ttk.Checkbutton(
             row2b, text="Filtro voce", variable=self.vad_var, command=self._on_vad_changed
@@ -295,9 +309,6 @@ class App(tk.Tk):
             style="Hint.TLabel", width=4,
         )
         self.vad_thr_lbl.pack(side="left")
-        ttk.Label(
-            row2b, text="più s = più ritardo", style="Hint.TLabel"
-        ).pack(side="left", padx=(8, 0))
         self._update_vad_scale_state()
 
         row3 = ttk.Frame(controls)
@@ -327,6 +338,8 @@ class App(tk.Tk):
             padx=22, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
         )
         self.btn_toggle.pack(side="left")
+        self.btn_file = ttk.Button(actions, text="File…", width=7, command=self._transcribe_file)
+        self.btn_file.pack(side="left", padx=(6, 0))
         self.btn_copy = ttk.Button(actions, text="Copia", width=8, command=self._copy)
         self.btn_copy.pack(side="left", padx=(8, 0))
         self.btn_save = ttk.Button(actions, text="Salva", width=8, command=self._save)
@@ -388,8 +401,8 @@ class App(tk.Tk):
 
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
-            self.lang_combo, self.seg_combo, self.vad_check, self.vad_scale,
-            self.btn_models,
+            self.lang_combo, self.seg_combo, self.pause_combo, self.vad_check, self.vad_scale,
+            self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
             self.btn_model,
@@ -472,6 +485,9 @@ class App(tk.Tk):
         secs = self._segment_seconds()
         pos = min(range(len(SEGMENT_CHOICES)), key=lambda i: abs(SEGMENT_CHOICES[i] - secs))
         self.seg_combo.current(pos)
+        pause = self._pause_seconds()
+        pos = min(range(len(PAUSE_CHOICES)), key=lambda i: abs(PAUSE_CHOICES[i] - pause))
+        self.pause_combo.current(pos)
 
         cuda = engine_mod.cuda_device_count()
         self.cuda_count = cuda
@@ -525,6 +541,19 @@ class App(tk.Tk):
         pos = self.seg_combo.current()
         if 0 <= pos < len(SEGMENT_CHOICES):
             self.cfg["segment_seconds"] = SEGMENT_CHOICES[pos]
+            config.save(self.cfg)
+
+    def _pause_seconds(self):
+        try:
+            secs = float(str(self.cfg.get("pause_seconds", 0.4)).replace(",", "."))
+        except (TypeError, ValueError):
+            secs = 0.4
+        return min(float(max(PAUSE_CHOICES)), max(float(min(PAUSE_CHOICES)), secs))
+
+    def _on_pause_selected(self, _event=None):
+        pos = self.pause_combo.current()
+        if 0 <= pos < len(PAUSE_CHOICES):
+            self.cfg["pause_seconds"] = PAUSE_CHOICES[pos]
             config.save(self.cfg)
 
     def _vad_threshold(self):
@@ -858,6 +887,11 @@ class App(tk.Tk):
             self._start()
         elif self.state == "running":
             self._stop()
+        elif self.state == "file":
+            if self.file_stop is not None:
+                self.file_stop.set()
+            self.btn_toggle.configure(text="Annullo…", state="disabled", bg="#d9534f")
+            self.status_var.set("Annullo trascrizione file…")
 
     def _start(self):
         if self.device_index is None:
@@ -898,31 +932,218 @@ class App(tk.Tk):
         self.stop_event = threading.Event()
         self.active_stop = self.stop_event
         device = "cuda" if self.compute_var.get() == "gpu" else "cpu"
-        tr_cfg = None
-        provider = self.cfg.get("translate_provider")
-        if provider in ("deepl", "local"):
-            target_code = self.cfg.get("translate_target") or "IT"
-            target_label = dict((code, label) for label, code in TRANSLATE_TARGETS).get(
-                target_code, target_code
-            )
-            label = dict((code, text) for text, code in TRANSLATE_PROVIDERS).get(provider, provider)
-            tr_cfg = {
-                "provider": provider,
-                "target": target_code,
-                "label": label,
-                "target_label": target_label,
-                "key": os.environ.get("DEEPL_API_KEY") or self.cfg.get("deepl_api_key") or "",
-                "device": device,
-            }
-            if provider == "deepl" and not tr_cfg["key"]:
-                tr_cfg = None
-                self.ui_q.put(("warn", "Traduzione disattivata: chiave API DeepL mancante"))
+        tr_cfg = self._translate_config(device)
         threading.Thread(
             target=self._start_worker,
             args=(self.stop_event, device, model, self.device_index,
                   self.source_mode == "loopback", tr_cfg),
             daemon=True,
         ).start()
+
+    def _transcribe_file(self):
+        if self.state != "idle":
+            return
+        if (self._mgr_downloading or self._downloading or self._ffmpeg_downloading
+                or self._updating or self._rendering):
+            messagebox.showinfo(
+                "Operazione in corso",
+                "Attendi la fine dell'operazione in corso prima di trascrivere un file.",
+                parent=self,
+            )
+            return
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Trascrivi un file audio o video",
+            filetypes=[
+                ("Audio e video",
+                 "*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.opus *.wma *.mp4 *.mkv *.mov *.avi *.webm"),
+                ("Tutti i file", "*.*"),
+            ],
+        )
+        if not path:
+            return
+        model = self.model_combo.get()
+        if not engine_mod.model_downloaded(model):
+            expected = MODEL_BYTES.get(model)
+            size = (" circa %s" % _size_text(expected)) if expected else ""
+            if not messagebox.askyesno(
+                "Modello non installato",
+                "Il modello «%s» non è ancora sul PC.\n\n"
+                "Devo scaricarlo%s da Hugging Face (una tantum). Procedo ora?\n\n"
+                "Puoi gestire i modelli anche dal pulsante «Modelli…»." % (model, size),
+                parent=self,
+            ):
+                self.status_var.set("Modello %s non scaricato" % model)
+                return
+        if self.transcript:
+            choice = messagebox.askyesnocancel(
+                "Trascrizione file",
+                "La finestra contiene già una trascrizione.\n\n"
+                "Sì = svuota e trascrivi solo il file\n"
+                "No = aggiungi in coda al testo esistente",
+                parent=self,
+            )
+            if choice is None:
+                return
+            if choice:
+                self._reset_content()
+        device = "cuda" if self.compute_var.get() == "gpu" else "cpu"
+        tr_cfg = self._translate_config(device)
+        self.state = "file"
+        self.file_stop = threading.Event()
+        self.active_stop = self.file_stop
+        self.session_start = time.time()
+        self.session_path = os.path.join(
+            config.TRANSCRIPTS_DIR, time.strftime("sessione-file-%Y%m%d-%H%M%S.txt")
+        )
+        self.session_audio_path = None
+        self._set_inputs_enabled(False)
+        self.btn_toggle.configure(text="Annulla", state="normal", bg="#d9534f")
+        self.status_var.set("Preparo %s…" % os.path.basename(path))
+        self.session_lbl.set(os.path.basename(self.session_path))
+        threading.Thread(
+            target=self._file_worker,
+            args=(self.file_stop, device, model, path, tr_cfg),
+            daemon=True,
+        ).start()
+
+    def _file_worker(self, stop_event, device, model, path, tr_cfg):
+        if not self._ensure_model_ui(model):
+            return
+        eng = self._create_engine(model, device)
+        if eng is None:
+            return
+        translator = self._build_translator(tr_cfg)
+        label = None
+        target_label = None
+        if translator is not None:
+            label = tr_cfg["label"]
+            target_label = tr_cfg["target_label"]
+            if tr_cfg["provider"] == "local":
+                label += " · " + ("GPU" if translator.device == "cuda" else "CPU")
+        self._write_session_header(
+            eng, label, target_label, source="File: " + os.path.basename(path)
+        )
+        self.ui_q.put(("file_open", os.path.basename(path)))
+        try:
+            audio, total_s = media_mod.decode_media(path, stop=stop_event)
+        except media_mod.MediaCancelled:
+            self.ui_q.put(("file_done", 0, 0.0, True))
+            return
+        except Exception as exc:
+            log.exception("decodifica file fallita")
+            self.ui_q.put(("file_error", "Impossibile leggere il file: %s" % exc))
+            return
+        if stop_event.is_set():
+            self.ui_q.put(("file_done", 0, 0.0, True))
+            return
+        if total_s <= 0:
+            self.ui_q.put(("file_error", "Il file non contiene una traccia audio."))
+            return
+        self.ui_q.put(("file_progress", 0, total_s))
+        last = {"t": 0.0, "pct": -1}
+
+        def progress(fraction):
+            pct = int(max(0.0, min(1.0, fraction)) * 100)
+            now = time.time()
+            if pct >= 100 or (pct != last["pct"] and now - last["t"] >= 0.3):
+                last["pct"] = pct
+                last["t"] = now
+                self.ui_q.put(("file_progress", pct, total_s))
+
+        try:
+            segments, detected = eng.transcribe_file(
+                audio,
+                language=self.cfg.get("language"),
+                vad_filter=bool(self.cfg.get("vad_filter", True)),
+                vad_threshold=self._vad_threshold(),
+                total_duration=total_s,
+                progress=progress,
+                stop=stop_event,
+            )
+        except Exception as exc:
+            log.exception("trascrizione file fallita")
+            self.ui_q.put(("file_error", "Trascrizione non riuscita: %s" % exc))
+            return
+        lines = 0
+        for start, end, text in segments:
+            text = self._clean_text(text, end - start)
+            if not text:
+                continue
+            translated = None
+            if translator is not None:
+                try:
+                    translated = translator.translate(text, src_lang=detected)
+                except Exception as exc:
+                    log.warning("traduzione fallita: %s", exc)
+                    self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
+                    translator = None
+            self.ui_q.put(("file_line", start, end, text, translated))
+            lines += 1
+        self.ui_q.put(("file_done", lines, total_s, stop_event.is_set()))
+
+    def _finish_file_ui(self):
+        self.file_stop = None
+        self.active_stop = None
+        self.state = "idle"
+        self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
+        self._set_inputs_enabled(True)
+
+    def _translate_config(self, device):
+        provider = self.cfg.get("translate_provider")
+        if provider not in ("deepl", "local"):
+            return None
+        target_code = self.cfg.get("translate_target") or "IT"
+        target_label = dict((code, label) for label, code in TRANSLATE_TARGETS).get(
+            target_code, target_code
+        )
+        label = dict((code, text) for text, code in TRANSLATE_PROVIDERS).get(provider, provider)
+        tr_cfg = {
+            "provider": provider,
+            "target": target_code,
+            "label": label,
+            "target_label": target_label,
+            "key": os.environ.get("DEEPL_API_KEY") or self.cfg.get("deepl_api_key") or "",
+            "device": device,
+        }
+        if provider == "deepl" and not tr_cfg["key"]:
+            self.ui_q.put(("warn", "Traduzione disattivata: chiave API DeepL mancante"))
+            return None
+        return tr_cfg
+
+    def _create_engine(self, model, device):
+        try:
+            return engine_mod.Engine(model, device)
+        except Exception as exc:
+            if device != "cuda":
+                self.ui_q.put(("failed", str(exc)))
+                return None
+            log.exception("init GPU fallita, provo CPU")
+            cpu_model = engine_mod.recommended_model(
+                0, 0, engine_mod.physical_cores(), engine_mod.total_ram_gb()
+            )
+            self.ui_q.put(
+                ("warn", "GPU non disponibile — passo alla CPU con modello %s" % cpu_model)
+            )
+            if not self._ensure_model_ui(cpu_model):
+                return None
+            try:
+                return engine_mod.Engine(cpu_model, "cpu")
+            except Exception as exc2:
+                self.ui_q.put(("failed", str(exc2)))
+                return None
+
+    def _build_translator(self, tr_cfg):
+        if tr_cfg is None:
+            return None
+        try:
+            if tr_cfg["provider"] == "deepl":
+                return translate_mod.DeepLTranslator(tr_cfg["key"], tr_cfg["target"])
+            return translate_mod.LocalTranslator(tr_cfg["target"], device=tr_cfg["device"])
+        except Exception as exc:
+            log.warning("traduzione non avviata: %s", exc)
+            self.ui_q.put(("warn", "Traduzione disattivata: %s" % exc))
+            return None
 
     def _ensure_model_ui(self, model):
         if engine_mod.model_downloaded(model):
@@ -948,40 +1169,10 @@ class App(tk.Tk):
                  "Modello %s su CPU: se la trascrizione accumula ritardo scegli "
                  "small o la GPU." % model)
             )
-        try:
-            eng = engine_mod.Engine(model, device)
-        except Exception as exc:
-            if device == "cuda":
-                log.exception("init GPU fallita, provo CPU")
-                cpu_model = engine_mod.recommended_model(
-                    0, 0, engine_mod.physical_cores(), engine_mod.total_ram_gb()
-                )
-                self.ui_q.put(
-                    ("warn", "GPU non disponibile — passo alla CPU con modello %s" % cpu_model)
-                )
-                if not self._ensure_model_ui(cpu_model):
-                    return
-                try:
-                    eng = engine_mod.Engine(cpu_model, "cpu")
-                except Exception as exc2:
-                    self.ui_q.put(("failed", str(exc2)))
-                    return
-            else:
-                self.ui_q.put(("failed", str(exc)))
-                return
-
-        translator = None
-        if tr_cfg is not None:
-            try:
-                if tr_cfg["provider"] == "deepl":
-                    translator = translate_mod.DeepLTranslator(tr_cfg["key"], tr_cfg["target"])
-                else:
-                    translator = translate_mod.LocalTranslator(
-                        tr_cfg["target"], device=tr_cfg["device"]
-                    )
-            except Exception as exc:
-                log.warning("traduzione non avviata: %s", exc)
-                self.ui_q.put(("warn", "Traduzione disattivata: %s" % exc))
+        eng = self._create_engine(model, device)
+        if eng is None:
+            return
+        translator = self._build_translator(tr_cfg)
 
         session_queue = queue.Queue()
         self.engine = eng
@@ -989,13 +1180,23 @@ class App(tk.Tk):
         secs = self._segment_seconds()
         self.segmenter = Segmenter(
             lambda audio, ts: self._enqueue(session_queue, audio, ts),
-            target_segment_s=secs,
-            max_segment_s=secs * 1.5,
+            pause_s=self._pause_seconds(),
+            max_segment_s=secs,
         )
         self.session_start = time.time()
         self.session_path = os.path.join(
             config.TRANSCRIPTS_DIR, time.strftime("sessione-%Y%m%d-%H%M%S.txt")
         )
+        recorder = None
+        audio_name = None
+        try:
+            audio_path = os.path.splitext(self.session_path)[0] + ".ogg"
+            recorder = session_audio_mod.OggRecorder(audio_path)
+            self.session_audio_path = audio_path
+            audio_name = os.path.basename(audio_path)
+        except Exception as exc:
+            log.warning("registrazione audio sessione non disponibile: %s", exc)
+            self.session_audio_path = None
         self.cues = []
         self.prompt_tail = ""
         self.dropped = 0
@@ -1010,70 +1211,109 @@ class App(tk.Tk):
             target_label = tr_cfg["target_label"]
             if tr_cfg["provider"] == "local":
                 label += " · " + ("GPU" if translator.device == "cuda" else "CPU")
-        self._write_session_header(eng, label, target_label)
+        self._write_session_header(eng, label, target_label, audio_name=audio_name)
         try:
             self.audio.start(
                 audio_index, self._on_audio, loopback=loopback, on_error=self._on_audio_error
             )
         except Exception as exc:
             log.exception("avvio audio fallito")
+            if recorder is not None:
+                try:
+                    recorder.close()
+                except Exception:
+                    log.warning("chiusura audio sessione fallita", exc_info=True)
             self.ui_q.put(("failed", str(exc)))
             return
         self.worker = threading.Thread(
-            target=self._worker, args=(session_queue, stop_event, eng, translator), daemon=True
+            target=self._worker,
+            args=(session_queue, stop_event, eng, translator, recorder),
+            daemon=True,
         )
         self.worker.start()
         self.ui_q.put(("started", eng.describe()))
 
-    def _worker(self, session_queue, stop_event, eng, translator):
-        while True:
-            try:
-                audio, end_ts = session_queue.get(timeout=0.15)
-            except queue.Empty:
-                if stop_event.is_set():
-                    break
-                continue
-            duration = len(audio) / 16000.0
-            with self._backlog_lock:
-                self.backlog_s = max(0.0, self.backlog_s - duration)
-            if len(audio) < 4000:
-                continue
-            started = time.time()
-            detected = "en"
-            try:
-                text, detected = eng.transcribe(
-                    audio,
-                    language=self.cfg.get("language"),
-                    prompt=self.prompt_tail,
-                    vad_filter=bool(self.cfg.get("vad_filter", True)),
-                    vad_threshold=self._vad_threshold(),
-                )
-            except Exception as exc:
-                log.exception("errore di trascrizione")
-                self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
-                continue
-            elapsed = time.time() - started
-            text = self._clean_text(text, duration)
-            log.info(
-                "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
-                duration, elapsed, elapsed / duration if duration else 0.0, self.backlog_s,
-            )
-            if not text:
-                self.dropped += 1
-                continue
-            self.prompt_tail = (self.prompt_tail + " " + text)[-200:]
-            translated = None
-            if translator is not None:
+    def _worker(self, session_queue, stop_event, eng, translator, recorder=None):
+        vad_enabled = bool(self.cfg.get("vad_filter", True))
+        vad_threshold = self._vad_threshold()
+        try:
+            while True:
                 try:
-                    translated = translator.translate(text, src_lang=detected)
+                    audio, end_ts = session_queue.get(timeout=0.15)
+                except queue.Empty:
+                    if stop_event.is_set():
+                        break
+                    continue
+                duration = len(audio) / 16000.0
+                with self._backlog_lock:
+                    self.backlog_s = max(0.0, self.backlog_s - duration)
+                if len(audio) < 4000:
+                    continue
+                feed = audio
+                if vad_enabled:
+                    try:
+                        feed = media_mod.speech_only(audio, vad_threshold)
+                    except Exception:
+                        log.exception("filtro voce fallito, uso l'audio intero")
+                        feed = audio
+                if len(feed) == 0:
+                    self.dropped += 1
+                    continue
+                if recorder is not None:
+                    try:
+                        recorder.write(feed)
+                    except Exception as exc:
+                        log.warning("scrittura audio sessione fallita: %s", exc)
+                        try:
+                            recorder.close()
+                        except Exception:
+                            log.warning("chiusura audio sessione fallita", exc_info=True)
+                        recorder = None
+                started = time.time()
+                detected = "en"
+                try:
+                    text, detected = eng.transcribe(
+                        feed,
+                        language=self.cfg.get("language"),
+                        prompt=self.prompt_tail,
+                        vad_filter=False,
+                        vad_threshold=vad_threshold,
+                    )
                 except Exception as exc:
-                    log.warning("traduzione fallita: %s", exc)
-                    self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
-                    translator = None
-            self.ui_q.put(
-                ("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0,
-                 translated, max(0.0, end_ts - len(audio) / 16000.0), float(end_ts))
-            )
+                    log.exception("errore di trascrizione")
+                    self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
+                    continue
+                elapsed = time.time() - started
+                text = self._clean_text(text, duration)
+                log.info(
+                    "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
+                    duration, elapsed, elapsed / duration if duration else 0.0,
+                    self.backlog_s,
+                )
+                if not text:
+                    self.dropped += 1
+                    continue
+                self.prompt_tail = (self.prompt_tail + " " + text)[-200:]
+                translated = None
+                if translator is not None:
+                    try:
+                        translated = translator.translate(text, src_lang=detected)
+                    except Exception as exc:
+                        log.warning("traduzione fallita: %s", exc)
+                        self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
+                        translator = None
+                self.ui_q.put(
+                    ("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0,
+                     translated, max(0.0, end_ts - len(audio) / 16000.0), float(end_ts))
+                )
+        finally:
+            if recorder is not None:
+                try:
+                    recorder.close()
+                    log.info("audio sessione salvato: %s (%.1fs)",
+                             recorder.path, recorder.duration_s)
+                except Exception as exc:
+                    log.warning("chiusura audio sessione fallita: %s", exc)
 
     def _stop(self):
         if self.state != "running":
@@ -1151,6 +1391,8 @@ class App(tk.Tk):
     # ---------- overlay ----------
 
     OVERLAY_DEFAULT_GEOMETRY = "720x230+120+520"
+    OVERLAY_MIN_W = 320
+    OVERLAY_MIN_H = 90
 
     def _toggle_overlay(self):
         if self.overlay_var.get():
@@ -1170,10 +1412,11 @@ class App(tk.Tk):
             alpha = 0.9
         top = tk.Toplevel(self)
         top.title("noScribe Live — testo")
+        top.overrideredirect(True)
         top.configure(bg="#101215")
         top.attributes("-topmost", True)
         top.geometry(self.cfg.get("overlay_geometry") or self.OVERLAY_DEFAULT_GEOMETRY)
-        top.minsize(320, 90)
+        top.minsize(self.OVERLAY_MIN_W, self.OVERLAY_MIN_H)
         self.overlay_text = tk.Text(
             top, wrap="word", state="disabled", bg="#101215", fg="#f3f4f6",
             font=("Segoe UI", 15), relief="flat", bd=0, padx=14, pady=10,
@@ -1182,14 +1425,101 @@ class App(tk.Tk):
         self.overlay_text.pack(fill="both", expand=True)
         self.overlay_text.tag_configure("tr", foreground="#8ab4f8",
                                         font=("Segoe UI", 15, "italic"))
-        self.overlay_text.bind("<Button-3>", self._overlay_menu)
-        self.overlay_text.bind("<Control-MouseWheel>", self._overlay_alpha_wheel)
+        for widget in (top, self.overlay_text):
+            widget.bind("<Motion>", self._overlay_hover)
+            widget.bind("<ButtonPress-1>", self._overlay_press)
+            widget.bind("<B1-Motion>", self._overlay_drag_move)
+            widget.bind("<ButtonRelease-1>", self._overlay_release)
+            widget.bind("<Button-3>", self._overlay_menu)
+            widget.bind("<Control-MouseWheel>", self._overlay_alpha_wheel)
         top.bind("<Configure>", self._overlay_on_configure)
-        top.protocol("WM_DELETE_WINDOW", self._close_overlay)
         self.overlay = top
         self._overlay_set_alpha(alpha, save=False)
         self._overlay_populate()
         log.info("finestra sovrapposta aperta")
+
+    def _overlay_hit(self, event):
+        w = max(1, self.overlay_text.winfo_width())
+        h = max(1, self.overlay_text.winfo_height())
+        e = self._overlay_edge
+        left, right = event.x < e, event.x > w - e
+        up, down = event.y < e, event.y > h - e
+        if up and left:
+            return "nw"
+        if up and right:
+            return "ne"
+        if down and left:
+            return "sw"
+        if down and right:
+            return "se"
+        if up:
+            return "n"
+        if down:
+            return "s"
+        if left:
+            return "w"
+        if right:
+            return "e"
+        return ""
+
+    def _overlay_hover(self, event):
+        if self.overlay is None:
+            return
+        cursors = {
+            "nw": "size_nw_se", "se": "size_nw_se",
+            "ne": "size_ne_sw", "sw": "size_ne_sw",
+            "n": "size_ns", "s": "size_ns",
+            "e": "size_we", "w": "size_we",
+        }
+        cursor = cursors.get(self._overlay_hit(event), "")
+        try:
+            self.overlay_text.configure(cursor=cursor)
+            self.overlay.configure(cursor=cursor)
+        except tk.TclError:
+            pass
+
+    def _overlay_press(self, event):
+        if self.overlay is None:
+            return "break"
+        edge = self._overlay_hit(event)
+        self._overlay_drag = {
+            "mode": "resize" if edge else "move",
+            "edge": edge,
+            "x": event.x_root, "y": event.y_root,
+            "wx": self.overlay.winfo_rootx(), "wy": self.overlay.winfo_rooty(),
+            "ww": self.overlay.winfo_width(), "wh": self.overlay.winfo_height(),
+        }
+        return "break"
+
+    def _overlay_drag_move(self, event):
+        drag = self._overlay_drag
+        if drag is None or self.overlay is None:
+            return "break"
+        dx = event.x_root - drag["x"]
+        dy = event.y_root - drag["y"]
+        if drag["mode"] == "move":
+            self.overlay.geometry("+%d+%d" % (drag["wx"] + dx, drag["wy"] + dy))
+            return "break"
+        x, y = drag["wx"], drag["wy"]
+        w, h = drag["ww"], drag["wh"]
+        edge = drag["edge"]
+        if "e" in edge:
+            w = max(self.OVERLAY_MIN_W, w + dx)
+        if "s" in edge:
+            h = max(self.OVERLAY_MIN_H, h + dy)
+        if "w" in edge:
+            w = max(self.OVERLAY_MIN_W, w - dx)
+            x = drag["wx"] + drag["ww"] - w
+        if "n" in edge:
+            h = max(self.OVERLAY_MIN_H, h - dy)
+            y = drag["wy"] + drag["wh"] - h
+        self.overlay.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        return "break"
+
+    def _overlay_release(self, event):
+        self._overlay_drag = None
+        self._overlay_hover(event)
+        return "break"
 
     def _close_overlay(self):
         if self._overlay_geo_after is not None:
@@ -1202,6 +1532,7 @@ class App(tk.Tk):
             self.overlay.destroy()
         self.overlay = None
         self.overlay_text = None
+        self._overlay_drag = None
         self.overlay_var.set(False)
         self.cfg["overlay_enabled"] = False
         config.save(self.cfg)
@@ -1383,6 +1714,8 @@ class App(tk.Tk):
                 "attiva · %s" % self._fmt_ts(time.time() - self.session_start))
         elif self.state == "loading":
             self.stats_vars["state"].set("caricamento…")
+        elif self.state == "file":
+            self.stats_vars["state"].set("trascrizione file…")
         else:
             self.stats_vars["state"].set("ferma")
         elapsed = self.last_perf["elapsed"]
@@ -1400,13 +1733,16 @@ class App(tk.Tk):
         self.stats_vars["lines"].set("%d · %d" % (len(self.transcript), self.dropped))
         self._stats_after = self.after(self.STATS_INTERVAL_MS, self._update_stats)
 
-    def _write_session_header(self, eng, provider_label=None, target_label=None):
+    def _write_session_header(self, eng, provider_label=None, target_label=None,
+                              source=None, audio_name=None):
         try:
-            dev_name = next(
-                (d["name"] for d in self.devices if d["index"] == self.device_index), "?"
-            )
-            if self.source_mode == "loopback":
-                dev_name = "Audio di sistema · " + dev_name
+            if source is None:
+                dev_name = next(
+                    (d["name"] for d in self.devices if d["index"] == self.device_index), "?"
+                )
+                if self.source_mode == "loopback":
+                    dev_name = "Audio di sistema · " + dev_name
+                source = dev_name
             lang = self.cfg.get("language") or "auto"
             with open(self.session_path, "w", encoding="utf-8") as fh:
                 fh.write("noScribe Live — sessione %s\n" % time.strftime("%Y-%m-%d %H:%M"))
@@ -1414,7 +1750,12 @@ class App(tk.Tk):
                 fh.write("Lingua: %s\n" % lang)
                 if provider_label:
                     fh.write("Traduzione: %s → %s\n" % (provider_label, target_label or ""))
-                fh.write("Sorgente: %s\n\n" % dev_name)
+                fh.write("Sorgente: %s\n" % source)
+                if audio_name:
+                    fh.write(
+                        "Audio: %s (Opus mono, chunk inviati al motore)\n" % audio_name
+                    )
+                fh.write("\n")
         except OSError:
             log.exception("impossibile scrivere il file sessione")
 
@@ -1437,6 +1778,11 @@ class App(tk.Tk):
             parent=self,
         ):
             return
+        self._reset_content()
+        log.info("finestra trascrizione pulita")
+        self.status_var.set("Finestra pulita")
+
+    def _reset_content(self):
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         self.text.configure(state="disabled")
@@ -1450,8 +1796,6 @@ class App(tk.Tk):
             self.overlay_text.configure(state="normal")
             self.overlay_text.delete("1.0", "end")
             self.overlay_text.configure(state="disabled")
-        log.info("finestra trascrizione pulita")
-        self.status_var.set("Finestra pulita")
 
     def _copy(self):
         if not self.transcript:
@@ -1803,13 +2147,16 @@ class App(tk.Tk):
             log.info("sessione avviata (%s)", self.engine_desc)
         elif kind == "failed":
             self._model_dl_dir = None
-            self.state = "idle"
-            self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
-            self._set_inputs_enabled(True)
+            if self.state == "file":
+                self._finish_file_ui()
+            else:
+                self.state = "idle"
+                self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
+                self._set_inputs_enabled(True)
             self.status_var.set("Errore")
-            self._insert(None, "Avvio non riuscito: %s" % msg[1], "err")
-            log.error("avvio non riuscito: %s", msg[1])
-            messagebox.showerror("Errore", "Avvio non riuscito:\n%s" % msg[1], parent=self)
+            self._insert(None, "Operazione non riuscita: %s" % msg[1], "err")
+            log.error("operazione non riuscita: %s", msg[1])
+            messagebox.showerror("Errore", "Operazione non riuscita:\n%s" % msg[1], parent=self)
         elif kind == "warn":
             self._insert(None, msg[1], "warn")
             self.status_var.set(msg[1])
@@ -1863,6 +2210,47 @@ class App(tk.Tk):
             self.status_var.set("Download ffmpeg fallito")
             self._insert(None, "Download ffmpeg fallito: %s" % msg[1], "err")
             log.error("download ffmpeg fallito: %s", msg[1])
+        elif kind == "file_open":
+            self.status_var.set("Trascrivo %s…" % msg[1])
+        elif kind == "file_progress":
+            self.status_var.set(
+                "Trascrivo file… %d%% · %s audio" % (msg[1], self._fmt_ts(msg[2]))
+            )
+        elif kind == "file_line":
+            _, start, end, text, translated = msg
+            ts = self._fmt_ts(start)
+            self._insert(ts, text)
+            self.transcript.append((ts, text, translated or ""))
+            self.cues.append(
+                {"start": float(start), "end": float(end), "text": text,
+                 "translation": translated or ""}
+            )
+            self._append_session("%s  %s" % (ts, text))
+            if translated:
+                self._insert(None, "    → " + translated, "tr")
+                self._append_session("      → " + translated)
+            self._overlay_add(text, translated)
+        elif kind == "file_done":
+            _, lines, total_s, cancelled = msg
+            self._finish_file_ui()
+            if cancelled:
+                self.status_var.set("Trascrizione annullata")
+                self._insert(None, "Trascrizione del file annullata.", "meta")
+            else:
+                self.status_var.set("File trascritto: %d righe" % lines)
+                self._insert(
+                    None,
+                    "File trascritto: %d righe da %s di audio." % (lines, self._fmt_ts(total_s)),
+                    "meta",
+                )
+                log.info("trascrizione file completata: %d righe, %.1fs", lines, total_s)
+        elif kind == "file_error":
+            self._finish_file_ui()
+            self.status_var.set("Trascrizione file non riuscita")
+            self._insert(None, msg[1], "err")
+            log.error("trascrizione file: %s", msg[1])
+            if not self._closing:
+                messagebox.showerror("Trascrizione file", msg[1], parent=self)
         elif kind == "error":
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])
@@ -1933,6 +2321,7 @@ class App(tk.Tk):
         self.btn_update.configure(state="disabled")
         self.btn_toggle.configure(state="disabled")
         self.btn_models.configure(state="disabled")
+        self.btn_file.configure(state="disabled")
         self.status_var.set("Scarico aggiornamento v%s…" % info["version"])
         threading.Thread(target=self._update_worker, args=(info,), daemon=True).start()
 
