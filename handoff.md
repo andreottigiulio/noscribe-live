@@ -107,6 +107,17 @@ loopback come alternativa) e il download non viene riproposto a ogni Ricarica; i
 azzera da solo quando un dispositivo DirectShow viene trovato. `APP_VERSION` = 1.0.17.
 Release **v1.0.17** pubblicata su GitHub (`noscribe-live-20261203-0158.zip`, 731.291 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.17).
+**v1.0.18** — DirectShow: esito dell'installazione verificabile e riparazione:
+l'utente segnala che il hint mostra come motivo «error opening input file dummy» (errore
+atteso dell'input fittizio di `-list_devices`) e che il filtro resta assente. Ora
+`list_error_text` ignora le righe su `dummy`/`Immediate exit` e preferisce «Could not
+enumerate audio only devices»; `list_output_tail` annota nel log le ultime righe ffmpeg.
+Lo script elevato esce con **3** se il setup termina ma le DLL `audio_sniffer` non sono in
+Program Files/(x86) (tipico con antivirus che blocca l'installer) e con **4** se `regsvr32`
+fallisce, così l'app distingue i casi con messaggi dedicati. Quando le DLL esistono ma
+`virtual-audio-capturer` non è elencato, **Ricarica** propone `register_filters` (sola
+registrazione 32/64 bit, un UAC) e riporta l'esito (0/3/4); `filter_dlls()` viene annotato
+dopo il setup. `APP_VERSION` = 1.0.18.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -207,7 +218,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `transcribe_file(...)` per file interi con segmenti `(start, end, text)`, `condition_on_previous_text=True`, progresso e stop; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
 | `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante e ring da 1 s), audio di sistema DirectShow (`dshow=True`, delega a `app/dshow.py`), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso, interruzioni del loopback e della cattura DirectShow riportati all'app (`on_error`) |
-| `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" dell'output ffmpeg; `last_list_error`/`list_error_text` conservano il motivo ffmpeg della lista vuota), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`/`install_script`, `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
+| `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" dell'output ffmpeg; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
@@ -240,7 +251,9 @@ Tre modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
   registra anche il filtro x64) e al termine richiesta di riavvio dell'app. L'installazione
   è proposta una volta sola (`scrcap_attempted`): se il dispositivo resta assente il hint
   e un avviso mostrano il motivo ffmpeg (`last_list_error`) e i controlli da fare, senza
-  riproporre il download. Cattura: `ffmpeg -f dshow -i audio="<nome>" -ac 1 -ar 16000
+  riproporre il download. Se le DLL sono installate ma il filtro non è elencato,
+  **Ricarica** propone `register_filters` (sola registrazione, UAC) e riporta l'esito
+  (0 ok, 3 DLL mancanti, 4 regsvr32 fallito). Cattura: `ffmpeg -f dshow -i audio="<nome>" -ac 1 -ar 16000
   -f s16le pipe:1` con `-rtbufsize 64M`; un thread legge blocchi da 100 ms (s16 → float32) e
   chiama la callback. Se ffmpeg muore la sessione si ferma con l'errore (coda stderr); se
   l'avvio non produce audio entro 6 s `start()` solleva `DShowError` con il motivo.
@@ -604,7 +617,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
 - `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
 - `devtest/audio_fallback_test.py` (dshow) → `AudioSource.start(dshow=True)` delega a `DShowCapture` con nome dispositivo e blocksize 1600, imposta `sample_rate` 16000 e `stop()` ferma la cattura
-- `devtest/dshow_test.py` → parse dell'output ffmpeg (solo sezione "DirectShow audio devices", "Alternative name" ignorate, duplicati rimossi, dispositivi video esclusi, input vuoto → lista vuota), `guess_device` (preferisce `virtual-audio-capturer`, poi Stereo Mix, `None` senza dispositivi), cattura con processo simulato (2 blocchi float32 da 1600 campioni, EOF → avviso fatale con motivo `Device unplugged`), avvio fallito (ffmpeg chiude senza audio → `DShowError` con "Could not run graph" entro il timeout ridotto), `stop()` idempotente; installer: URL GitHub https, SHA-256 di 64 hex e dimensione pinnati, `installer_ready` falso e `run_installer` che rifiuta un file non valido senza elevare, `install_script` che genera un `.cmd` con `/SILENT` e le righe regsvr32 SysWOW64/System32 per `audio_sniffer(-x64).dll`, `list_error_text` che estrae «Could not enumerate audio only devices»; smoke UI: terza voce in `SOURCE_MODES`, passaggio alla modalità DirectShow con lista vuota → dialogo `DirectShow — dispositivo mancante` (rifiutato nel test, nessun download) e hint in stile `HintWarn.TLabel` (ambra grassetto) con la motivazione ffmpeg; su questa macchina `dshow devices: 0`, ffmpeg presente
+- `devtest/dshow_test.py` → parse dell'output ffmpeg (solo sezione "DirectShow audio devices", "Alternative name" ignorate, duplicati rimossi, dispositivi video esclusi, input vuoto → lista vuota), `guess_device` (preferisce `virtual-audio-capturer`, poi Stereo Mix, `None` senza dispositivi), cattura con processo simulato (2 blocchi float32 da 1600 campioni, EOF → avviso fatale con motivo `Device unplugged`), avvio fallito (ffmpeg chiude senza audio → `DShowError` con "Could not run graph" entro il timeout ridotto), `stop()` idempotente; installer: URL GitHub https, SHA-256 di 64 hex e dimensione pinnati, `installer_ready` falso e `run_installer` che rifiuta un file non valido senza elevare, `install_script` che genera un `.cmd` con `/SILENT`, le righe regsvr32 SysWOW64/System32 per `audio_sniffer(-x64).dll` e gli exit code 3 (DLL mancanti)/4 (regsvr32 fallito), `register_script` che distingue gli stessi esiti, `list_error_text` che estrae «Could not enumerate audio only devices» ignorando l'input fittizio `dummy`; smoke UI: terza voce in `SOURCE_MODES`, passaggio alla modalità DirectShow con lista vuota → dialogo `DirectShow — dispositivo mancante` (rifiutato nel test, nessun download) e hint in stile `HintWarn.TLabel` (ambra grassetto) con la motivazione ffmpeg; su questa macchina `dshow devices: 0`, ffmpeg presente; batch di sola registrazione eseguito da qui senza DLL → exit 3
 - **dshow con ffmpeg reale** (qui, nessuna scheda audio) → `list_devices()` = `[]` (hint corretto); `DShowCapture.start("virtual-audio-capturer")` → `DShowError` con "Could not enumerate audio only devices / Error opening input" (argomenti ffmpeg validi, percorso d'errore reale)
 - `devtest/stdio_test.py` → `config` imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; con `sys.stdout/stderr = None` (pythonw) `_ensure_standard_streams` li sostituisce con stream scrivibili; stream esistenti non toccati
 - **download NLLB sotto pythonw reale** (Start-Process, nessuna console): rimozione modello → `download_local_model()` completa (647,4 MB) senza l'errore `'NoneType' object has no attribute 'write'`; `local_translate_test.py` poi traduce EN/DE→IT
@@ -716,6 +729,11 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **Verifica v1.0.18 con l'utente** (esito installazione + riparazione): dopo il setup
+  leggere in `logs/app.log` «DLL audio_sniffer installate: [...]» e il codice dello script
+  (3 = DLL non trovate, 4 = regsvr32 fallito, 0 = ok). Se le DLL mancano è probabile un
+  blocco dell'antivirus; se ci sono, **Ricarica** propone la sola registrazione e il
+  messaggio riporta il codice. Infine riprovare DirectShow con un'uscita audio attiva.
 - **Verifica v1.0.17 con l'utente** (DirectShow): dopo l'installazione guidata il filtro
   deve comparire anche con ffmpeg 64-bit (re-registrazione automatica). Se resta assente,
   il hint/avviso mostra la risposta di ffmpeg e non viene riproposto il download: verificare

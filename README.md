@@ -84,7 +84,9 @@ build.cmd
      termine registra anche il filtro **64-bit** con il regsvr32 corretto (il setup del
      pacchetto registra solo quello 32-bit) e si riavvia da sola.
      L'installazione è proposta una volta sola: se il dispositivo resta assente, il
-     messaggio mostra il motivo riportato da ffmpeg e i controlli da fare.
+     messaggio mostra il motivo riportato da ffmpeg e i controlli da fare. Se le DLL sono
+     installate ma il filtro non viene elencato, **Ricarica** propone di riprovare la
+     registrazione (un solo UAC) e riporta l'esito di regsvr32.
      È utile quando il loopback WASAPI perde parole per stalli del thread di cattura: qui la
      cattura avviene nel processo ffmpeg e i blocchi arrivano da una coda più grande.
 2. **Motore**: `CPU` o `GPU`. Se una GPU CUDA è utilizzabile viene scelta automaticamente;
@@ -325,7 +327,9 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   richiede i permessi di amministratore. L'installazione viene proposta una sola volta per
   stato: se il dispositivo resta assente il messaggio riporta la risposta di ffmpeg
   (es. «Could not enumerate audio only devices»); in quel caso verifica che il PC abbia
-  un'uscita audio attiva (il filtro registra ciò che viene riprodotto) e riavvia.
+  un'uscita audio attiva (il filtro registra ciò che viene riprodotto) e riavvia. Se le DLL
+  ci sono ma il filtro non compare, **Ricarica** riprova la registrazione a 32/64 bit e
+  riporta l'esito (DLL mancanti / regsvr32 fallito / registrato ma non rilevato).
   Serve anche ffmpeg (l'app lo propone al primo uso della modalità). Se il loopback WASAPI
   salta parole o frasi, questa modalità è l'alternativa: ffmpeg cattura in un processo
   separato e riempie un buffer più grande.

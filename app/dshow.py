@@ -59,14 +59,32 @@ def last_list_error():
 
 
 def list_error_text(stderr_text):
-    """Extract the ffmpeg line that explains an empty DirectShow device list."""
-    keep = []
+    """Extract the ffmpeg line that explains an empty DirectShow device list.
+
+    The final «Error opening input file dummy» line is expected (dummy is just a
+    placeholder for -list_devices) and must not hide the real reason.
+    """
+    candidates = []
     for raw in (stderr_text or "").splitlines():
         text = raw.split("]", 1)[-1].strip() if raw.lstrip().startswith("[") else raw.strip()
         low = text.lower()
+        if "dummy" in low or "immediate exit" in low:
+            continue
+        if "could not enumerate audio" in low:
+            return text
         if "could not enumerate" in low or "error" in low or "failed" in low:
-            keep.append(text)
-    return keep[-1] if keep else ""
+            candidates.append(text)
+    return candidates[-1] if candidates else ""
+
+
+def list_output_tail(stderr_text, limit=6):
+    """Last non-empty ffmpeg lines, without context prefixes, for diagnostics."""
+    lines = []
+    for raw in (stderr_text or "").splitlines():
+        text = raw.split("]", 1)[-1].strip() if raw.lstrip().startswith("[") else raw.strip()
+        if text and "immediate exit" not in text.lower():
+            lines.append(text)
+    return lines[-limit:]
 
 
 def _ffmpeg_exe():
@@ -128,8 +146,8 @@ def list_devices():
     global _last_list_error
     _last_list_error = "" if devices else list_error_text(text)
     log.info("dispositivi DirectShow: %s", [d["name"] for d in devices] or "nessuno")
-    if not devices and _last_list_error:
-        log.info("ffmpeg: %s", _last_list_error)
+    if not devices:
+        log.info("ffmpeg: %s", _last_list_error or " | ".join(list_output_tail(text)))
     return devices
 
 
@@ -211,50 +229,96 @@ def filter_dlls():
     return found
 
 
-def install_script(path=None):
-    """Write a .cmd that installs the setup and registers both filter bitnesses.
+def _regsvr_targets():
+    """(dll path, matching regsvr32) pairs for both install dirs and bitnesses."""
+    targets = []
+    for base in (r"%ProgramFiles(x86)%", r"%ProgramFiles%"):
+        for name, regsvr in (
+            ("audio_sniffer.dll", r"%SystemRoot%\SysWOW64\regsvr32.exe"),
+            ("audio_sniffer-x64.dll", r"%SystemRoot%\System32\regsvr32.exe"),
+        ):
+            dll_path = base + r"\Screen Capturer Recorder\vendor\virtual-audio" + "\\" + name
+            targets.append((dll_path, regsvr))
+    return targets
 
-    The vendor setup registers the filters with the 32-bit regsvr32 only, so a
-    64-bit ffmpeg (ours) cannot see «virtual-audio-capturer»; this re-registers
-    the x64 DLL with the 64-bit regsvr32 after the silent install.
-    """
-    path = path or installer_path()
-    script_path = os.path.join(ffmpeg_mod.TOOLS_DIR, "scrcap-install.cmd")
-    os.makedirs(ffmpeg_mod.TOOLS_DIR, exist_ok=True)
-    lines = ["@echo off", "setlocal", "echo Installazione screen-capture-recorder"]
-    lines.append('"%s" /SILENT /SUPPRESSMSGBOXES /NORESTART' % path)
-    lines.append('set "RC=%ERRORLEVEL%"')
-    for base, dll, regsvr in (
-        (r"%ProgramFiles(x86)%", "audio_sniffer.dll", r"%SystemRoot%\SysWOW64\regsvr32.exe"),
-        (r"%ProgramFiles(x86)%", "audio_sniffer-x64.dll", r"%SystemRoot%\System32\regsvr32.exe"),
-        (r"%ProgramFiles%", "audio_sniffer.dll", r"%SystemRoot%\SysWOW64\regsvr32.exe"),
-        (r"%ProgramFiles%", "audio_sniffer-x64.dll", r"%SystemRoot%\System32\regsvr32.exe"),
-    ):
-        dll_path = base + r"\Screen Capturer Recorder\vendor\virtual-audio" + "\\" + dll
+
+def _registration_lines():
+    lines = []
+    for dll_path, regsvr in _regsvr_targets():
         lines.append(
-            'if exist "%s" if exist "%s" "%s" /s "%s"' % (dll_path, regsvr, regsvr, dll_path)
+            'if exist "%s" if exist "%s" call :reg "%s" "%s"'
+            % (dll_path, regsvr, regsvr, dll_path)
         )
-    lines.append('if not "%RC%"=="0" exit /b %RC%')
-    lines.append("exit /b 0")
+    return lines
+
+
+def _registration_subroutine():
+    return [
+        ":reg",
+        'set "FOUND=1"',
+        '"%~1" /s "%~2"',
+        'if errorlevel 1 set "FAIL=1"',
+        "exit /b 0",
+    ]
+
+
+def _write_script(name, lines):
+    os.makedirs(ffmpeg_mod.TOOLS_DIR, exist_ok=True)
+    script_path = os.path.join(ffmpeg_mod.TOOLS_DIR, name)
     with open(script_path, "w", encoding="ascii", newline="\r\n") as fh:
         fh.write("\r\n".join(lines) + "\r\n")
     return script_path
 
 
-def run_installer(path=None, timeout=INSTALL_TIMEOUT):
-    """Install elevated (UAC) and register the x64/x86 audio filters; returns the exit code."""
-    if os.name != "nt":
-        raise DShowError("L'installazione DirectShow è disponibile solo su Windows")
+def install_script(path=None):
+    """Write a .cmd that installs the setup and registers both filter bitnesses.
+
+    The vendor setup registers the filters with the 32-bit regsvr32 only, so a
+    64-bit ffmpeg (ours) cannot see «virtual-audio-capturer»; this re-registers
+    the x64 DLL with the 64-bit regsvr32 after the silent install. Exit code 4
+    means the setup ran but a registration failed.
+    """
     path = path or installer_path()
-    if not installer_ready():
-        raise DShowError("installer screen-capture-recorder assente o non valido")
-    script_path = install_script(path)
+    lines = [
+        "@echo off", "setlocal", 'set "FOUND="', 'set "FAIL="',
+        "echo Installazione screen-capture-recorder",
+        '"%s" /SILENT /SUPPRESSMSGBOXES /NORESTART' % path,
+        'set "RC=%ERRORLEVEL%"',
+    ]
+    lines += _registration_lines()
+    lines += [
+        'if not "%RC%"=="0" exit /b %RC%',
+        "if not defined FOUND exit /b 3",
+        "if defined FAIL exit /b 4",
+        "exit /b 0",
+    ]
+    lines += _registration_subroutine()
+    return _write_script("scrcap-install.cmd", lines)
+
+
+def register_script():
+    """Write a .cmd that only re-registers the filter DLLs.
+
+    Exit codes: 0 ok, 3 DLL not found, 4 regsvr32 failed.
+    """
+    lines = ["@echo off", "setlocal", 'set "FOUND="', 'set "FAIL="']
+    lines += _registration_lines()
+    lines += [
+        'if not defined FOUND exit /b 3',
+        'if defined FAIL exit /b 4',
+        "exit /b 0",
+    ]
+    lines += _registration_subroutine()
+    return _write_script("scrcap-register.cmd", lines)
+
+
+def _run_elevated_cmd(script_path, timeout):
     script = (
         "$p = Start-Process -FilePath $env:ComSpec -Verb RunAs "
-        "-ArgumentList @('/c', ('\"{0}\"' -f $env:NOSCRIBE_INSTALL_CMD)) "
+        "-ArgumentList @('/c', ('\"{0}\"' -f $env:NOSCRIBE_SCRIPT)) "
         "-Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode"
     )
-    env = dict(os.environ, NOSCRIBE_INSTALL_CMD=script_path)
+    env = dict(os.environ, NOSCRIBE_SCRIPT=script_path)
     try:
         proc = subprocess.run(
             [
@@ -266,14 +330,45 @@ def run_installer(path=None, timeout=INSTALL_TIMEOUT):
             creationflags=CREATE_NO_WINDOW,
         )
     except subprocess.TimeoutExpired as exc:
-        raise DShowError("installazione non terminata entro %.0f s" % timeout) from exc
+        raise DShowError("comando elevato non terminato entro %.0f s" % timeout) from exc
+    return proc.returncode
+
+
+def run_installer(path=None, timeout=INSTALL_TIMEOUT):
+    """Install elevated (UAC) and register the x64/x86 audio filters; returns the exit code."""
+    if os.name != "nt":
+        raise DShowError("L'installazione DirectShow è disponibile solo su Windows")
+    path = path or installer_path()
+    if not installer_ready():
+        raise DShowError("installer screen-capture-recorder assente o non valido")
+    script_path = install_script(path)
+    try:
+        code = _run_elevated_cmd(script_path, timeout)
     finally:
         try:
             os.remove(script_path)
         except OSError:
             pass
-    log.info("installer screen-capture-recorder: codice %s", proc.returncode)
-    return proc.returncode
+    log.info("installer screen-capture-recorder: codice %s", code)
+    return code
+
+
+def register_filters(timeout=120):
+    """Re-register the filter DLLs elevated (UAC); 0 ok, 3 DLL missing, 4 regsvr32 failed."""
+    if os.name != "nt":
+        raise DShowError("La registrazione DirectShow è disponibile solo su Windows")
+    if not filter_dlls():
+        return 3
+    script_path = register_script()
+    try:
+        code = _run_elevated_cmd(script_path, timeout)
+    finally:
+        try:
+            os.remove(script_path)
+        except OSError:
+            pass
+    log.info("registrazione filtri audio_sniffer: codice %s", code)
+    return code
 
 
 def _boost_thread():

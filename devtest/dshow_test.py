@@ -186,6 +186,7 @@ def test_install_script_registers_64bit():
         assert "SysWOW64\\regsvr32.exe" in text
         assert "audio_sniffer-x64.dll" in text
         assert "Screen Capturer Recorder" in text
+        assert "exit /b 3" in text and "exit /b 4" in text
     finally:
         dshow.ffmpeg_mod.TOOLS_DIR = original
         import shutil
@@ -198,13 +199,37 @@ def test_list_error_text_picks_ffmpeg_reason():
     text = (
         "[in#0 @ 1] Could not enumerate video devices (or none found).\n"
         "[in#0 @ 1] Could not enumerate audio only devices (or none found).\n"
+        "dummy: Error opening input file dummy.\n"
         "dummy: Immediate exit requested\n"
     )
     assert dshow.list_error_text(text) == (
         "Could not enumerate audio only devices (or none found)."
     )
     assert dshow.list_error_text("") == ""
-    print("OK motivazione ffmpeg estratta per l'elenco vuoto")
+    assert dshow.list_error_text("dummy: Error opening input file dummy.\n") == ""
+    print("OK motivazione ffmpeg estratta ignorando l'input dummy")
+
+
+def test_register_script_reports_outcome():
+    import tempfile
+
+    tmp = tempfile.mkdtemp()
+    original = dshow.ffmpeg_mod.TOOLS_DIR
+    dshow.ffmpeg_mod.TOOLS_DIR = tmp
+    try:
+        path = dshow.register_script()
+        assert path.endswith("scrcap-register.cmd"), path
+        with open(path, "r", encoding="ascii") as fh:
+            text = fh.read()
+        assert "exit /b 3" in text and "exit /b 4" in text
+        assert 'call :reg' in text and 'if errorlevel 1 set "FAIL=1"' in text
+        assert "audio_sniffer-x64.dll" in text and "System32\\regsvr32.exe" in text
+    finally:
+        dshow.ffmpeg_mod.TOOLS_DIR = original
+        import shutil
+
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("OK script di sola registrazione distingue DLL assenti e regsvr32 fallito")
 
 
 test_parse_audio_section_only()
@@ -216,4 +241,5 @@ test_stop_is_idempotent()
 test_installer_guard_and_checksum()
 test_install_script_registers_64bit()
 test_list_error_text_picks_ffmpeg_reason()
+test_register_script_reports_outcome()
 print("dshow OK")

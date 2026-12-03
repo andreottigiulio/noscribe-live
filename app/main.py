@@ -560,10 +560,16 @@ class App(tk.Tk):
             reason = dshow_mod.last_list_error()
             detail = (" (ffmpeg: %s)" % reason) if reason else ""
             if self.cfg.get("scrcap_attempted"):
+                if dshow_mod.filter_dlls():
+                    return (
+                        "Nessun dispositivo audio DirectShow rilevato%s. Il filtro è installato "
+                        "ma non viene enumerato: premi Ricarica per riprovare la registrazione "
+                        "(UAC). Verifica anche un'uscita audio attiva e riavvia; in alternativa "
+                        "usa «Audio di sistema (loopback)»." % detail
+                    )
                 return (
-                    "Nessun dispositivo audio DirectShow rilevato%s. Il filtro è già stato "
-                    "installato: verifica che il PC abbia un'uscita audio attiva e riavvia. "
-                    "In alternativa usa «Audio di sistema (loopback)»." % detail
+                    "Nessun dispositivo audio DirectShow rilevato%s. L'installazione non "
+                    "risulta presente: premi Ricarica per riproporla." % detail
                 )
             return ("Nessun dispositivo audio DirectShow rilevato%s: serve "
                     "«virtual-audio-capturer» (screen-capture-recorder). Premi Ricarica per installarlo."
@@ -628,22 +634,25 @@ class App(tk.Tk):
                     self._download_ffmpeg()
                 return
             if self.cfg.get("scrcap_attempted"):
-                if not self._dshow_info_shown:
-                    self._dshow_info_shown = True
-                    reason = dshow_mod.last_list_error()
-                    messagebox.showinfo(
-                        "DirectShow — verifica",
-                        "L'installazione di screen-capture-recorder è già stata eseguita.\n\n"
-                        + ("ffmpeg risponde: %s\n\n" % reason if reason else "")
-                        + "Se «virtual-audio-capturer» non compare:\n"
-                        "• serve almeno un'uscita audio attiva sul PC (il filtro registra "
-                        "ciò che viene riprodotto);\n"
-                        "• riavvia il PC se l'installazione è appena avvenuta;\n"
-                        "• in alternativa usa «Audio di sistema (loopback)».\n\n"
-                        "I dettagli sono nel file di log dell'app.",
-                        parent=self,
-                    )
-                return
+                if dshow_mod.filter_dlls():
+                    if not self._dshow_info_shown:
+                        self._dshow_info_shown = True
+                        reason = dshow_mod.last_list_error()
+                        text = (
+                            "Il filtro «virtual-audio-capturer» è installato ma ffmpeg non "
+                            "lo rileva%s.\n\nRiprovare la registrazione del filtro a 32/64 "
+                            "bit (serve la conferma UAC)?" % (
+                                " (%s)" % reason if reason else ""
+                            )
+                        )
+                        if messagebox.askyesno(
+                            "DirectShow — registrazione", text, parent=self
+                        ):
+                            self._repair_dshow_registration()
+                    return
+                # DLL assenti: l'installazione non è presente, si può riproporla.
+                self.cfg["scrcap_attempted"] = False
+                config.save(self.cfg)
             size = dshow_mod.SCRCAP_SIZE / 1e6
             if not messagebox.askyesno(
                 "DirectShow — dispositivo mancante",
@@ -684,6 +693,21 @@ class App(tk.Tk):
             code = dshow_mod.run_installer(path)
             log.info("DLL audio_sniffer installate: %s", dshow_mod.filter_dlls())
             self.ui_q.put(("scrcap_done", code))
+        except Exception as exc:
+            self.ui_q.put(("scrcap_failed", str(exc)))
+
+    def _repair_dshow_registration(self):
+        if self._scrcap_downloading:
+            return
+        self._scrcap_downloading = True
+        self.status_var.set("registro il filtro DirectShow… conferma UAC")
+        self._insert(None, "Registro il filtro audio DirectShow (richiede UAC)…", "meta")
+        threading.Thread(target=self._repair_dshow_worker, daemon=True).start()
+
+    def _repair_dshow_worker(self):
+        try:
+            code = dshow_mod.register_filters()
+            self.ui_q.put(("scrcap_register_done", code))
         except Exception as exc:
             self.ui_q.put(("scrcap_failed", str(exc)))
 
@@ -2660,6 +2684,49 @@ class App(tk.Tk):
                     parent=self,
                 ):
                     self._restart_app()
+            elif code == 3:
+                self._scrcap_downloading = False
+                log.warning(
+                    "setup screen-capture-recorder terminato ma DLL non trovate in %s",
+                    dshow_mod.INSTALL_DIRS,
+                )
+                self.cfg["scrcap_attempted"] = True
+                config.save(self.cfg)
+                self._insert(
+                    None,
+                    "setup completato ma le DLL del filtro non sono state trovate.", "err"
+                )
+                self._refresh_devices(prompt=False)
+                messagebox.showwarning(
+                    "screen-capture-recorder",
+                    "Il setup è terminato, ma le DLL del filtro non sono state trovate "
+                    "in «Program Files» / «Program Files (x86)».\n\n"
+                    "Spesso è l'antivirus che blocca l'installazione: controlla, poi premi "
+                    "Ricarica per riprovare. In alternativa usa «Audio di sistema "
+                    "(loopback)».",
+                    parent=self,
+                )
+            elif code == 4:
+                self._scrcap_downloading = False
+                log.warning(
+                    "screen-capture-recorder installato ma regsvr32 ha fallito (codice 4)"
+                )
+                self.cfg["scrcap_attempted"] = True
+                config.save(self.cfg)
+                self._insert(
+                    None,
+                    "setup completato, ma la registrazione del filtro non è riuscita (codice 4).",
+                    "err",
+                )
+                self._refresh_devices(prompt=False)
+                messagebox.showwarning(
+                    "screen-capture-recorder",
+                    "Il setup è stato completato, ma la registrazione del filtro audio a "
+                    "32/64 bit non è riuscita (codice 4).\n\n"
+                    "Premi Ricarica per riprovare la registrazione; se persiste, riavvia "
+                    "il PC. In alternativa usa «Audio di sistema (loopback)».",
+                    parent=self,
+                )
             else:
                 self.status_var.set("Installazione screen-capture-recorder non riuscita")
                 self._insert(None, "installazione non riuscita (codice %s)" % code, "err")
@@ -2669,9 +2736,63 @@ class App(tk.Tk):
                     "Puoi riprovare da Ricarica." % code,
                     parent=self,
                 )
+        elif kind == "scrcap_register_done":
+            self._scrcap_downloading = False
+            code = msg[1]
+            self._refresh_devices(prompt=False)
+            found = any(
+                "virtual-audio-capturer" in d["name"].lower() for d in self.devices
+            )
+            reason = dshow_mod.last_list_error()
+            if found:
+                self.status_var.set("filtro DirectShow registrato")
+                self._insert(None, "Dispositivo «virtual-audio-capturer» rilevato.", "meta")
+                if messagebox.askyesno(
+                    "Riavvio",
+                    "Filtro registrato. Riavviare noScribe Live ora per usare "
+                    "«virtual-audio-capturer»?",
+                    parent=self,
+                ):
+                    self._restart_app()
+                return
+            self.cfg["scrcap_attempted"] = True
+            config.save(self.cfg)
+            if code == 3:
+                self._insert(None, "DLL del filtro non trovate: installazione assente.", "err")
+                messagebox.showwarning(
+                    "DirectShow",
+                    "Il filtro audio non risulta installato (DLL non trovate).\n\n"
+                    "Premi Ricarica per riproporre l'installazione di screen-capture-recorder.",
+                    parent=self,
+                )
+            elif code == 4:
+                self._insert(None, "registrazione regsvr32 non riuscita (codice 4).", "err")
+                messagebox.showwarning(
+                    "DirectShow",
+                    "La registrazione del filtro non è riuscita (codice 4).\n"
+                    "Riavvia il PC e riprova da Ricarica; se persiste, reinstalla il "
+                    "pacchetto.\n\nIn alternativa usa «Audio di sistema (loopback)».",
+                    parent=self,
+                )
+            else:
+                detail = ("\n\nffmpeg: %s" % reason) if reason else ""
+                self._insert(
+                    None,
+                    "filtro registrato ma non rilevato%s."
+                    % (": " + reason if reason else ""),
+                    "warn",
+                )
+                messagebox.showwarning(
+                    "DirectShow",
+                    "Il filtro è registrato ma ffmpeg non lo rileva.%s\n\n"
+                    "Verifica che Windows abbia un'uscita audio attiva, riavvia il PC e "
+                    "controlla che l'antivirus non abbia bloccato screen-capture-recorder; "
+                    "in alternativa usa «Audio di sistema (loopback)»." % detail,
+                    parent=self,
+                )
         elif kind == "scrcap_failed":
             self._scrcap_downloading = False
-            self.status_var.set("Download screen-capture-recorder fallito")
+            self.status_var.set("screen-capture-recorder: operazione non riuscita")
             self._insert(None, "screen-capture-recorder: %s" % msg[1], "err")
             log.error("screen-capture-recorder: %s", msg[1])
             messagebox.showerror(
