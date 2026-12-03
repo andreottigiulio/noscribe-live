@@ -164,6 +164,35 @@ https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
+**v1.0.21 (working tree)** — **avviso di lingua parlata ≠ lingua scelta**:
+- L'utente chiede un avviso del tipo «hai scelto italiano ma sto rilevando francese». Il
+  comportamento di `Lingua` **non cambia** (decisione presa per v1.0.20): si aggiunge solo la
+  segnalazione.
+- `Engine.detect_language(audio)` (nuovo, `app/engine.py`): invoca
+  `WhisperModel.detect_language` di faster-whisper 1.2.1, che **ignora** il token lingua forzato
+  in `transcribe()` e quindi riporta la lingua realmente parlata. Firma
+  `detect_language(audio, vad_filter=False, language_detection_segments=1, ...)` →
+  `(lingua, confidenza, per-segmento)`. Errore → `("", 0.0)` con `log.warning`, l'avviso non
+  deve mai bloccare la trascrizione. Verificato su `devtest/samples/jfk.wav` con modello small
+  CPU: `transcribe(x, language="it")[1] == "it"` (falso, è il token forzato) contro
+  `detect_language(x) == ("en", 0,94)`.
+- `App._check_spoken_language(eng, feed)` (`app/main.py`), chiamato in testa a
+  `_transcribe_feed`: con `Lingua` fissa accumula i blocchi finché non ha
+  `LANG_CHECK_SECONDS` = 6 s di audio, fa **una sola** rilevazione per sessione
+  (`self._lang_checked`, azzzerato in `__init__` e in `_start`) e, se la lingua differisce da
+  quella scelta con confidenza ≥ `LANG_CHECK_CONFIDENCE` = 0,6, emette
+  `("warn", "Attenzione: hai scelto italiano ma il parlato rilevato sembra francese, quindi il
+  modello sta traducendo. Usa Lingua = Auto per il testo originale.")` nel log. Con `Auto` non
+  viene fatto nulla (niente costo, niente falso allarme).
+- Etichette italiane in una frase italiana: `LANG_NAMES_IT` + `lang_label(code)` (fallback
+  sull'etichetta del menu, poi sul codice ISO — Whisper può restituire ~99 lingue).
+- Costo: la rilevazione su 6 s di audio richiede ~2,2 s su questo PC (small int8, CPU) e resta
+  **nel worker**, quindi una volta per sessione allunga la coda di ~2 s (nessuna perdita: i
+  chunk restano in coda). Non eseguita in trascrizione **File…**.
+- Test: sectione «avviso lingua» in `devtest/smoke_ui.py` con `FakeLangEngine` (soglia 6 s,
+  nessuna ripetizione, stessa lingua e bassa confidenza → nessun avviso, `Auto` → nessuna
+  chiamata, lingua non mappata → usa il codice/etichetta); `integration` OK.
+
 Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
 **nativo** + validazione su

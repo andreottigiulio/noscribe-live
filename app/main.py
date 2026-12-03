@@ -87,6 +87,30 @@ LANGUAGES = [
     ("中文", "zh"),
     ("日本語", "ja"),
 ]
+LANG_NAMES_IT = {
+    "it": "italiano",
+    "en": "inglese",
+    "de": "tedesco",
+    "fr": "francese",
+    "es": "spagnolo",
+    "pt": "portoghese",
+    "nl": "neerlandese",
+    "ru": "russo",
+    "zh": "cinese",
+    "ja": "giapponese",
+}
+# durata minima di parlato per un rilevamento lingua affidabile (una volta per sessione)
+LANG_CHECK_SECONDS = 6.0
+LANG_CHECK_CONFIDENCE = 0.6
+
+
+def lang_label(code):
+    """Etichetta da usare dentro una frase italiana."""
+    if code in LANG_NAMES_IT:
+        return LANG_NAMES_IT[code]
+    return next((label for label, c in LANGUAGES if c == code), code)
+
+
 JUNK_MARKERS = (
     "sottotitoli creati",
     "sottotitoli e revisione",
@@ -188,6 +212,8 @@ class App(tk.Tk):
         self._prev_capture = None
         self._repeat_run = 0
         self._repeat_warned = False
+        self._lang_checked = False
+        self._lang_buf = []
         self.backlog_s = 0.0
         self._backlog_lock = threading.Lock()
         self._lag_warned = False
@@ -1436,6 +1462,8 @@ class App(tk.Tk):
         self._prev_capture = None
         self._repeat_run = 0
         self._repeat_warned = False
+        self._lang_checked = False
+        self._lang_buf = []
         with self._backlog_lock:
             self.backlog_s = 0.0
         self._lag_warned = False
@@ -1628,6 +1656,7 @@ class App(tk.Tk):
         started = time.time()
         prompt = self.prompt_tail if duration >= PROMPT_MIN_DURATION else None
         diag.add("engine_chunks")
+        self._check_spoken_language(eng, feed)
         try:
             text, detected = eng.transcribe(
                 feed,
@@ -1663,6 +1692,35 @@ class App(tk.Tk):
              translated, max(0.0, end_ts - duration), float(end_ts))
         )
         return translator
+
+    def _check_spoken_language(self, eng, feed):
+        """Avvisa una volta per sessione se il parlato non e' nella lingua scelta.
+
+        Con Lingua fissata il valore finisce al decodificatore, quindi Whisper
+        traduce da solo quando il parlato e' un'altra lingua: per accorgersene
+        serve un rilevamento separato su un campione di audio reale.
+        """
+        cfg_lang = self.cfg.get("language")
+        if cfg_lang in (None, "", "auto") or self._lang_checked:
+            return
+        self._lang_buf.append(np.asarray(feed, dtype=np.float32))
+        needed = int(LANG_CHECK_SECONDS * 16000)
+        if sum(len(b) for b in self._lang_buf) < needed:
+            return
+        self._lang_checked = True
+        sample = np.concatenate(self._lang_buf)
+        self._lang_buf = []
+        detected, confidence = eng.detect_language(sample[-needed:])
+        log.info("lingua parlata rilevata: %s (conf %.2f), impostata %s",
+                 detected or "?", confidence, cfg_lang)
+        if not detected or detected == cfg_lang or confidence < LANG_CHECK_CONFIDENCE:
+            return
+        self.ui_q.put(
+            ("warn",
+             "Attenzione: hai scelto %s ma il parlato rilevato sembra %s, quindi il "
+             "modello sta traducendo. Usa Lingua = Auto per il testo originale."
+             % (lang_label(cfg_lang), lang_label(detected)))
+        )
 
     def _stop(self):
         if self.state != "running":

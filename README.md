@@ -109,6 +109,11 @@ build.cmd
    passaggio dell'app: non esiste un'opzione "trascrizione verbatim" con lingua fissa.
    Per il testo nella lingua originale usa `Auto`; se vuoi la lingua fissa per migliorare il
    riconoscimento, impostala sulla lingua che verrà davvero parlata.
+   Con una lingua fissa, dopo i primi ~6 s di audio l'app fa una verifica a parte e, se il
+   parlato è in un'altra lingua, scrive una riga di avviso tipo
+   *«Attenzione: hai scelto italiano ma il parlato rilevato sembra francese, quindi il modello
+   sta traducendo. Usa Lingua = Auto per il testo originale.»* L'avviso compare **una sola
+   volta per sessione** e costa un'analisi di ~2 s che allunga di altrettanto la coda.
 5. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
 6. **Avvia**. La trascrizione appare a **blocchi variabili**: il motore chiude il blocco
@@ -380,7 +385,8 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
 - *Il testo arriva nella lingua sbagliata / sembra già tradotto*: con **Lingua** fissa il
   modello produce testo in **quella** lingua, quindi con parlato diverso traduce da sé anche
   con **Traduzione = Nessuna**. Metti `Auto` per il testo originale, o imposta la lingua che
-  verrà davvero parlata.
+  verrà davvero parlata. L'app lo segnala da sola con una riga di avviso (una per sessione)
+  quando il parlato rilevato non è nella lingua scelta.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider
   (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
 - *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa

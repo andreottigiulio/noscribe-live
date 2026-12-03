@@ -580,6 +580,65 @@ print("ritardo rosso: style e testo OK")
 app.backlog_s = 0.0
 
 
+class FakeLangEngine:
+    def __init__(self, result):
+        self.result = result
+        self.calls = 0
+        self.samples = 0
+
+    def detect_language(self, audio):
+        self.calls += 1
+        self.samples += len(audio)
+        return self.result
+
+
+def lang_msgs(app_obj):
+    out = []
+    while not app_obj.ui_q.empty():
+        out.append(app_obj.ui_q.get())
+    return out
+
+
+def reset_lang(app_obj):
+    app_obj._lang_checked = False
+    app_obj._lang_buf = []
+
+
+app.cfg["language"] = "it"
+eng_fr = FakeLangEngine(("fr", 0.91))
+reset_lang(app)
+app._check_spoken_language(eng_fr, np.zeros(32000, dtype=np.float32))
+assert eng_fr.calls == 0 and lang_msgs(app) == []          # campione ancora corto
+app._check_spoken_language(eng_fr, np.zeros(80000, dtype=np.float32))
+warns = lang_msgs(app)
+assert eng_fr.calls == 1 and eng_fr.samples == 96000, (eng_fr.calls, eng_fr.samples)
+assert any(m[0] == "warn" and "italiano" in m[1] and "francese" in m[1] for m in warns), warns
+app._check_spoken_language(eng_fr, np.zeros(160000, dtype=np.float32))
+assert eng_fr.calls == 1 and lang_msgs(app) == []          # una sola volta per sessione
+print("avviso lingua:", [m[1] for m in warns])
+
+eng_same = FakeLangEngine(("it", 0.95))
+reset_lang(app)
+app._check_spoken_language(eng_same, np.zeros(160000, dtype=np.float32))
+assert eng_same.calls == 1 and lang_msgs(app) == []
+eng_low = FakeLangEngine(("ja", 0.31))
+reset_lang(app)
+app._check_spoken_language(eng_low, np.zeros(160000, dtype=np.float32))
+assert eng_low.calls == 1 and lang_msgs(app) == []         # confidenza troppo bassa
+app.cfg["language"] = "auto"
+eng_auto = FakeLangEngine(("en", 0.99))
+reset_lang(app)
+app._check_spoken_language(eng_auto, np.zeros(160000, dtype=np.float32))
+assert eng_auto.calls == 0 and lang_msgs(app) == []        # con Auto nessun rilevamento
+app.cfg["language"] = "it"
+eng_other = FakeLangEngine(("zh", 0.9))
+reset_lang(app)
+app._check_spoken_language(eng_other, np.zeros(160000, dtype=np.float32))
+assert any("cinese" in m[1] for m in lang_msgs(app)), "etichetta lingua non mappata"
+app.cfg["language"] = "auto"
+print("avviso lingua: OK")
+
+
 class FakeTray:
     def __init__(self, on_show, on_quit, title="noScribe Live"):
         self.on_show = on_show

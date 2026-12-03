@@ -229,6 +229,19 @@ class Engine:
         text = re.sub(r"\s+", " ", " ".join(parts)).strip()
         return text, (info.language or "en")
 
+    def detect_language(self, audio):
+        """Lingua realmente parlata, indipendente da quella forzata in transcribe().
+
+        Con la lingua fissata `info.language` vale quella scelta, quindi per
+        l'avviso di disallineamento serve una passata di rilevamento a parte.
+        """
+        try:
+            lang, confidence, _ = self.model.detect_language(audio)
+            return (lang or ""), float(confidence)
+        except Exception as exc:
+            log.warning("rilevamento lingua fallito: %s", exc)
+            return "", 0.0
+
     def transcribe_file(self, audio, language=None, prompt=None, vad_filter=True,
                         vad_threshold=0.5, total_duration=0.0, progress=None, stop=None):
         """Trascrivere un file intero restituendo segmenti (start, end, text)."""
