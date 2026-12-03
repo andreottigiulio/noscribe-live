@@ -34,15 +34,17 @@ Le chiavi API restano in `config.json` (o nella variabile `DEEPL_API_KEY`).
   fallisce mostra il motivo e riprova automaticamente all'avvio successivo.
 - **start.cmd** — avvia `noScribeLive.exe` se presente; altrimenti funziona come fallback
   batch (setup in console visibile, poi l'app). Utile per diagnostica.
-- **setup.cmd** — prima esecuzione manuale su un nuovo PC (stesse operazioni di sopra).
-  Opzioni: `-Model tiny|base|small|medium|large-v3|large-v3-turbo|auto` (default `auto`),
-  `-NoGpu` per escludere la GPU, `-TranslateLocal` per il modello di traduzione locale
-  (~640 MB, si può anche installare dalla UI), `-Ffmpeg` per ffmpeg portatile (~170 MB,
-  si può anche scaricare dalla UI col pulsante **Video…**). Con `-Plan` elenca soltanto
-  i download previsti (usato dal launcher), senza scaricare nulla.
-- **diagnostica.cmd** — mostra CPU/RAM/GPU, runtime VC++, dispositivi audio, modelli
-  scaricati, traduzione locale e ffmpeg; esegue il setup al primo avvio come start.cmd.
-- **start-debug.cmd** — avvia con console visibile (per diagnostica).
+- **setup.ps1** — è lo script che `noScribeLive.exe` esegue al primo avvio; puoi lanciarlo
+  a mano (tasto destro → *Esegui con PowerShell*) se sul PC mancano dipendenze o vuoi
+  opzioni diverse. Opzioni: `-Model tiny|base|small|medium|large-v3|large-v3-turbo|auto`
+  (default `auto`), `-NoGpu` per escludere la GPU, `-TranslateLocal` per il modello di
+  traduzione locale (~640 MB, si può anche installare dalla UI), `-Ffmpeg` per ffmpeg
+  portatile (~170 MB, si può anche scaricare dalla UI col pulsante **Video…**), `-Cuda`
+  per le librerie CUDA. Con `-Plan` elenca soltanto i download previsti (usato dal
+  launcher), senza scaricare nulla.
+- Diagnostica senza file di script: **Statistiche** (CPU/RAM/GPU e stato sessione) e
+  **Prestazioni** (carico di ogni modulo + forma d'onda) sono pannelli dell'app, e
+  `logs/app.log` raccoglie quello che è successo.
 
 ## Installazione rapida (release)
 
@@ -65,6 +67,8 @@ build.cmd
 
 `build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
 (`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
+
+Le novità di ogni versione, dalla 1.0.0 a oggi, sono in **[timeline.md](timeline.md)**.
 
 
 ## Uso
@@ -327,7 +331,7 @@ mentre si registra). L'icona offre:
 La scelta è salvata in `config.json` (`close_to_tray`); attivando l'opzione l'icona
 compare subito e alla chiusura la finestra principale viene nascosta (la finestra
 sovrapposta, se attiva, resta visibile). Richiede `pystray` (installato dal setup; su
-installazioni esistenti esegui `setup.cmd` per aggiornare le dipendenze).
+installazioni esistenti esegui `setup.ps1` per aggiornare le dipendenze).
 
 ## Esportazione con tempi e sottotitoli
 
@@ -364,7 +368,7 @@ far partire leggermente prima la prima frase (compensabile con un offset negativ
 Il pulsante **Video…** fa tutto dall'app, senza digitare comandi ffmpeg:
 
 1. se ffmpeg non c'è, propone di scaricare la versione portatile (~170 MB) in
-   `tools\ffmpeg` (oppure `setup.cmd -Ffmpeg`);
+   `tools\ffmpeg` (oppure `setup.ps1 -Ffmpeg`);
 2. chiede il video da sottotitolare e se **bruciare** i sottotitoli (ricodifica) o
    aggiungere una **traccia soft** (nessuna ricodifica, MP4/MKV);
 3. chiede l'eventuale sincronizzazione (stesso offset dell'export, memorizzato);
@@ -400,15 +404,15 @@ La traduzione avviene frase per frase, usando la **lingua rilevata** da Whisper.
 - **CPU**: usa i core **fisici** come thread di inferenza, in `int8` (veloce anche su CPU
   vecchie senza AVX; su CPU moderne CTranslate2 sfrutta AVX2/AVX512 automaticamente).
 - **Modello**: default automatico per macchina (vedi sopra), sovrascrivibile dall'interfaccia.
-- Setup su un PC con GPU: `setup.cmd` scarica `large-v3-turbo` (o `small` se la VRAM è
+- Setup su un PC con GPU: `setup.ps1` scarica `large-v3-turbo` (o `small` se la VRAM è
   <4 GB) e le librerie CUDA.
-  Per un altro modello: `setup.cmd -Model medium` (o `tiny`, `base`, `small`, `large-v3`, `auto`).
+  Per un altro modello: `setup.ps1 -Model medium` (o `tiny`, `base`, `small`, `large-v3`, `auto`).
 
 ## Portabilità
 
 L'intera cartella funziona su altri PC Windows 10/11 64-bit (anche senza AVX).
-Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvio) e
-`diagnostica.cmd` per verificare GPU/audio.
+Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvio),
+poi apri **Statistiche** e **Prestazioni** per verificare GPU, carico e audio.
 
 ## Build e clean
 
@@ -422,6 +426,11 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   (scarica da solo runtime e modelli se assenti).
 - **clean.cmd** — rimuove `__pycache__`, log, `config.json` e `dist\` (non tocca `tools\`).
 
+Nello zip di release finiscono solo ciò che serve sul PC di destinazione (`app`, `launcher`,
+`vendor`, `setup.ps1`, `start.cmd`, `README.md`, `timeline.md`, `noScribeLive.exe`).
+`setup.cmd`, `diagnostica.cmd`, `start-debug.cmd` e `handoff.md` restano nel repository per
+lo sviluppo e non sono più distribuiti.
+
 ## Risoluzione problemi
 
 - *Windows avvisa su noScribeLive.exe* (SmartScreen): l'exe non è firmato; scegli
@@ -431,7 +440,7 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
 - *Nessuna periferica di input*: attiva la virtual cable (VB-Audio CABLE / VoiceMeeter) e premi **Ricarica**,
   oppure passa a *Audio di sistema (loopback)*.
 - *Loopback senza uscite*: verifica che Windows abbia un dispositivo di riproduzione attivo
-  (`diagnostica.cmd` mostra le uscite rilevate).
+  (l'elenco in alto mostra le uscite rilevate; premi **Ricarica** dopo ogni modifica).
 - *DirectShow senza dispositivi o con parole perse*: premi **Ricarica** (o riseleziona la
   modalità): l'app propone il download e l'installazione del driver
   **screen-capture-recorder** (registra il filtro audio *virtual-audio-capturer*, è ciò che
@@ -449,7 +458,7 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   esposta da più driver Windows; l'app riprova da sola su WASAPI/MME. Se l'errore resta,
   scegli la voce **Windows WASAPI** nell'elenco, chiudi i programmi che usano il microfono
   in esclusiva e premi **Ricarica**.
-- *GPU non rilevata*: aggiorna il driver NVIDIA e lancia `setup.cmd` (oppure `setup.cmd -Cuda`).
+- *GPU non rilevata*: aggiorna il driver NVIDIA e riesegui `setup.ps1` (oppure `setup.ps1 -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
 - *Mancano pezzi di parlato*: attiva **Log audio** e guarda `logs/audio-<data>.txt` (o le
   righe `diag audio:` in `logs/app.log`). Se `catturati` cresce meno del tempo trascorso o
@@ -482,16 +491,16 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   (mixer di Windows) oppure attiva **Livella voce**, che porta il parlato al livello giusto da
   solo. Sotto ~−70 dBFS il VAD di Whisper scarta tutto e senza livellamento non esce testo.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider
-  (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
+  (oppure `setup.ps1 -TranslateLocal` per installazioni automatizzate).
 - *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa
-  `setup.cmd -Ffmpeg` o un ffmpeg già nel PATH.
-- *«Chiudi in tray» non disponibile*: manca la dipendenza `pystray`; esegui `setup.cmd` per
+  `setup.ps1 -Ffmpeg` o un ffmpeg già nel PATH.
+- *«Chiudi in tray» non disponibile*: manca la dipendenza `pystray`; esegui `setup.ps1` per
   aggiornare le dipendenze (la trascrizione continua a funzionare senza).
 - *Runtime VC++*: non serve installarlo, l'app usa copie portabili in `runtime\python` solo se
   il PC non ha già il runtime Microsoft (controllo automatico in `setup.ps1`).
 - *Download modelli fallito con "WinError 1314"*: Windows non consente i symlink della cache
   Hugging Face; l'app usa già un fallback a copia, se l'errore resta elimina `models\` e
-  rilancia `setup.cmd` (o abilita la Modalità sviluppatore di Windows).
+  rilancia `setup.ps1` (o abilita la Modalità sviluppatore di Windows).
 - *Download di Python/ffmpeg interrotto*: vengono scaricati con `wget` se presente, altrimenti
   con `curl.exe` di Windows, altrimenti con PowerShell; rilanciando il download riprende dal
   file parziale (wget/curl).

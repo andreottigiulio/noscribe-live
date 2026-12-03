@@ -3461,7 +3461,7 @@ class App(tk.Tk):
             messagebox.showwarning(
                 "Tray non disponibile",
                 "La chiusura nella tray richiede il pacchetto 'pystray'.\n"
-                "Esegui setup.cmd per aggiornare le dipendenze.",
+                "Riavvia il setup (tasto destro su setup.ps1, poi Esegui con PowerShell).",
                 parent=self,
             )
             return False

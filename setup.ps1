@@ -289,4 +289,4 @@ Write-Host ("  GPU: {0}" -f $(if ($gpuReady) { "librerie CUDA installate" } else
 Write-Host "  Modello: $Model"
 Write-Host ("  Traduzione locale: {0}" -f $(if ($TranslateLocal) { "NLLB scaricato" } else { "non scaricata (setup.ps1 -TranslateLocal)" }))
 Write-Host ("  ffmpeg portatile: {0}" -f $(if ($Ffmpeg) { "scaricato in tools\ffmpeg" } else { "non scaricato (setup.ps1 -Ffmpeg o pulsante Video…)" }))
-Write-Host "  Avvia con start.cmd; diagnostica con diagnostica.cmd"
+Write-Host "  Avvia con noScribeLive.exe (o start.cmd)"

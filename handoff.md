@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 18:40
+Ultimo aggiornamento: 2026-12-03 20:07
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -514,9 +514,10 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
 | `app/diag.py` | diagnostica hardware/audio/modelli/traduzione locale/ffmpeg |
-| `setup.ps1` / `setup.cmd` | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg); `-Plan` elenca i download, `-Gui` emette marker `@@COUNT/@@STEP/@@DONE/@@ERROR` per le barre del launcher (pipe pip/download su log separati per evitare il `NativeCommandError` di PowerShell 5.1 con `*>` e `ErrorActionPreference=Stop`) |
+| `setup.ps1` (+ `setup.cmd`, solo dev) | bootstrap: Python portatile, pip deps, VC++ (controllo sistema poi `vendor\vcredist`), CUDA se GPU, predownload modello (`-TranslateLocal` NLLB, `-Ffmpeg` ffmpeg); `-Plan` elenca i download, `-Gui` emette marker `@@COUNT/@@STEP/@@DONE/@@ERROR` per le barre del launcher (pipe pip/download su log separati per evitare il `NativeCommandError` di PowerShell 5.1 con `*>` e `ErrorActionPreference=Stop`) |
 | `build.ps1` / `build.cmd` / `clean.cmd` | packaging in `dist/` (sorgenti o `-Full`, `-Model` passthrough a setup); su clone pulito esegue setup da solo; compila `noScribeLive.exe` con `csc.exe` di .NET Framework (se presente), referenziando `System.Windows.Forms` e `System.Drawing` |
-| `start.cmd` / `start-debug.cmd` / `diagnostica.cmd` | launcher: `start.cmd` avvia `noScribeLive.exe` se presente, altrimenti (o se manca `runtime\`) esegue `setup.ps1` da solo |
+| `start.cmd` | launcher: avvia `noScribeLive.exe` se presente, altrimenti (o se manca `runtime\`) esegue `setup.ps1` da solo; resta nello zip perché è il fallback di `apply_update.cmd`. `start-debug.cmd` e `diagnostica.cmd` (console/dev) non sono distribuiti |
+| `timeline.md` | Novità per versione dalla v1.0.0 (date, asset e dimensioni di ogni release) — distribuito nello zip, linkato dal README |
 | `vendor/vcredist/` | 9 DLL VC++ 2015-2022 14.44.35211.0 (fallback portabile, ~1,4 MB) |
 | `.gitattributes` | CRLF per `.cmd`/`.ps1`, LF per `.py`/`.md` (clone uniforme su altri PC) |
 | `tools/ffmpeg/` | ffmpeg statico portatile (ignorato da git, scaricato su richiesta) |
@@ -861,9 +862,15 @@ resta com'è (log completo della sessione). A finestra già vuota mostra "Niente
   passato a setup (es. `build.cmd -Model tiny` per un test veloce). Compila anche
   `noScribeLive.exe` da `launcher\launcher.cs` con `csc.exe` (.NET Framework 4, presente
   su Windows 10/11); se manca, il build prosegue senza exe (solo `start.cmd`).
-- **Release**: zip leggero (`app`, `launcher`, `vendor`, script, README) allegato a una
-  GitHub Release; sul PC di destinazione doppio clic su `noScribeLive.exe` (o `start.cmd`)
-  che esegue il setup al primo avvio (Internet necessario solo la prima volta).
+- **Release**: zip leggero allegato a una GitHub Release con **solo** `app/`, `launcher/`,
+  `vendor/`, `setup.ps1`, `start.cmd`, `README.md`, `timeline.md` e `noScribeLive.exe`
+  compilato dal launcher. Gli script dev (`setup.cmd`, `start-debug.cmd`, `diagnostica.cmd`)
+  e `handoff.md` **non sono più distribuiti** (restano nel repo): sull'PC di destinazione
+  basta doppio clic su `noScribeLive.exe` (o `start.cmd`), che esegue `setup.ps1` al primo
+  avvio (Internet necessario solo la prima volta). I messaggi dell'app che citavano
+  `setup.cmd` rimandano a `setup.ps1` (tasto destro → Esegui con PowerShell) o ai pulsanti
+  della UI: `app/audio.py`, `app/translate.py`, `app/main.py` (tray), `app/diag.py`,
+  `setup.ps1` (riga finale), README.
   `clean.cmd`/`build.cmd` non includono `runtime`, `models`, `tools`.
 - **Launcher**: exe .NET (PE32, gira su x64) `winexe` senza console; se `runtime\python\pythonw.exe`
   manca (o esiste `.setup-failed`) esegue prima `setup.ps1 -Plan -Gui` nascosto per leggere i
@@ -1199,7 +1206,7 @@ l'installazione una sola volta, senza più riproporre il download a ogni Ricaric
 La v1.0.18 corregge il motivo mostrato (ignora l'input fittizio `dummy`), fa verificare
 all'app l'esito reale dell'installazione (DLL mancanti / regsvr32 fallito) e propone da
 Ricarica la sola registrazione quando le DLL ci sono ma il filtro non viene elencato.
-`APP_VERSION` in `app/update.py` è `1.0.18`.
+`APP_VERSION` in `app/update.py` è `1.0.21` (era `1.0.18` quando questo paragrafo è stato scritto).
 Release **v1.0.18**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18
 con asset `noscribe-live-20261203-0222.zip` (717 KB, 734.065 byte).
 Release **v1.0.17**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.17
@@ -1239,6 +1246,17 @@ con asset `noscribe-live-20261201-1904.zip` (641 KB, senza overlay/statistiche/t
 Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
 
 ## Cronologia modifiche
+
+- 2026-12-03 20:07: **distribuzione più pulita + `timeline.md`** (richiesta dell'utente,
+  guardando il contenuto di `D:
+oscribe-live-20261203-1539`): `build.ps1` non include più
+  `setup.cmd`, `start-debug.cmd`, `diagnostica.cmd` e `handoff.md` nello zip; restano
+  `setup.ps1` (lo esegue il launcher al primo avvio) e `start.cmd` (fallback dell'updater e
+  avvio senza exe). Messaggi UI/diag e README riscritti di conseguenza; nuova
+  `timeline.md` con le novità dalla v1.0.0 alla v1.0.21 (date, nome e byte di ogni asset,
+  letti dall'API releases di GitHub) linkata dal README. `APP_VERSION` → **1.0.21**
+  (release in corso). Test: `update_test`, `wave_test`, `perf_test`, `audio_fallback_test`,
+  `smoke_ui` OK.
 
 - 2026-12-03: **working tree (non rilasciato)** — **pannello Prestazioni opzionale** + **forma d'onda a 3 corsie**
   (`app/perf.py`, `app/meters.py`, `app/gpu.py`, checkbox **Prestazioni** / `perf_panel`, default

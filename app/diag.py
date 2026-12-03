@@ -27,9 +27,9 @@ def main():
         prof["cuda"], prof["vram_mb"], prof["physical_cores"], prof["ram_gb"]))
     print("  Traduzione locale (NLLB):",
           "presente" if translate_mod.local_model_ready()
-          else "assente (setup.cmd -TranslateLocal)")
+          else "assente (setup.ps1 -TranslateLocal)")
     print("  ffmpeg:",
-          ffmpeg_mod.ffmpeg_path() or "assente (pulsante Video… o setup.cmd -Ffmpeg)")
+          ffmpeg_mod.ffmpeg_path() or "assente (pulsante Video… o setup.ps1 -Ffmpeg)")
 
     print("  Dispositivi di input:")
     try:

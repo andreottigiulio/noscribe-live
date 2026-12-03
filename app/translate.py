@@ -177,13 +177,13 @@ class LocalTranslator:
             model_path = local_model_path()
         except Exception as exc:
             raise TranslationError(
-                "modello NLLB non scaricato: esegui setup.cmd -TranslateLocal"
+                "modello NLLB non scaricato: premi Scarica accanto a Traduzione"
             ) from exc
         try:
             import ctranslate2
             from transformers import AutoTokenizer
         except ImportError as exc:
-            raise TranslationError("librerie di traduzione locale mancanti: esegui setup.cmd") from exc
+            raise TranslationError("librerie di traduzione locale mancanti: riavvia il setup (tasto destro su setup.ps1, poi Esegui con PowerShell)") from exc
         try:
             import warnings
 

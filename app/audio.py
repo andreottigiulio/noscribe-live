@@ -344,7 +344,7 @@ class AudioSource:
         try:
             import soundcard as sc
         except ImportError as exc:
-            raise RuntimeError("Libreria 'soundcard' mancante: esegui setup.cmd") from exc
+            raise RuntimeError("Libreria 'soundcard' mancante: riavvia il setup (tasto destro su setup.ps1, poi Esegui con PowerShell)") from exc
 
         _ensure_com()
         try:

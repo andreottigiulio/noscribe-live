@@ -106,10 +106,12 @@ function Invoke-Build {
     }
     New-Item -ItemType Directory -Force $stage | Out-Null
 
+    # gli script dev (setup.cmd, start-debug.cmd, diagnostica.cmd) e handoff.md restano
+    # nel repo ma non nello zip: sull'PC di destinazione serve solo l'exe, start.cmd
+    # (fallback dell'updater) e setup.ps1 (bootstrap del primo avvio)
     $items = @(
         "app", "launcher", "vendor", "requirements.txt", "requirements-gpu.txt",
-        "setup.ps1", "setup.cmd", "start.cmd", "start-debug.cmd", "diagnostica.cmd",
-        "README.md", "handoff.md"
+        "setup.ps1", "start.cmd", "README.md", "timeline.md"
     )
     if ($Full) {
         $items += @("runtime", "models")

@@ -1,0 +1,241 @@
+# Timeline delle versioni
+
+Novità per versione, dalla prima release a quella corrente. Le release sono su
+<https://github.com/andreottigiulio/noscribe-live/releases>: ogni tag ha lo zip leggero
+(`app`, `launcher`, `vendor`, `setup.ps1`, `start.cmd`, `README.md` + `noScribeLive.exe`),
+che al primo avvio scarica da solo runtime Python portatile, dipendenze, runtime VC++ se
+serve e il modello Whisper adatto alla macchina.
+
+## Prima della 1.0.0 — la base (30/11–01/12)
+
+- Trascrizione **realtime locale**: motore faster-whisper/CTranslate2, interfaccia Tkinter,
+  runtime Python **portatile** in `runtime\` (nessuna installazione di sistema, niente PATH).
+- Sorgenti audio: microfono e **Audio di sistema (loopback)** via WASAPI.
+- Traduzione opzionale **DeepL** (REST v2) e **locale NLLB-200** su CPU o GPU con fallback
+  automatico; modello di traduzione installabile/rimovibile dalla UI.
+- Export con tempi **SRT / WebVTT / testo** (anche bilingue) con offset di sincronizzazione,
+  e pannello **Video…** per sottotitolare un file con ffmpeg portatile (burn-in o traccia soft).
+- Scelta modello **auto** con guardia RAM/VRAM (turbo su GPU), finestra **Diagnostica**,
+  `build.ps1`/`clean.cmd` con bootstrap automatico e VC++ installato solo se manca.
+
+## v1.0.0 — 2026-12-01
+
+`noscribe-live-20261201-1856.zip` (651.001 byte)
+
+- Prima release pubblica: zip **sorgenti self-bootstrap** — `start.cmd` scarica tutto alla
+  prima esecuzione, quindi il pacchetto resta leggero e funziona su qualunque PC Windows.
+
+## v1.0.1 — 2026-12-01
+
+`noscribe-live-20261201-1904.zip` (656.135 byte)
+
+- **noScribeLive.exe**: launcher C# (.NET Framework, compilato da `build.ps1`) incluso nello
+  zip; al primo avvio esegue il setup e apre l'app **senza console**.
+- README riscritto: requisiti, privacy, uso dell'exe, nota SmartScreen.
+
+## v1.0.2 — 2026-12-02
+
+`noscribe-live-20261202-0011.zip` (664.646 byte)
+
+- **Testo sovrapposto**: finestra topmost con il testo che scorre, opacità 30–100%
+  (menu destro o Ctrl+rotella), dimensione e posizione salvate in `config.json`.
+- **Statistiche**: finestra `app/stats.py` (psutil + `nvidia-smi`) aggiornata ogni 1 s con
+  CPU, RAM, GPU/VRAM, stato sessione, latenza e frasi scartate.
+- **Chiudi in tray** (`app/tray.py`, pystray + Pillow): la X nasconde la finestra e la
+  trascrizione continua.
+- Fix layout: barra di stato non più tagliata al 125% di DPI.
+
+## v1.0.3 — 2026-12-02
+
+`noscribe-live-20261202-0021.zip` (667.392 byte)
+
+- Download robusti con `app/download.py`: **wget** (resume + retry) → `curl.exe` → urllib,
+  con avanzamento; stessa catena in `setup.ps1` per il runtime Python.
+
+## v1.0.4 — 2026-12-02
+
+`noscribe-live-20261202-0048.zip` (668.848 byte)
+
+- **Issue #1 (avvio audio)**: inizializzazione COM prima di ogni chiamata a `soundcard`
+  (l'errore `0x800401f0` sul thread worker), ordine backend WASAPI→MME con esclusione
+  WDM-KS e ripiego sulla stessa periferica per nome quando PortAudio non apre il device.
+
+## v1.0.5 — 2026-12-02
+
+`noscribe-live-20261202-0107.zip` (670.313 byte)
+
+- **Pulisci** (pulsante + Ctrl+L): svuota testo, cue e contatori senza interrompere la
+  sessione; il file audio di sessione resta intatto.
+- **Issue #2 (download NLLB)**: `sys.stdout/stderr` ricostruiti quando mancano (pythonw),
+  barre di avanzamento HF disattivate, errore non più duplicato in UI.
+
+## v1.0.6 — 2026-12-02
+
+`noscribe-live-20261202-0201.zip` (671.743 byte)
+
+- **Download del modello Whisper al primo uso**: se il modello scelto non è presente viene
+  scaricato prima di avviare il motore, con avanzamento in MB nella barra di stato.
+
+## v1.0.7 — 2026-12-02
+
+`noscribe-live-20261202-1207.zip` (693.416 byte)
+
+- **Setup iniziale in GUI**: finestra di consenso con elenco componenti, dimensioni e
+  totale, due barre di avanzamento, Annulla e retry automatico (`noScribeLive.exe`).
+- Pannello **Modelli…**: stato/dimensione, Scarica, Usa, Rimuovi.
+- Nuove opzioni **Blocchi** (2–15 s), **Filtro voce** e **Soglia** VAD.
+- **Meno latenza, più niente scartato**: segmenter a blocchi brevi, coda audio senza limite
+  con indicatore `coda`/`ritardo` e avviso oltre 15 s, fallback GPU→CPU con modello consigliato.
+
+## v1.0.8 — 2026-12-02
+
+`noscribe-live-20261202-1501.zip` (698.271 byte)
+
+- **Avviso di nuova versione e aggiornamento in-app** (`app/update.py`): controllo
+  `releases/latest` in background, pulsante **Aggiorna a vX**, scaricamento e verifica
+  dell'archivio, `apply_update.cmd` che attende la chiusura, copia con robocopy **escludendo
+  i dati dell'utente** (`runtime`, `models`, `transcripts`, `logs`, `config.json`) e riavvio.
+
+## v1.0.9 — 2026-12-02
+
+`noscribe-live-20261202-1621.zip` (707.030 byte)
+
+- **File…**: trascrizione di un file video/audio (`app/media.py` con decode PyAV a 16 kHz
+  mono, stesso VAD del motore) con avanzamento, traduzione e uso pieno di export/Video.
+- **Audio di sessione**: ogni sessione salva `sessione-*.ogg` (Opus mono) citato nell'header.
+- **Blocchi guidati dalla pausa**: opzione **Pausa** (0,2–2,0 s) chiude il blocco, `Blocchi`
+  diventa il tetto rigido.
+- **Overlay senza bordo**: nessuna cornice né voce in taskbar/Alt-Tab, si sposta trascinando
+  il testo e si ridimensiona dai bordi.
+
+## v1.0.10 — 2026-12-02
+
+`noscribe-live-20261202-2235.zip` (707.763 byte)
+
+- **Issue #3 (aggiornamento in-app)**: gli argomenti (radice, cartella di staging, PID) non
+  venivano passati allo script e il riavvio falliva; ora `apply_update.cmd` riceve i percorsi
+  e esce con errore chiaro se mancano.
+
+## v1.0.11 — 2026-12-02
+
+`noscribe-live-20261202-2329.zip` (711.081 byte)
+
+- **Issue #4 (stuttering e ripetizioni)**: il segmenter non duplica più il blocco all'inizio
+  del parlato né rimette pre-roll già emesso; prompt di continuità tagliato a parola intera;
+  `collapse_repeats` elimina i loop di ≥3 parole.
+- **Trasparenza e salvataggi espliciti**: slider **Opacità testo** nella finestra principale;
+  caselle **Salva log testo** e **Salva audio OGG 128 kbps**, ora **spente di default**.
+- Riavvio dell'updater senza finestra console residua.
+
+## v1.0.12 — 2026-12-03
+
+`noscribe-live-20261203-0009.zip` (716.454 byte)
+
+- **Diagnostica dei campioni per stadio** (`app/audio_diag.py`): contatori di cattura,
+  segmenter, motore e OGG con identità dei totali; casella **Log audio** che scrive
+  `logs/audio-<data>.txt` e riepilogo `diag audio:` ogni 15 s; `persi_driver` per le
+  interruzioni WASAPI e gli stalli di cattura.
+
+## v1.0.13 — 2026-12-03
+
+`noscribe-live-20261203-0049.zip` (720.482 byte)
+
+- **Rilevamento dei blocchi ripetuti**: `capture_repeats` in cattura e `feed_repeats`
+  all'ingresso del motore, campo `ripetuti` nella diagnostica e avviso in UI dopo 5 blocchi
+  identici (il sintomo del driver che si inceppa).
+
+## v1.0.14 — 2026-12-03
+
+`noscribe-live-20261203-0057.zip` (719.326 byte)
+
+- **Priorità alla cattura**: il motore usa `core fisici − 1`, i thread di cattura passano a
+  priorità HIGHEST e `OMP_WAIT_POLICY=PASSIVE` evita che OpenMP tenga i core occupati.
+
+## v1.0.15 — 2026-12-03
+
+`noscribe-live-20261203-0134.zip` (724.942 byte)
+
+- **Fine delle parole perse dopo 30–60 s**: ring WASAPI da 1 s invece di 100 ms (i blocchi
+  consegnati restano da 100 ms).
+- Nuova sorgente **Audio di sistema (DirectShow)** (`app/dshow.py`): elenco dispositivi e
+  cattura via ffmpeg con buffer da 64 MB, download di ffmpeg proposto all'avvio.
+
+## v1.0.16 — 2026-12-03
+
+`noscribe-live-20261203-0146.zip` (728.557 byte)
+
+- L'avviso DirectShow passa da grigio ad **ambra con il motivo**; al cambio sorgente l'app
+  propone il download e l'**installazione guidata di screen-capture-recorder** (URL pinnato,
+  SHA-256 verificato, UAC, un solo riavvio). Nessun download senza conferma.
+
+## v1.0.17 — 2026-12-03
+
+`noscribe-live-20261203-0158.zip` (731.291 byte)
+
+- Il setup del driver re-registra `audio_sniffer.dll` anche a **64 bit** (prima solo 32: il
+  ffmpeg a 64 bit non vedeva `virtual-audio-capturer`).
+- Il motivo dell'elenco vuoto resta visibile nell'hint e i prompt di installazione non si
+  ripresentano a ogni **Ricarica**.
+
+## v1.0.18 — 2026-12-03
+
+`noscribe-live-20261203-0222.zip` (734.065 byte)
+
+- L'esito dell'installazione è **verificabile**: lo script elevato esce `3` se le DLL non
+  sono in Program Files (tipico blocco dell'antivirus) e `4` se `regsvr32` fallisce, e l'app
+  mostra messaggi diversi.
+- **Ricarica** propone la sola ri-registrazione dei filtri quando le DLL ci sono ma il
+  dispositivo non è elencato; corretto il motivo mostrato (`error opening input file dummy`).
+
+## v1.0.19 — 2026-12-03
+
+`noscribe-live-20261203-1346.zip` (745.072 byte)
+
+- **Loopback WASAPI nativo** in ctypes puro (`app/wasapi.py`): nessun anello in user-space,
+  buffer kernel da 3 s, mix float32 a 16 kHz, gestione di `SILENT`/`DATA_DISCONTINUITY` e
+  sintesi di zero quando il driver tace. `soundcard` resta come fallback.
+- Catena sorgenti: **nativo → soundcard → microfono PortAudio → DirectShow**, con l'elenco
+  dispositivi ffmpeg nel formato "piatto" dei ffmpeg 7.x e i nomi senza virgolette.
+- Fix di thread trovati sotto carico: `SetThreadPriority` che falliva in silenzio, blocchi
+  emessi solo a coda vuota (quindi fermi sotto stress) e clock del loopback stirato.
+- Validato con audio reale su macchina con scheda audio (0 discontinuità, restart pulito).
+
+## v1.0.20 — 2026-12-03
+
+`noscribe-live-20261203-1539.zip` (750.415 byte)
+
+- **Isola voce** (`app/voice_isolator.py`): separazione sorgenti **MDX-Net**
+  (`UVR-MDX-NET-Voc_FT` su onnxruntime) con l'algoritmo `demix` di UVR ricalcato esattamente
+  in numpy (finestre da 261120 campioni, sovrapposizione media, compensazione 1.021), in
+  streaming e con flush della coda all'arresto. Al motore e all'OGG arriva **solo la voce**.
+  Misurato su CPU (i7-5820K): RTF ≈ **0,62x**, musica −**60,6 dB**, correlazione voce **0,997**.
+- Rimosso il vecchio **Filtro voce** (casella + slider **Soglia**): il VAD scarta la musica
+  *da sola*, non quella sovrapposta alla voce. Resta il VAD interno di faster-whisper.
+- Modello ~64 MB scaricato **solo se spunti la casella**, con verifica SHA-256 e percentuale
+  in barra di stato; se manca, la sessione parte comunque senza isolamento con un avviso.
+- Documentato il comportamento di Whisper: la voce del menu **Lingua** è la lingua di
+  *decodifica*, quindi con lingua fissa il modello può tradurre da sé (scelta: invariato).
+
+## v1.0.21 — 2026-12-03
+
+- **Avviso di lingua parlata**: se scegli un `Lingua` fissa e il parlato è un'altra lingua,
+  l'app lo dice una volta per sessione (`Engine.detect_language`, confidenza ≥ 0,6, sui primi
+  6 s). Il comportamento di `Lingua` non cambia.
+- **Livella voce** (`app/volume_level.py`): compressore/limiter a frame da 20 ms in cascata
+  dopo Isola voce (target −20 dBFS, tetto 0,95, gain 0,25–12x), spento di default. Serve
+  perché sotto ≈ −73 dBFS la trascrizione esce vuota.
+- **Pannello Prestazioni** opzionale (default spento): indicatori a segmenti LED per CPU,
+  CPU app, RAM app, RAM, GPU e VRAM più il carico dei 7 moduli della filiera (cattura,
+  segmenter, isola, livella, motore, traduttore, ogg) in `s/s` e `x rt` (`app/perf.py`,
+  `app/meters.py`, `app/gpu.py`). GPU senza nuove dipendenze: NVML → contatori Windows
+  per-PID → `nvidia-smi`, e `n/d` quando non c'è nulla da leggere (nessuno zero inventato).
+- **Forma d'onda** nel pannello (`app/waveview.py`): tre corsie — Ingresso, Isola voce,
+  Al motore — su asse a tempo reale (destra = adesso), con rms/picco e tacche di clipping.
+- L'avviso **«stesso buffer a loop»** distingue ora il silenzio reale da un driver
+  inceppato: con l'uscita di Windows muta non parla più di guasto (`SILENT_RMS`,
+  contatori `silenziosi` nella diagnostica).
+- **Pulizia della distribuzione**: lo zip contiene solo ciò che serve sul PC di destinazione
+  (`app`, `launcher`, `vendor`, `setup.ps1`, `start.cmd`, `README.md`, `noScribeLive.exe`);
+  `setup.cmd`, `diagnostica.cmd`, `start-debug.cmd` e `handoff.md` restano nel repository
+  per lo sviluppo. I messaggi che citavano `setup.cmd` ora rimandano a `setup.ps1` o ai
+  pulsanti della UI.
