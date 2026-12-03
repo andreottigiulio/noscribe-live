@@ -61,7 +61,9 @@ Release **v1.0.14** pubblicata su GitHub (`noscribe-live-20261203-0057.zip`, 702
 più priorità alla cattura audio — motore con un core riservato su CPU, thread di cattura
 (callback PortAudio e loop del loopback) a priorità HIGHEST, `OMP_WAIT_POLICY=PASSIVE`;
 nessun effetto su GPU.
-**v1.0.15 pronta (non pubblicata)** — fix dello stallo + alternativa DirectShow:
+**v1.0.15** pubblicata su GitHub (`noscribe-live-20261203-0134.zip`, 724.942 byte,
+https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.15) — fix dello stallo
+parole + alternativa DirectShow:
 l'utente segnala che dopo 30–60 s mancano parole/parti di parole (salti non silenziosi,
 fedeli nell'OGG). Causa probabile: il ring WASAPI di `soundcard` era grande **100 ms**
 (uguale al blocksize) e andava in overflow quando il thread Python si fermava, con
@@ -74,7 +76,7 @@ dispositivi con `ffmpeg -list_devices true -f dshow -i dummy` (sezione audio), c
 scaricato su richiesta come per l'export. `source_mode=dshow`, `dshow_device` in
 `config.json`; test `devtest/dshow_test.py` (parse, guess, cattura con processo simulato,
 errore di avvio, stop idempotente) e integrazione con ffmpeg reale OK, audio fallback,
-smoke UI e integration OK. Da decidere la release.
+smoke UI e integration OK.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -597,7 +599,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - **Mancano parti di parlato dopo 30–60 s (segnalazione post-v1.0.14)**: parole e parti di
   parole assenti, salti istantanei senza silenzio, OGG fedele all'audio ricevuto. Causa
   identificata: ring WASAPI di `soundcard` da 100 ms in overflow quando il thread Python si
-  ferma (`data discontinuity`). Nella v1.0.15 (non pubblicata) il ring passa a **1 s** e la
+  ferma (`data discontinuity`). Nella v1.0.15 il ring passa a **1 s** e la
   UI offre la sorgente **DirectShow** come alternativa con buffer ffmpeg. La conferma deve
   arrivare da una sessione dell'utente con **Log audio** attivo: `persi_driver` e `buchi`
   devono restare a zero (o quasi) e `catturati` seguire il tempo trascorso. I "salti"
@@ -678,7 +680,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- **Verifica v1.0.15 con l'utente** (ring 1 s + DirectShow): pubblicare la release e far
+- **Verifica v1.0.15 con l'utente** (ring 1 s + DirectShow, release pubblicata): far
   provare due sessioni della stessa sorgente (loopback, poi DirectShow) con **Log audio**
   attivo. Confrontare `logs/audio-<data>.txt`: `persi_driver`/`buchi` devono restare a zero
   e `catturati` seguire il tempo; se con DirectShow restano salti, il problema è a valle
@@ -716,7 +718,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `600572e` (release v1.0.14: priorità alla cattura, `APP_VERSION` = 1.0.14; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `6a30081` (release v1.0.15: sorgente DirectShow ffmpeg e ring WASAPI da 1 s, `APP_VERSION` = 1.0.15; `600572e` release v1.0.14: priorità alla cattura; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8. `File…`, OGG di sessione, blocchi a pausa e overlay senza bordo sono nella
@@ -730,7 +732,11 @@ delle interruzioni WASAPI) per individuare dove si perdono pezzi di parlato.
 La v1.0.13 aggiunge il rilevamento dei blocchi ripetuti (`ripetuti` in cattura e al
 motore) e l'avviso UI dopo 5 blocchi identici, per il loop di 100 ms della issue #4.
 La v1.0.14 dà più priorità alla cattura: motore CPU con un core riservato, thread di
-cattura ad alta priorità, OpenMP in attesa passiva. `APP_VERSION` in `app/update.py` è `1.0.14`.
+cattura ad alta priorità, OpenMP in attesa passiva.
+La v1.0.15 corregge le parole perse dopo 30–60 s (ring WASAPI da 1 s) e aggiunge la
+sorgente **Audio di sistema (DirectShow)** via ffmpeg. `APP_VERSION` in `app/update.py` è `1.0.15`.
+Release **v1.0.15**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.15
+con asset `noscribe-live-20261203-0134.zip` (708 KB, 724.942 byte).
 Release **v1.0.14**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.14
 con asset `noscribe-live-20261203-0057.zip` (702 KB).
 Release **v1.0.13**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.13
@@ -768,7 +774,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.
 - 2026-12-03: pubblicata release **v1.0.13** (`noscribe-live-20261203-0049.zip`, 704 KB): rilevamento dei blocchi identici consecutivi in cattura (`capture_repeats`) e all'ingresso del motore (`feed_repeats`), campo `ripetuti` nella diagnostica e avviso UI dopo 5 blocchi uguali; analisi della issue #4: gli OGG da microfono sono un blocco da 100 ms ripetuto (corr 0,95) e quasi silenzioso, la sessione loopback è pulita; test smoke/segmenter/fallback OK; `APP_VERSION` = 1.0.13.
 - 2026-12-03: pubblicata release **v1.0.14** (`noscribe-live-20261203-0057.zip`, 702 KB): più priorità alla cattura audio — `Engine` usa `core fisici − 1` su CPU, i thread di cattura (callback PortAudio del device e thread del loopback soundcard) passano a priorità HIGHEST, `config.py` imposta `OMP_WAIT_POLICY=PASSIVE`; smoke UI, segmenter e audio fallback OK; `APP_VERSION` = 1.0.14.
-- 2026-12-03 (v1.0.15, **non pubblicata**): loopback `soundcard` con ring WASAPI da 1 s invece di 100 ms (il ring da 100 ms andava in overflow quando il thread Python si fermava, con `data discontinuity` e parole mancanti dopo 30–60 s); blocchi consegnati restano da 100 ms. Nuova sorgente **Audio di sistema (DirectShow)** (`app/dshow.py`, terza voce in `SOURCE_MODES`): elenco dispositivi via ffmpeg (`-list_devices true -f dshow`), cattura `-f dshow -ac 1 -ar 16000 -f s16le` con `rtbufsize` 64 MB letta a blocchi da 100 ms, download di ffmpeg proposto all'avvio, `dshow_device` in `config.json`, hint per ffmpeg/driver mancanti, errori di avvio/cattura riportati con la coda di stderr; README aggiornato; `APP_VERSION` = 1.0.15; nuovi test `devtest/dshow_test.py`, smoke UI esteso alla modalità DirectShow, audio fallback e smoke OK.
+- 2026-12-03: pubblicata release **v1.0.15** (`noscribe-live-20261203-0134.zip`, 708 KB / 724.942 byte, commit `6a30081`): loopback `soundcard` con ring WASAPI da 1 s invece di 100 ms (il ring da 100 ms andava in overflow quando il thread Python si fermava, con `data discontinuity` e parole mancanti dopo 30–60 s); blocchi consegnati restano da 100 ms. Nuova sorgente **Audio di sistema (DirectShow)** (`app/dshow.py`, terza voce in `SOURCE_MODES`): elenco dispositivi via ffmpeg (`-list_devices true -f dshow`), cattura `-f dshow -ac 1 -ar 16000 -f s16le` con `rtbufsize` 64 MB letta a blocchi da 100 ms, download di ffmpeg proposto all'avvio, `dshow_device` in `config.json`, hint per ffmpeg/driver mancanti, errori di avvio/cattura riportati con la coda di stderr; README aggiornato; `APP_VERSION` = 1.0.15; nuovi test `devtest/dshow_test.py`, smoke UI esteso alla modalità DirectShow, audio fallback e smoke OK.
 - 2026-12-02: **issue #4 (stuttering/ripetizioni)**: `streaming.Segmenter` non duplica più il blocco che rileva l'inizio del parlato (`cur = list(pending)`) e non riporta audio già emesso nel chunk successivo (niente pre-roll sovrapposto, 12→0 blocchi duplicati sulla sessione dell'issue); prompt di continuità a 120 caratteri tagliati a parola intera e non usato sotto 1 s; `collapse_repeats` elimina i loop di ≥3 parole in `_clean_text`; regressione in `segmenter_test.py`.
 - 2026-12-02: **trasparenza e salvataggi opzionali**: slider **Opacità testo** 30–100% nella finestra principale (sincronizzato con Ctrl+rotella e menu overlay, salvataggio debounce 300 ms), caselle **Salva log testo** e **Salva audio OGG 128 kbps** (`save_session_text`/`save_session_audio`, **default false**: il salvataggio è una scelta esplicita), `OggRecorder` a 128 kbps; smoke UI esteso e README aggiornato.
 - 2026-12-02: **updater senza console residua**: il riavvio senza `noScribeLive.exe` usa `start "" /D "%ROOT%" cmd /c start.cmd` (START su un .cmd lasciava il prompt aperto); test `update_test.py` aggiornato.
