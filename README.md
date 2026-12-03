@@ -138,12 +138,14 @@ build.cmd
    `logs/audio-<data>.txt` una riga al secondo con i **campioni catturati** dalla sorgente,
    gli stalli della cattura (`buchi`), le perdite segnalate dal driver WASAPI
    (`persi_driver`), i blocchi **identici consecutivi** consegnati dal dispositivo
-   (`ripetuti`, con i campioni coinvolti), i campioni scartati dal segmentatore (pre-roll,
+   (`ripetuti`), i blocchi ripetuti **ma silenziosi** (`silenziosi` — è l'uscita di Windows
+   quando non c'è nulla in riproduzione, non un guasto), i campioni scartati dal segmentatore (pre-roll,
    coda di silenzio, blocchi troppo corti), quelli arrivati al motore (`motore`) e gli
    **audio file**, cioè i secondi scritti nel `.ogg` della sessione: sono due conteggi
    diversi — `motore` è l'audio passato alla trascrizione, `audio file` quello salvato su
    disco (è `0` con **Salva audio** spento). Se `ripetuti` cresce, il dispositivo sta
-   consegnando a loop lo stesso buffer e anche il testo si ripeterà. Lo
+   consegnando a loop lo stesso buffer **con audio dentro** e anche il testo si ripeterà; se
+   crescono invece i `silenziosi` l'ingresso è muto e basta. Lo
    stesso riepilogo compare ogni 15 s in
    `logs/app.log` (righe `diag audio:`), così si vede subito se l'audio si perde nella
    cattura o nella trascrizione.
@@ -454,9 +456,10 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   `persi_driver`/`buchi` aumentano, l'audio si perde nella cattura (loopback o driver);
   i campioni in `pre`/`coda` sono silenzio scartato dal segmentatore.
 - *Il testo si ripete sempre uguale / l'audio salvato suona a loop*: se in **Log audio**
-  `ripetuti` cresce, il dispositivo consegna sempre lo stesso blocco (spesso un cavo
-  virtuale o un microfono in stallo): scegli un altro ingresso, premi **Ricarica** e
-  riavvia la sessione. Se `ripetuti` resta a zero ma il motore ripete (`ripetuti`
+  `ripetuti` cresce, il dispositivo consegna sempre lo stesso blocco **con audio** (spesso un
+  cavo virtuale o un microfono in stallo): scegli un altro ingresso, premi **Ricarica** e
+  riavvia la sessione. Se l'ingresso è ripetuto ma muto, nel log compare `silenziosi` e
+  l'app scrive «Nessun audio in riproduzione»: non è un guasto, è che non c'è nulla in play. Se `ripetuti` resta a zero ma il motore ripete (`ripetuti`
   accanto a `motore`), il problema è a valle della cattura e va segnalato con il log.
 - *La trascrizione arriva in ritardo o a blocchi lunghi*: la barra di stato mostra `coda` e
   `ritardo ~Ns` quando il modello non tiene il tempo reale; passa a `small` su CPU (o alla GPU)

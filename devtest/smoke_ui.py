@@ -378,9 +378,42 @@ app._on_audio(blk.copy())
 snap = rep_diag.snapshot()
 assert snap["capture_blocks"] == 2 and snap["capture_repeats"] == 1, snap
 assert snap["capture_repeat_samples"] == 1600, snap
+# stesso buffer ripetuto, ma e' silenzio: non e' un inceppamento del driver
+app._repeat_run = 0
+app._repeat_warned = False
+app._silent_noted = False
+sil = np.zeros(1600, dtype=np.float32)
+for _ in range(6):
+    app._on_audio(sil.copy())
+snap = rep_diag.snapshot()
+assert snap["capture_repeats"] == 1, snap              # nessun nuovo "ripetuti"
+assert snap["capture_silent_repeats"] == 5, snap
+assert snap["capture_silent_repeat_samples"] == 1600 * 5, snap
+assert app._repeat_warned is False and app._silent_noted is True
+msgs = []
+while not app.ui_q.empty():
+    msgs.append(app.ui_q.get())
+assert any(m[0] == "audio_info" and "Nessun audio in riproduzione" in m[1]
+           for m in msgs), msgs
+assert not any(m[0] == "warn" and "stesso buffer" in m[1] for m in msgs), msgs
+# e dopo il silenzio, un buffer ripetuto CON audio avvisa ancora
+app._repeat_run = 0
+app._silent_noted = False
+for _ in range(6):
+    app._on_audio(blk.copy())
+snap = rep_diag.snapshot()
+assert snap["capture_repeats"] == 6 and snap["capture_silent_repeats"] == 5, snap
+assert app._repeat_warned is True
+msgs = []
+while not app.ui_q.empty():
+    msgs.append(app.ui_q.get())
+assert any(m[0] == "warn" and "stesso buffer con audio" in m[1] for m in msgs), msgs
 app.audio_diag, app.segmenter = saved_diag, saved_seg
 app._prev_capture = None
-print("rilevamento blocchi ripetuti: OK")
+app._repeat_run = 0
+app._repeat_warned = False
+app._silent_noted = False
+print("rilevamento blocchi ripetuti: OK (audio vs silenzio)")
 app.cfg["save_audio_diag"] = True
 app._begin_audio_diag("smoke")
 app.audio_diag.add("capture_samples", 16000)

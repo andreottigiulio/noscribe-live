@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 18:10
+Ultimo aggiornamento: 2026-12-03 18:40
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -301,6 +301,26 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
     `smoke_ui` (corsie create, `—` finché non c'è audio, `rms` dopo un `add`, smontate alla
     chiusura). `perf_live.py` rigenera `devtest/perf_panel.png` con le tre corsie.
   - README: terzo gruppo **Forma d'onda · ultimi 8 secondi** nella sezione *Pannello prestazioni*.
+
+- **Avviso «buffer a loop» ≠ silenzio** (segnalazione dell'utente: «l'avvertimento che c'è un
+  buffer a loop non distingue tra un buffer a loop e il silenzio di quando non ho ancora messo
+  niente in play»). Il rilevamento era solo `np.array_equal(prev, block)`: con l'uscita di Windows
+  muta il loopback riconsegna lo stesso buffer di zeri → avviso da cavo guasto su una cosa normale.
+  - `_on_audio` ora classifica il blocco ripetuto con `self.level < SILENT_RMS` (**1e-4 ≈ −80 dBFS**,
+    costante in `app/main.py`): sotto quella soglia è silenzio digitale.
+  - Contatori separati in `app/audio_diag.py` (`capture_silent_repeats`,
+    `capture_silent_repeat_samples` in `FIELDS`): i `ripetuti` del log crescono **solo** con audio
+    dentro il buffer; la riga e il riepilogo stampano anche `silenziosi %d (%.1fs)`. Legenda del
+    file `logs/audio-*.txt` aggiornata (ripetuti = driver inceppato, silenziosi = nulla in play).
+  - Due avvisi indipendenti, ciascuno una volta per sessione: `("audio_info", "Nessun audio in
+    riproduzione…")` su riga **meta** + `log.info` con i dBFS misurati, e il vecchio
+    `("warn", …)` riscritto in «…lo stesso buffer **con audio**…» + `log.warning`. Flag separati
+    (`_silent_noted` e `_repeat_warned`, azzerati in `__init__` e in `_start`): prima un avvio a
+    sorgente muta avrebbe **consumato** `_repeat_warned` e zittito il vero inceppamento successivo.
+  - Nuovo canale `audio_info` in `_pump_ui` (riga «meta» + barra di stato, nessun popup).
+  - Test: sezione «rilevamento blocchi ripetuti» in `smoke_ui.py` — 6 blocchi di zeri →
+    `capture_repeats` invariato, `capture_silent_repeats=5`, solo messaggio info, nessun warn;
+    poi 6 blocchi identici **con** audio → `capture_repeats=6` e warn regolare.
 
 - **Livelli di rimozione musica: misurati, non aggiunti** (domanda: «si possono mettere diversi
   livelli?» + file reale `GRISELDA - DR BIRDS.mp3`). Judge = `UVR-MDX-NET-Inst_HQ_4` (nota: il suo
@@ -1235,6 +1255,9 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   codice). README: sezione **Pannello prestazioni** e paragrafo *Log audio* riscritto.
   Nel pannello anche il viewport della forma d'onda (`app/waveview.py` + `devtest/wave_test.py`):
   Ingresso / Isola voce / Al motore, asse a tempo reale, ~16 µs per blocco solo a pannello aperto.
+  L'avviso «stesso buffer» distingue ora il silenzio reale da un driver inceppato
+  (`SILENT_RMS`, contatori `capture_silent_*`, messaggio info separato): con l'uscita di
+  Windows muta non parla più di guasto.
 - 2026-12-02: **diagnostica campioni** (dopo la v1.0.11, non pubblicata): nuovo `app/audio_diag.py` (contatori per stadio + riga/riepilogo), `_on_audio` conta i campioni catturati e stima gli stalli >0,5 s, `audio.py` intercetta i `data discontinuity` di soundcard, `Segmenter` conta pre-roll/coda/blocchi corti, il worker conta VAD in/out, chunk vuoti e campioni OGG; casella **Log audio** (`save_audio_diag`, default off) → `logs/audio-<data>.txt`, riepilogo ogni 15 s in `logs/app.log`; `chunk … vad -Xs` nel log; test segmenter/smoke aggiornati.
 - 2026-12-02: pubblicata release **v1.0.11** (`noscribe-live-20261202-2329.zip`, 694 KB, commit `056e180`): fix issue #4, slider Opacità testo, log/OGG di sessione opzionali (default off), updater senza console residua; `APP_VERSION` = 1.0.11.
 - 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.

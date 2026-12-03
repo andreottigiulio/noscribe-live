@@ -127,6 +127,11 @@ JUNK_MARKERS = (
 )
 PROMPT_CHARS = 120
 PROMPT_MIN_DURATION = 1.0
+# un blocco ripetuto sotto questa soglia e' silenzio digitale, non il driver
+# inceppato: quando l'uscita di Windows non ha nulla in play il loopback
+# riconsegna lo stesso buffer di zeri, che a guardare solo l'uguaglianza
+# sembra un cavo guasto
+SILENT_RMS = 1e-4          # circa -80 dBFS
 
 
 def collapse_repeats(text, max_span=8):
@@ -219,6 +224,7 @@ class App(tk.Tk):
         self._prev_capture = None
         self._repeat_run = 0
         self._repeat_warned = False
+        self._silent_noted = False
         self._lang_checked = False
         self._lang_buf = []
         self.backlog_s = 0.0
@@ -1493,6 +1499,7 @@ class App(tk.Tk):
         self._prev_capture = None
         self._repeat_run = 0
         self._repeat_warned = False
+        self._silent_noted = False
         self._lang_checked = False
         self._lang_buf = []
         with self._backlog_lock:
@@ -1579,6 +1586,9 @@ class App(tk.Tk):
                 fh.write("catturati = campioni ricevuti dalla sorgente; buchi = stalli > 0.5 s "
                          "stimati sull'orologio; persi_driver = data discontinuity WASAPI "
                          "o overflow dell'ingresso (non usato da DirectShow); "
+                         "ripetuti = blocchi identici consecutivi CON audio, cioe' il "
+                         "driver che si inceppa; silenziosi = blocchi identici ma muti, "
+                         "cioe' nessun audio in riproduzione (normale); "
                          "pre/coda/corti = campioni scartati dal segmenter; "
                          "audio file = secondi scritti nel .ogg della sessione "
                          "(0 se Salva audio e' spento)\n")
@@ -1844,11 +1854,32 @@ class App(tk.Tk):
             diag.add("capture_samples", n)
             prev = self._prev_capture
             if prev is not None and len(prev) == n and np.array_equal(prev, block):
-                diag.add("capture_repeats")
-                diag.add("capture_repeat_samples", n)
+                # un buffer che si ripete puo' essere il driver inceppato oppure il
+                # silenzio di quando non c'e' nulla in play: li distingue il livello,
+                # non l'uguaglianza dei campioni
+                silent = self.level < SILENT_RMS
+                if silent:
+                    diag.add("capture_silent_repeats")
+                    diag.add("capture_silent_repeat_samples", n)
+                else:
+                    diag.add("capture_repeats")
+                    diag.add("capture_repeat_samples", n)
                 self._repeat_run += 1
-                if self._repeat_run >= 5 and not self._repeat_warned:
-                    # il driver consegna lo stesso blocco: il testo si ripete a loop
+                if self._repeat_run >= 5 and silent and not self._silent_noted:
+                    self._silent_noted = True
+                    log.info("cattura: %d blocchi identici da %d campioni ma a %.1f dBFS: "
+                             "nessun audio in riproduzione, non e' un inceppamento",
+                             self._repeat_run, n,
+                             20.0 * math.log10(max(self.level, 1e-6)))   # -120 dBFS = muto
+                    self.ui_q.put(
+                        ("audio_info",
+                         "Nessun audio in riproduzione: l'ingresso arriva silenzioso. "
+                         "Non e' un blocco del dispositivo, appena parte il suono "
+                         "riprende da solo.")
+                    )
+                elif self._repeat_run >= 5 and not silent and not self._repeat_warned:
+                    # il driver consegna lo stesso blocco con audio dentro: il testo
+                    # si ripete a loop
                     self._repeat_warned = True
                     log.warning(
                         "cattura: lo stesso blocco da %d campioni è ripetuto da %d volte",
@@ -1856,8 +1887,8 @@ class App(tk.Tk):
                     )
                     self.ui_q.put(
                         ("warn",
-                         "L'ingresso audio sta ripetendo lo stesso buffer: controlla "
-                         "il dispositivo selezionato (o riavvia la sessione).")
+                         "L'ingresso audio sta ripetendo lo stesso buffer con audio: "
+                         "controlla il dispositivo selezionato (o riavvia la sessione).")
                     )
             else:
                 self._repeat_run = 0
@@ -3047,6 +3078,9 @@ class App(tk.Tk):
             messagebox.showerror("Errore", "Operazione non riuscita:\n%s" % msg[1], parent=self)
         elif kind == "warn":
             self._insert(None, msg[1], "warn")
+            self.status_var.set(msg[1])
+        elif kind == "audio_info":
+            self._insert(None, "Audio: %s" % msg[1], "meta")
             self.status_var.set(msg[1])
         elif kind == "audio_warn":
             self._insert(None, "Audio: %s" % msg[1], "warn")
