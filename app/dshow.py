@@ -1,0 +1,249 @@
+"""DirectShow system-audio capture through an ffmpeg subprocess.
+
+Uses the "virtual-audio-capturer" device of screen-capture-recorder (the same
+one ShareX records system audio with), or any other DirectShow audio device.
+ffmpeg does the capture in its own thread and we read 16 kHz mono PCM from
+stdout; a Python-thread stall only grows the pipe/ffmpeg buffer instead of
+dropping words as with a small WASAPI ring.
+"""
+
+import collections
+import logging
+import os
+import re
+import subprocess
+import threading
+import time
+
+import numpy as np
+
+import ffmpeg as ffmpeg_mod
+
+log = logging.getLogger("dshow")
+
+SAMPLE_RATE = 16000
+CREATE_NO_WINDOW = 0x08000000
+LIST_TIMEOUT = 10.0
+START_TIMEOUT = 6.0
+
+_DEVICE_LINE = re.compile(r'^\s*"(.+?)"')
+
+# Prefer the capture filter that mirrors system audio.
+PREFERRED = ("virtual-audio-capturer", "stereo mix", "virtual", "mix")
+
+
+class DShowError(RuntimeError):
+    pass
+
+
+def _ffmpeg_exe():
+    exe = ffmpeg_mod.ffmpeg_path()
+    if exe is None:
+        raise DShowError(
+            "ffmpeg non installato: premi Avvia per scaricarlo (una tantum)"
+        )
+    return exe
+
+
+def parse_devices(stderr_text):
+    """Extract audio device names from `ffmpeg -list_devices true` output."""
+    devices = []
+    seen = set()
+    section = None
+    for raw in (stderr_text or "").splitlines():
+        line = raw.split("]", 1)[1] if "]" in raw else raw
+        low = line.lower()
+        if "directshow audio devices" in low:
+            section = "audio"
+            continue
+        if "directshow video devices" in low:
+            section = "video"
+            continue
+        if section != "audio":
+            continue
+        match = _DEVICE_LINE.match(line)
+        if not match:
+            continue
+        name = match.group(1).strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        devices.append({"index": name, "name": name, "api": "DirectShow"})
+    return devices
+
+
+def list_devices():
+    """Enumerate DirectShow audio devices (raises DShowError if ffmpeg is absent)."""
+    if os.name != "nt":
+        return []
+    exe = _ffmpeg_exe()
+    args = [exe, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]
+    try:
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            timeout=LIST_TIMEOUT,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise DShowError("ffmpeg non risponde: elenco dispositivi DirectShow") from exc
+    except OSError as exc:
+        raise DShowError("ffmpeg non avviato: %s" % exc) from exc
+    # -list_devices always exits non-zero ("Immediate exit requested")
+    text = (proc.stderr or b"").decode("utf-8", "replace")
+    devices = parse_devices(text)
+    log.info("dispositivi DirectShow: %s", [d["name"] for d in devices] or "nessuno")
+    return devices
+
+
+def guess_device(devices):
+    if not devices:
+        return None
+    for hint in PREFERRED:
+        for dev in devices:
+            if hint in dev["name"].lower():
+                return dev["index"]
+    return devices[0]["index"]
+
+
+def _boost_thread():
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 2)  # HIGHEST
+    except Exception:
+        pass
+
+
+def _drain_stderr(pipe, sink):
+    try:
+        for line in pipe:
+            text = line.decode("utf-8", "replace").strip()
+            if text:
+                sink.append(text)
+                log.debug("ffmpeg: %s", text)
+    except Exception:
+        pass
+
+
+class DShowCapture:
+    """Read PCM from `ffmpeg -f dshow` and deliver float32 mono blocks."""
+
+    def __init__(self):
+        self._stop = None
+        self._thread = None
+        self._err_thread = None
+        self._proc = None
+
+    def start(self, device, callback, blocksize=1600, on_error=None):
+        if os.name != "nt":
+            raise DShowError("DirectShow è disponibile solo su Windows")
+        exe = _ffmpeg_exe()
+        block_bytes = max(320, int(blocksize) * 2)  # mono s16le
+        args = [
+            exe, "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-rtbufsize", "64M",
+            "-f", "dshow", "-i", 'audio="%s"' % device,
+            "-ac", "1", "-ar", str(SAMPLE_RATE),
+            "-f", "s16le", "pipe:1",
+        ]
+        stop = threading.Event()
+        self._stop = stop
+        errors = collections.deque(maxlen=20)
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except OSError as exc:
+            raise DShowError("ffmpeg non avviato: %s" % exc) from exc
+        self._proc = proc
+        self._err_thread = threading.Thread(
+            target=_drain_stderr, args=(proc.stderr, errors), daemon=True
+        )
+        self._err_thread.start()
+        first = threading.Event()
+
+        def run():
+            _boost_thread()
+            try:
+                while not stop.is_set():
+                    chunk = proc.stdout.read(block_bytes)
+                    if not chunk or stop.is_set():
+                        break
+                    samples = np.frombuffer(chunk, dtype="<i2")
+                    if not len(samples):
+                        continue
+                    callback(
+                        np.ascontiguousarray(samples.astype(np.float32) / 32768.0)
+                    )
+                    first.set()
+            except Exception as exc:
+                errors.append("lettura: %s" % exc)
+            finally:
+                if proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+                # before the first block, start() reports the error itself
+                if not stop.is_set() and first.is_set():
+                    _fail(errors, on_error)
+
+        self._thread = threading.Thread(target=run, daemon=True)
+        self._thread.start()
+        deadline = time.time() + START_TIMEOUT
+        while not first.is_set() and proc.poll() is None and time.time() < deadline:
+            time.sleep(0.05)
+        if not first.is_set():
+            self.stop()
+            tail = " | ".join(errors) or "nessun audio ricevuto"
+            raise DShowError("avvio DirectShow fallito (%s): %s" % (device, tail))
+        log.info("dshow open: device=%s sr=%s", device, SAMPLE_RATE)
+
+    def stop(self):
+        stop, self._stop = self._stop, None
+        if stop is not None:
+            stop.set()
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=2.0)
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            try:
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+        err_thread, self._err_thread = self._err_thread, None
+        if err_thread is not None:
+            err_thread.join(timeout=1.0)
+        if proc is not None:
+            for pipe in (proc.stdout, proc.stderr):
+                try:
+                    if pipe is not None:
+                        pipe.close()
+                except Exception:
+                    pass
+
+
+def _fail(errors, on_error):
+    tail = " | ".join(list(errors)[-4:]) or "ffmpeg si è chiuso"
+    log.warning("cattura DirectShow interrotta: %s", tail)
+    if on_error is not None:
+        on_error("cattura DirectShow interrotta: %s" % tail, True)

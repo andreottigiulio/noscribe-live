@@ -188,6 +188,7 @@ class AudioSource:
         self.sample_rate = SAMPLE_RATE
         self._loop_stop = None
         self._loop_thread = None
+        self._dshow = None
         self._error_reported = False
         self._priority_set = False
 
@@ -200,17 +201,23 @@ class AudioSource:
         # MME truncates names to 31 chars, so a prefix is the same device
         return a == b or a.startswith(b) or b.startswith(a)
 
-    def start(self, device_index, callback, blocksize=BLOCK, loopback=False, on_error=None):
+    def start(self, device_index, callback, blocksize=BLOCK, loopback=False, on_error=None,
+              dshow=False):
         """callback receives float32 mono numpy blocks at 16 kHz.
 
         loopback=True captures what a WASAPI render device is playing
         (system audio) instead of recording from an input device.
+        dshow=True means device_index is a DirectShow device name captured
+        through ffmpeg (alternative to the WASAPI loopback).
         on_error(message, fatal=False) reports capture problems to the app.
         """
         if device_index is None:
             raise RuntimeError("Nessun dispositivo audio selezionato")
         self._error_reported = False
         self._priority_set = False
+        if dshow:
+            self._start_dshow(device_index, callback, blocksize, on_error)
+            return
         if loopback:
             self._start_loopback(device_index, callback, blocksize, on_error)
             return
@@ -327,7 +334,10 @@ class AudioSource:
             for sr in (SAMPLE_RATE, 48000):
                 try:
                     frames = max(256, int(round(blocksize * sr / float(SAMPLE_RATE))))
-                    with mic.recorder(samplerate=sr, channels=channels, blocksize=frames) as rec:
+                    # WASAPI ring = 1 s: a 100 ms ring overflows whenever the
+                    # Python thread stalls, dropping whole words mid-sentence
+                    ring = max(frames, int(sr))
+                    with mic.recorder(samplerate=sr, channels=channels, blocksize=ring) as rec:
                         self.sample_rate = sr
                         ready.set()
                         while not stop_evt.is_set():
@@ -359,7 +369,18 @@ class AudioSource:
             raise failure["error"] or RuntimeError("Timeout avvio loopback audio di sistema")
         log.info("loopback open: device=%s sr=%s", device_id, self.sample_rate)
 
+    def _start_dshow(self, device_name, callback, blocksize, on_error=None):
+        import dshow
+
+        capture = dshow.DShowCapture()
+        capture.start(device_name, callback, blocksize, on_error)
+        self._dshow = capture
+        self.sample_rate = dshow.SAMPLE_RATE
+
     def stop(self):
+        dshow, self._dshow = self._dshow, None
+        if dshow is not None:
+            dshow.stop()
         if self._loop_stop is not None:
             self._loop_stop.set()
             if self._loop_thread is not None:

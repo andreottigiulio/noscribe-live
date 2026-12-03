@@ -16,6 +16,7 @@ import numpy as np
 import config
 import audio as audio_mod
 import audio_diag as audio_diag_mod
+import dshow as dshow_mod
 import download as download_mod
 import engine as engine_mod
 import export as export_mod
@@ -53,6 +54,7 @@ PAUSE_CHOICES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0)
 SOURCE_MODES = [
     ("Periferica di input", "device"),
     ("Audio di sistema (loopback)", "loopback"),
+    ("Audio di sistema (DirectShow)", "dshow"),
 ]
 TRANSLATE_PROVIDERS = [
     ("Nessuna", "none"),
@@ -282,12 +284,13 @@ class App(tk.Tk):
         row1.pack(fill="x")
         ttk.Label(row1, text="Sorgente").pack(side="left")
         mode = self.cfg.get("source_mode")
-        self.source_mode = mode if mode in ("device", "loopback") else "device"
-        self.mode_combo = ttk.Combobox(row1, state="readonly", width=26,
+        keys = [key for _label, key in SOURCE_MODES]
+        self.source_mode = mode if mode in keys else "device"
+        self.mode_combo = ttk.Combobox(row1, state="readonly", width=30,
                                        values=[label for label, _ in SOURCE_MODES])
         self.mode_combo.pack(side="left", padx=(6, 6))
         self.mode_combo.bind("<<ComboboxSelected>>", self._on_source_mode_selected)
-        self.mode_combo.current(1 if self.source_mode == "loopback" else 0)
+        self.mode_combo.current(keys.index(self.source_mode))
         self.dev_combo = ttk.Combobox(row1, state="readonly", width=40)
         self.dev_combo.pack(side="left", padx=(0, 6), fill="x", expand=True)
         self.dev_combo.bind("<<ComboboxSelected>>", self._on_device_selected)
@@ -487,9 +490,18 @@ class App(tk.Tk):
         ]
 
     def _refresh_devices(self, initial=False):
-        loopback = self.source_mode == "loopback"
+        mode = self.source_mode
         try:
-            self.devices = list_output_devices() if loopback else list_input_devices()
+            if mode == "loopback":
+                self.devices = list_output_devices()
+            elif mode == "dshow":
+                try:
+                    self.devices = dshow_mod.list_devices()
+                except dshow_mod.DShowError as exc:
+                    log.warning("dispositivi DirectShow non disponibili: %s", exc)
+                    self.devices = []
+            else:
+                self.devices = list_input_devices()
         except Exception as exc:
             log.exception("enumerazione dispositivi fallita")
             self.devices = []
@@ -499,24 +511,37 @@ class App(tk.Tk):
         if not names:
             self.dev_combo.set("")
             self.device_index = None
-            self.hint_var.set(self._no_device_hint(loopback))
+            self.hint_var.set(self._no_device_hint(mode))
             return
         positions = {d["index"]: pos for pos, d in enumerate(self.devices)}
-        saved = self.cfg.get("loopback_index" if loopback else "device_index")
-        index = saved if saved in positions else (
-            default_output_index(self.devices) if loopback else guess_device(self.devices)
-        )
+        if mode == "loopback":
+            saved = self.cfg.get("loopback_index")
+            index = saved if saved in positions else default_output_index(self.devices)
+        elif mode == "dshow":
+            saved = self.cfg.get("dshow_device")
+            index = saved if saved in positions else dshow_mod.guess_device(self.devices)
+        else:
+            saved = self.cfg.get("device_index")
+            index = saved if saved in positions else guess_device(self.devices)
         self.device_index = index
         self.dev_combo.current(positions[index])
         self._on_device_selected()
         if initial:
-            log.info("device auto-selezionato: %s", names[positions[index]])
+            log.info("device auto-selezionato (%s): %s", mode, names[positions[index]])
 
-    def _no_device_hint(self, loopback):
-        if loopback:
+    def _no_device_hint(self, mode):
+        if mode == "loopback":
             if os.name != "nt":
                 return "L'audio di sistema (loopback) è disponibile solo su Windows."
             return "Nessuna uscita audio rilevata: attiva un dispositivo di riproduzione e premi Ricarica."
+        if mode == "dshow":
+            if os.name != "nt":
+                return "L'audio di sistema (DirectShow) è disponibile solo su Windows."
+            if not ffmpeg_mod.is_ready():
+                return ("DirectShow richiede ffmpeg: premi Avvia per scaricarlo "
+                        "(una tantum), poi premi Ricarica.")
+            return ("Nessun dispositivo audio DirectShow rilevato: installa "
+                    "«virtual-audio-capturer» (screen-capture-recorder) e premi Ricarica.")
         return (
             "Nessuna periferica di input rilevata: attiva la virtual cable "
             "(es. VB-Audio CABLE) e premi Ricarica."
@@ -539,6 +564,12 @@ class App(tk.Tk):
             self.cfg["loopback_index"] = dev["index"]
             self.hint_var.set(
                 "Audio di sistema: viene trascritto tutto ciò che il PC riproduce (WASAPI loopback)."
+            )
+        elif self.source_mode == "dshow":
+            self.cfg["dshow_device"] = dev["index"]
+            self.hint_var.set(
+                "Audio di sistema via DirectShow (ffmpeg): usa «virtual-audio-capturer» "
+                "per trascrivere tutto ciò che il PC riproduce."
             )
         else:
             self.cfg["device_index"] = dev["index"]
@@ -972,10 +1003,22 @@ class App(tk.Tk):
             self.status_var.set("Annullo trascrizione file…")
 
     def _start(self):
+        if self.source_mode == "dshow" and not ffmpeg_mod.is_ready():
+            question = (
+                "La sorgente «Audio di sistema (DirectShow)» richiede ffmpeg.\n\n"
+                "Scaricare la versione portatile (~150 MB) in tools\\ffmpeg?"
+            )
+            if messagebox.askyesno("ffmpeg", question, parent=self):
+                self._download_ffmpeg()
+            return
         if self.device_index is None:
             if self.source_mode == "loopback":
                 detail = ("Nessuna uscita audio disponibile per il loopback di sistema.\n\n"
                           "Attiva un dispositivo di riproduzione e premi «Ricarica».")
+            elif self.source_mode == "dshow":
+                detail = ("Nessun dispositivo audio DirectShow disponibile.\n\n"
+                          "Installa «virtual-audio-capturer» (screen-capture-recorder) "
+                          "e premi «Ricarica».")
             else:
                 detail = ("Nessuna periferica audio di input disponibile.\n\n"
                           "Attiva la virtual cable (es. VB-Audio CABLE) e premi «Ricarica».")
@@ -1014,7 +1057,7 @@ class App(tk.Tk):
         threading.Thread(
             target=self._start_worker,
             args=(self.stop_event, device, model, self.device_index,
-                  self.source_mode == "loopback", tr_cfg),
+                  self.source_mode, tr_cfg),
             daemon=True,
         ).start()
 
@@ -1241,7 +1284,7 @@ class App(tk.Tk):
         self.ui_q.put(("model_ready", model))
         return True
 
-    def _start_worker(self, stop_event, device, model, audio_index, loopback, tr_cfg):
+    def _start_worker(self, stop_event, device, model, audio_index, source_mode, tr_cfg):
         if not self._ensure_model_ui(model):
             return
         if device == "cpu" and model in ("medium", "large-v3", "large-v3-turbo"):
@@ -1304,7 +1347,10 @@ class App(tk.Tk):
         self._write_session_header(eng, label, target_label, audio_name=audio_name)
         try:
             self.audio.start(
-                audio_index, self._on_audio, loopback=loopback, on_error=self._on_audio_error
+                audio_index, self._on_audio,
+                loopback=(source_mode == "loopback"),
+                dshow=(source_mode == "dshow"),
+                on_error=self._on_audio_error,
             )
         except Exception as exc:
             log.exception("avvio audio fallito")
@@ -1358,9 +1404,9 @@ class App(tk.Tk):
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("noScribe Live — diagnostica audio %s\n"
                          % time.strftime("%Y-%m-%d %H:%M:%S"))
-                fh.write("catturati = campioni ricevuti dal loopback; buchi = stalli > 0.5 s "
+                fh.write("catturati = campioni ricevuti dalla sorgente; buchi = stalli > 0.5 s "
                          "stimati sull'orologio; persi_driver = data discontinuity WASAPI "
-                         "o overflow dell'ingresso; "
+                         "o overflow dell'ingresso (non usato da DirectShow); "
                          "pre/coda/corti = campioni scartati dal segmenter; "
                          "vad = filtro voce (in -> al motore); ogg = campioni registrati\n")
                 while not stop.wait(1.0):
@@ -1979,6 +2025,8 @@ class App(tk.Tk):
                 )
                 if self.source_mode == "loopback":
                     dev_name = "Audio di sistema · " + dev_name
+                elif self.source_mode == "dshow":
+                    dev_name = "Audio di sistema (DirectShow) · " + dev_name
                 source = dev_name
             lang = self.cfg.get("language") or "auto"
             with open(self.session_path, "w", encoding="utf-8") as fh:
@@ -2445,6 +2493,8 @@ class App(tk.Tk):
             self.status_var.set("ffmpeg installato (%.0f MB)" % msg[1])
             self._insert(None, "ffmpeg portatile installato (%.0f MB)." % msg[1], "meta")
             log.info("ffmpeg portatile scaricato (%.0f MB)", msg[1])
+            if self.source_mode == "dshow" and self.state == "idle":
+                self._refresh_devices()
         elif kind == "ffmpeg_failed":
             self._ffmpeg_downloading = False
             self.status_var.set("Download ffmpeg fallito")

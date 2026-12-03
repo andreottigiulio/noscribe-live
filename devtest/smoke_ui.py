@@ -45,6 +45,11 @@ app._on_source_mode_selected()
 for _ in range(3):
     app.update()
 print("loopback devices:", len(app.devices), "| hint:", app.hint_var.get())
+app.mode_combo.current(2)
+app._on_source_mode_selected()
+for _ in range(3):
+    app.update()
+print("dshow devices:", len(app.devices), "| hint:", app.hint_var.get())
 app.mode_combo.current(0)
 app._on_source_mode_selected()
 for _ in range(3):

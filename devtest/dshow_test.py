@@ -1,0 +1,147 @@
+"""Simulated tests for DirectShow device parsing and ffmpeg PCM capture."""
+import io
+import os
+import sys
+import time
+
+import numpy as np
+
+base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(base, "app"))
+
+import dshow  # noqa: E402
+
+LIST_OUTPUT = """\
+[dshow @ 0000019f4e6e7840] DirectShow video devices (some may be both video and audio devices)
+[dshow @ 0000019f4e6e7840]  "screen-capture-recorder"
+[dshow @ 0000019f4e6e7840]     Alternative name "@device_sw_{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\{4EA69364}"
+[dshow @ 0000019f4e6e7840] DirectShow audio devices
+[dshow @ 0000019f4e6e7840]  "virtual-audio-capturer"
+[dshow @ 0000019f4e6e7840]     Alternative name "@device_cm_{33D9A762-90C8-11D0-BD43-00A0C91E7D91}\\wave_{A0EF}"
+[dshow @ 0000019f4e6e7840]  "Microfono (Realtek Audio)"
+[dshow @ 0000019f4e6e7840]  "virtual-audio-capturer"
+dummy: Immediate exit requested
+"""
+
+
+def test_parse_audio_section_only():
+    devices = dshow.parse_devices(LIST_OUTPUT)
+    assert [d["name"] for d in devices] == [
+        "virtual-audio-capturer",
+        "Microfono (Realtek Audio)",
+    ], devices
+    assert all(d["api"] == "DirectShow" for d in devices)
+    assert devices[0]["index"] == "virtual-audio-capturer"
+    print("OK parse elenca solo i dispositivi audio, senza duplicati")
+
+
+def test_parse_empty_and_video_only():
+    video_only = (
+        '[dshow @ 1] DirectShow video devices\n[dshow @ 1]  "screen-capture-recorder"\n'
+    )
+    assert dshow.parse_devices(video_only) == []
+    assert dshow.parse_devices("") == []
+    print("OK parse senza audio -> lista vuota")
+
+
+def test_guess_prefers_system_audio():
+    devices = dshow.parse_devices(LIST_OUTPUT)
+    assert dshow.guess_device(devices) == "virtual-audio-capturer"
+    stereo = [{"index": "Stereo Mix (Realtek)", "name": "Stereo Mix (Realtek)"},
+              {"index": "Mic", "name": "Mic"}]
+    assert dshow.guess_device(stereo) == "Stereo Mix (Realtek)"
+    assert dshow.guess_device([]) is None
+    print("OK guess_device preferisce virtual-audio-capturer / Stereo Mix")
+
+
+class FakeProc:
+    def __init__(self, stdout=b"", stderr=b"", code=1):
+        self.stdout = io.BytesIO(stdout)
+        self.stderr = io.BytesIO(stderr)
+        self._code = code
+        self.returncode = None
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        if self.returncode is None:
+            self.returncode = self._code
+
+    def kill(self):
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            self.returncode = self._code
+        return self.returncode
+
+
+def with_fake_popen(proc, fn):
+    original_popen = dshow.subprocess.Popen
+    original_exe = dshow._ffmpeg_exe
+    dshow.subprocess.Popen = lambda *a, **k: proc
+    dshow._ffmpeg_exe = lambda: "ffmpeg"
+    try:
+        return fn()
+    finally:
+        dshow.subprocess.Popen = original_popen
+        dshow._ffmpeg_exe = original_exe
+
+
+def test_capture_delivers_blocks_and_reports_eof():
+    pcm = np.arange(1600, dtype=np.int16).tobytes() * 2
+    proc = FakeProc(stdout=pcm, stderr=b"[dshow @ 1] Device unplugged\n")
+    blocks = []
+    errors = []
+    capture = dshow.DShowCapture()
+    with_fake_popen(
+        proc,
+        lambda: capture.start(
+            "virtual-audio-capturer", blocks.append,
+            on_error=lambda msg, fatal=False: errors.append((msg, fatal)),
+        ),
+    )
+    deadline = time.time() + 2.0
+    while len(errors) == 0 and time.time() < deadline:
+        time.sleep(0.02)
+    capture.stop()
+    assert len(blocks) == 2, len(blocks)
+    assert blocks[0].dtype == np.float32 and len(blocks[0]) == 1600
+    assert abs(float(blocks[0][1]) - 1.0 / 32768.0) < 1e-7
+    assert len(errors) == 1 and errors[0][1] is True, errors
+    assert "Device unplugged" in errors[0][0], errors
+    print("OK cattura DirectShow: blocchi float32 e stop fatale con motivo")
+
+
+def test_capture_start_fails_with_ffmpeg_error():
+    proc = FakeProc(stdout=b"", stderr=b"Could not run graph (sometimes due to antivirus)\n")
+    original_timeout = dshow.START_TIMEOUT
+    dshow.START_TIMEOUT = 0.2
+    capture = dshow.DShowCapture()
+    try:
+        with_fake_popen(proc, lambda: capture.start("Missing device", lambda b: None))
+    except dshow.DShowError as exc:
+        assert "avvio DirectShow fallito" in str(exc), exc
+        assert "Could not run graph" in str(exc), exc
+    else:
+        raise AssertionError("start doveva fallire")
+    finally:
+        dshow.START_TIMEOUT = original_timeout
+    print("OK avvio DirectShow fallito riporta l'errore di ffmpeg")
+
+
+def test_stop_is_idempotent():
+    capture = dshow.DShowCapture()
+    capture.stop()
+    capture.stop()
+    print("OK stop() ripetibile senza processi avviati")
+
+
+test_parse_audio_section_only()
+test_parse_empty_and_video_only()
+test_guess_prefers_system_audio()
+test_capture_delivers_blocks_and_reports_eof()
+test_capture_start_fails_with_ffmpeg_error()
+test_stop_is_idempotent()
+print("dshow OK")

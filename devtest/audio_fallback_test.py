@@ -1,6 +1,7 @@
-"""Simulated tests for input-device fallback and loopback error mapping."""
+"""Simulated tests for input-device fallback, loopback and DirectShow mapping."""
 import os
 import sys
+import types
 
 import numpy as np
 
@@ -202,5 +203,37 @@ test_start_retries_other_hostapi()
 test_start_raises_with_all_attempts()
 test_overflow_reported_once()
 test_same_device_truncation()
+def test_dshow_delegates_to_capture():
+    started = []
+
+    class FakeCapture:
+        def start(self, device, callback, blocksize=1600, on_error=None):
+            started.append((device, blocksize, on_error))
+
+        def stop(self):
+            started.append("stopped")
+
+    fake = types.ModuleType("dshow")
+    fake.DShowCapture = FakeCapture
+    fake.SAMPLE_RATE = 16000
+    saved = sys.modules.get("dshow")
+    sys.modules["dshow"] = fake
+    try:
+        src = audio.AudioSource()
+        src.start("virtual-audio-capturer", lambda block: None, dshow=True)
+        assert started[0][0] == "virtual-audio-capturer", started
+        assert started[0][1] == 1600, started
+        assert src.sample_rate == 16000
+        src.stop()
+        assert started[-1] == "stopped", started
+    finally:
+        if saved is None:
+            del sys.modules["dshow"]
+        else:
+            sys.modules["dshow"] = saved
+    print("OK dshow: AudioSource delega alla cattura ffmpeg e la ferma")
+
+
 test_loopback_maps_error_and_inits_com()
+test_dshow_delegates_to_capture()
 print("audio fallback OK")

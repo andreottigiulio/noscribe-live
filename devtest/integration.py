@@ -31,7 +31,8 @@ class FakeSource:
         self.sr = w.getframerate()
         self.running = False
 
-    def start(self, device_index, callback, blocksize=1600, loopback=False, on_error=None):
+    def start(self, device_index, callback, blocksize=1600, loopback=False, on_error=None,
+              dshow=False):
         self.running = True
 
         def feed():

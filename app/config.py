@@ -31,9 +31,10 @@ os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
 
 DEFAULTS = {
-    "source_mode": "device",  # device | loopback
+    "source_mode": "device",  # device | loopback | dshow
     "device_index": None,
     "loopback_index": None,
+    "dshow_device": "",
     "model": "auto",
     "language": "auto",
     "segment_seconds": 4,

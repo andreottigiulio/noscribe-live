@@ -69,12 +69,18 @@ build.cmd
 
 ## Uso
 
-1. **Sorgente**, due modalità:
+1. **Sorgente**, tre modalità:
    - *Periferica di input*: il dispositivo d'ingresso (es. *CABLE Output (VB-Audio Virtual Cable)*,
      la stessa che usa ShareX). Se presente viene selezionato da solo.
    - *Audio di sistema (loopback)*: trascrive direttamente ciò che il PC riproduce tramite
      **WASAPI loopback** (solo Windows) — non serve installare la virtual cable.
      Viene usata l'uscita selezionata (di default quella predefinita di Windows).
+   - *Audio di sistema (DirectShow)*: alternativa al loopback WASAPI; cattura con **ffmpeg**
+     dal dispositivo DirectShow *virtual-audio-capturer* del driver
+     **screen-capture-recorder** (lo stesso usato da ShareX), oppure da *Stereo Mix* se presente.
+     Serve ffmpeg: se manca, l'app propone di scaricarlo (come per l'esportazione sottotitoli).
+     È utile quando il loopback WASAPI perde parole per stalli del thread di cattura: qui la
+     cattura avviene nel processo ffmpeg e i blocchi arrivano da una coda più grande.
 2. **Motore**: `CPU` o `GPU`. Se una GPU CUDA è utilizzabile viene scelta automaticamente;
    altrimenti resta CPU (`int8` su CPU, `float16` su GPU). La scelta vale anche per il
    motore di traduzione locale: su GPU usa `int8_float16`/`float16`, e se la GPU non è
@@ -111,7 +117,7 @@ build.cmd
    resta in `config.json` e vale dalla sessione successiva. L'intestazione del `.txt`
    riporta il nome del file audio.
    La casella **Log audio** (anch'essa opzionale, spenta di default) scrive in
-   `logs/audio-<data>.txt` una riga al secondo con i **campioni catturati** dal loopback,
+   `logs/audio-<data>.txt` una riga al secondo con i **campioni catturati** dalla sorgente,
    gli stalli della cattura (`buchi`), le perdite segnalate dal driver WASAPI
    (`persi_driver`), i blocchi **identici consecutivi** consegnati dal dispositivo
    (`ripetuti`, con i campioni coinvolti), i campioni scartati dal segmentatore (pre-roll,
@@ -306,6 +312,11 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   oppure passa a *Audio di sistema (loopback)*.
 - *Loopback senza uscite*: verifica che Windows abbia un dispositivo di riproduzione attivo
   (`diagnostica.cmd` mostra le uscite rilevate).
+- *DirectShow senza dispositivi o con parole perse*: installa il driver
+  **screen-capture-recorder** (registra il filtro audio *virtual-audio-capturer*, è ciò che
+  usa ShareX) e premi **Ricarica**; serve anche ffmpeg (l'app lo propone al primo avvio della
+  modalità). Se il loopback WASAPI salta parole o frasi, questa modalità è l'alternativa:
+  ffmpeg cattura in un processo separato e riempie un buffer più grande.
 - *«Avvio non riuscito» con errore audio* (WDM-KS / `0x800401f0`): la periferica può essere
   esposta da più driver Windows; l'app riprova da sola su WASAPI/MME. Se l'errore resta,
   scegli la voce **Windows WASAPI** nell'elenco, chiudi i programmi che usano il microfono

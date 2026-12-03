@@ -1,10 +1,11 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 01:05
+Ultimo aggiornamento: 2026-12-03 01:30
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
-la stessa usata da ShareX) oppure da audio di sistema (WASAPI loopback). Traduzione
+la stessa usata da ShareX) oppure da audio di sistema (WASAPI loopback o DirectShow via
+ffmpeg/`virtual-audio-capturer`). Traduzione
 opzionale frase-per-frase: offline con NLLB-200 (CTranslate2) o cloud con DeepL.
 
 ## Stato
@@ -60,6 +61,20 @@ Release **v1.0.14** pubblicata su GitHub (`noscribe-live-20261203-0057.zip`, 702
 più priorità alla cattura audio — motore con un core riservato su CPU, thread di cattura
 (callback PortAudio e loop del loopback) a priorità HIGHEST, `OMP_WAIT_POLICY=PASSIVE`;
 nessun effetto su GPU.
+**v1.0.15 pronta (non pubblicata)** — fix dello stallo + alternativa DirectShow:
+l'utente segnala che dopo 30–60 s mancano parole/parti di parole (salti non silenziosi,
+fedeli nell'OGG). Causa probabile: il ring WASAPI di `soundcard` era grande **100 ms**
+(uguale al blocksize) e andava in overflow quando il thread Python si fermava, con
+`data discontinuity` e campioni scartati. Ora il loopback alloca un **ring da 1 s** e
+continua a consegnare blocchi da 100 ms (stessi contatori/identità). In più è stata
+implementata la terza sorgente **Audio di sistema (DirectShow)** (`app/dshow.py`): elenco
+dispositivi con `ffmpeg -list_devices true -f dshow -i dummy` (sezione audio), cattura da
+`ffmpeg -f dshow -i audio="…" -ac 1 -ar 16000 -f s16le pipe:1` con buffer DirectShow/
+`rtbufsize` da 64 MB e lettura a blocchi da 100 ms in un thread dedicato; ffmpeg viene
+scaricato su richiesta come per l'export. `source_mode=dshow`, `dshow_device` in
+`config.json`; test `devtest/dshow_test.py` (parse, guess, cattura con processo simulato,
+errore di avvio, stop idempotente) e integrazione con ffmpeg reale OK, audio fallback,
+smoke UI e integration OK. Da decidere la release.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -159,7 +174,8 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `transcribe_file(...)` per file interi con segmenti `(start, end, text)`, `condition_on_previous_text=True`, progresso e stop; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
-| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso e interruzioni del loopback riportati all'app (`on_error`) |
+| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante e ring da 1 s), audio di sistema DirectShow (`dshow=True`, delega a `app/dshow.py`), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso, interruzioni del loopback e della cattura DirectShow riportati all'app (`on_error`) |
+| `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" dell'output ffmpeg), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr) |
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
@@ -174,15 +190,24 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, stdio_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, dshow_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
-Due modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
+Tre modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
 - `device`: periferica di input classica (virtual cable VB-Audio/VoiceMeeter, microfono). `device_index`.
 - `loopback`: audio di sistema via **WASAPI loopback** con la libreria `soundcard` (solo Windows),
   `loopback_index` = id WASAPI del dispositivo di riproduzione. Nessuna cable necessaria.
-Il loopback gira su un thread dedicato con capture a blocchi da 100 ms e resample a 16 kHz.
+- `dshow`: audio di sistema via **DirectShow/ffmpeg** (`app/dshow.py`), `dshow_device` = nome del
+  dispositivo (di solito `virtual-audio-capturer` del driver screen-capture-recorder, lo stesso
+  usato da ShareX, oppure *Stereo Mix*). Richiede ffmpeg: se manca, `_start` (premendo Avvia)
+  propone il download portatile; `list_devices` viene richiamato da **Ricarica**/cambio
+  sorgente (ffmpeg non installato → hint dedicato). Cattura: `ffmpeg -f dshow -i audio="<nome>" -ac 1 -ar 16000
+  -f s16le pipe:1` con `-rtbufsize 64M`; un thread legge blocchi da 100 ms (s16 → float32) e
+  chiama la callback. Se ffmpeg muore la sessione si ferma con l'errore (coda stderr); se
+  l'avvio non produce audio entro 6 s `start()` solleva `DShowError` con il motivo.
+Il loopback gira su un thread dedicato con capture a blocchi da 100 ms (ring WASAPI da 1 s) e
+resample a 16 kHz; la cattura DirectShow non ha bisogno di resample (ffmpeg esce già a 16 kHz).
 `soundcard` inizializza COM solo sul thread di import: `_ensure_com()` (CoInitializeEx) viene
 chiamato prima di ogni uso su un thread diverso (enumerazione uscite, `get_microphone`).
 Per l'input, se il device selezionato è WDM-KS e PortAudio non riesce ad aprirlo
@@ -540,6 +565,9 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
 - `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
+- `devtest/audio_fallback_test.py` (dshow) → `AudioSource.start(dshow=True)` delega a `DShowCapture` con nome dispositivo e blocksize 1600, imposta `sample_rate` 16000 e `stop()` ferma la cattura
+- `devtest/dshow_test.py` → parse dell'output ffmpeg (solo sezione "DirectShow audio devices", "Alternative name" ignorate, duplicati rimossi, dispositivi video esclusi, input vuoto → lista vuota), `guess_device` (preferisce `virtual-audio-capturer`, poi Stereo Mix, `None` senza dispositivi), cattura con processo simulato (2 blocchi float32 da 1600 campioni, EOF → avviso fatale con motivo `Device unplugged`), avvio fallito (ffmpeg chiude senza audio → `DShowError` con "Could not run graph" entro il timeout ridotto), `stop()` idempotente; smoke UI: terza voce in `SOURCE_MODES` e passaggio alla modalità DirectShow (`dshow devices: 0` + hint "Nessun dispositivo audio DirectShow" su questa macchina, ffmpeg presente)
+- **dshow con ffmpeg reale** (qui, nessuna scheda audio) → `list_devices()` = `[]` (hint corretto); `DShowCapture.start("virtual-audio-capturer")` → `DShowError` con "Could not enumerate audio only devices / Error opening input" (argomenti ffmpeg validi, percorso d'errore reale)
 - `devtest/stdio_test.py` → `config` imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; con `sys.stdout/stderr = None` (pythonw) `_ensure_standard_streams` li sostituisce con stream scrivibili; stream esistenti non toccati
 - **download NLLB sotto pythonw reale** (Start-Process, nessuna console): rimozione modello → `download_local_model()` completa (647,4 MB) senza l'errore `'NoneType' object has no attribute 'write'`; `local_translate_test.py` poi traduce EN/DE→IT
 - **ffmpeg download mock** → `download_ffmpeg` chiama l'helper URL BtbN e `_extract` installa solo `ffmpeg.exe`+DLL in `tools\ffmpeg`, zip temporaneo rimosso
@@ -549,7 +577,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/translate_test.py` → endpoint DeepL free/pro, form, mappe NLLB
 - `devtest/local_translate_test.py` → NLLB reale: load 8,3s; EN→IT "Ciao, come stai oggi?" 0,44s; DE→IT 0,39s; richiesta `device=cuda` → fallback CPU/int8 in 9,8s e traduzione OK
 - `devtest/model_manage_test.py` → rimozione reale (−647 MB) → download completo in 15,1 s → traduzione dopo reinstall OK
-- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso; per ogni sessione verifica che `sessione-*.ogg` esista, sia Opus mono e contenga >0,5 s di audio (qui 414.144 campioni @48k dal campione jfk filtrato dal VAD)
+- `devtest/integration.py` → due sessioni (DeepL fake + Locale fake): righe trascritte, traduzioni, header `Traduzione: Locale (NLLB) · CPU → Italiano`; `app.cues` popolati (start≤end, testo) e SRT generato con `-->` e testo atteso; per ogni sessione verifica che `sessione-*.ogg` esista, sia Opus mono e contenga >0,5 s di audio (qui 414.144 campioni @48k dal campione jfk filtrato dal VAD). Rilanciato dopo le modifiche v1.0.15 (nuovo parametro `source_mode` in `_start_worker`, `dshow` accettato da `FakeSource`): "integration OK".
 - `devtest/export_test.py` → formato SRT/VTT/testo: arrotondamento ms, cue tradotto su seconda riga, >1 h, estensione case-insensitive e fallback `.srt`, input vuoto; `parse_time` (secondi, `MM:SS`, `HH:MM:SS.mmm`, virgola, segno, input invalidi → `ValueError`); offset positivo/negativo, clamp a 0, cue scartati
 - `devtest/ffmpeg_test.py` → `build_command` burn/soft (mov_text MP4, srt MKV), `parse_progress`, estrazione zip (solo `ffmpeg.exe`+DLL, niente ffprobe), zip-slip rifiutato, remove; `ffmpeg.render` reale: download BtbN 173 MB in 17 s, video lavfi 3 s → burn-in OK (progresso "velocità 18.7x") e traccia soft OK
 - `devtest/hf_download_test.py` → fallback symlink: con `os.symlink` forzato a `OSError 1314`, il file viene copiato (blob conservato) o spostato (`new_blob`), patch attiva nel modulo hub
@@ -566,12 +594,19 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Problemi noti / limitazioni
 
-- **Mancano parti di parlato (segnalazione dopo la v1.0.11)**: stuttering risolto ma interi
-  pezzi di discorso assenti. In corso la diagnosi con i contatori per stadio: il sospetto
-  principale è il **VAD** (Silero dentro ogni blocco, che filtra anche la musica) e, in
-  seconda battuta, l'overflow del loopback WASAPI (`data discontinuity`), che prima non
-  veniva né contato né loggato. I "salti" nell'OGG di sessione da soli non provano una
-  perdita: l'OGG è registrato dopo il VAD.
+- **Mancano parti di parlato dopo 30–60 s (segnalazione post-v1.0.14)**: parole e parti di
+  parole assenti, salti istantanei senza silenzio, OGG fedele all'audio ricevuto. Causa
+  identificata: ring WASAPI di `soundcard` da 100 ms in overflow quando il thread Python si
+  ferma (`data discontinuity`). Nella v1.0.15 (non pubblicata) il ring passa a **1 s** e la
+  UI offre la sorgente **DirectShow** come alternativa con buffer ffmpeg. La conferma deve
+  arrivare da una sessione dell'utente con **Log audio** attivo: `persi_driver` e `buchi`
+  devono restare a zero (o quasi) e `catturati` seguire il tempo trascorso. I "salti"
+  nell'OGG da soli non provano una perdita: l'OGG è registrato dopo il VAD.
+- **DirectShow non provabile su questa macchina**: ffmpeg è installato ma non ci sono
+  dispositivi audio né `virtual-audio-capturer` (elenco vuoto, hint corretto in UI); il
+  backend è coperto da `devtest/dshow_test.py` con processo ffmpeg simulato. Su un PC
+  reale serve il driver screen-capture-recorder (installazione di terze parti, non
+  inclusa: fuori dalla regola "nessuna installazione di sistema" del progetto).
 - **Audio a loop / testo ripetuto (commento issue #4 del 2026-12-02)**: due OGG da microfono
   (9,2 s e 5,8 s) sono un unico blocco da 100 ms (1600 campioni) ripetuto per tutta la
   sessione, quasi silenzioso (picco −33 dBFS): il motore riceve sempre lo stesso frammento e
@@ -643,17 +678,13 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- **Diagnosi perdita di parlato** (segnalazione dopo la v1.0.11): chiedere all'utente una
-  sessione con **Log audio** attivo e poi leggere `logs/audio-<data>.txt` / le righe
-  `diag audio:` in `logs/app.log`. Guardare nell'ordine: `persi_driver`/`buchi` (cattura),
-  `vad -` (filtro voce), `pre`/`coda` (segmenter). Se il colpevole è il VAD, valutare
-  l'uso della soglia o il VAD solo su blocchi più lunghi; se è la cattura, aumentare il
-  buffer di `soundcard` o registrare il loopback a 48 kHz senza ricampionare a blocchi.
-  Ipotesi emersa dai probe: il motore usa `physical_cores()` senza riservarne uno
-  (`engine.py`); con loopback la cattura gira in un thread Python e l'inferenza OpenMP
-  può affamarlo (nel probe sintetico il feed si ferma per la fame di CPU, senza perdita
-  reale: il driver nativo riempie i suoi buffer). Se `persi_driver` cresce durante
-  l'inferenza, provare `cpu_threads = max(1, core - 1)` o `OMP_WAIT_POLICY=PASSIVE`.
+- **Verifica v1.0.15 con l'utente** (ring 1 s + DirectShow): pubblicare la release e far
+  provare due sessioni della stessa sorgente (loopback, poi DirectShow) con **Log audio**
+  attivo. Confrontare `logs/audio-<data>.txt`: `persi_driver`/`buchi` devono restare a zero
+  e `catturati` seguire il tempo; se con DirectShow restano salti, il problema è a valle
+  (VAD/segmenter) e va guardato `vad -`. Se DirectShow non trova dispositivi, verificare che
+  il driver screen-capture-recorder sia installato e che `ffmpeg -list_devices` veda
+  `virtual-audio-capturer`.
 - **Loop di 100 ms (v1.0.13)**: far girare una sessione sul dispositivo che ripete e
   leggere `ripetuti` in `logs/audio-<data>.txt`. Se cresce in cattura, provare un altro
   device / ricaricare; se resta 0 in cattura ma cresce accanto a `motore`, indagare
@@ -737,6 +768,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 - 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.
 - 2026-12-03: pubblicata release **v1.0.13** (`noscribe-live-20261203-0049.zip`, 704 KB): rilevamento dei blocchi identici consecutivi in cattura (`capture_repeats`) e all'ingresso del motore (`feed_repeats`), campo `ripetuti` nella diagnostica e avviso UI dopo 5 blocchi uguali; analisi della issue #4: gli OGG da microfono sono un blocco da 100 ms ripetuto (corr 0,95) e quasi silenzioso, la sessione loopback è pulita; test smoke/segmenter/fallback OK; `APP_VERSION` = 1.0.13.
 - 2026-12-03: pubblicata release **v1.0.14** (`noscribe-live-20261203-0057.zip`, 702 KB): più priorità alla cattura audio — `Engine` usa `core fisici − 1` su CPU, i thread di cattura (callback PortAudio del device e thread del loopback soundcard) passano a priorità HIGHEST, `config.py` imposta `OMP_WAIT_POLICY=PASSIVE`; smoke UI, segmenter e audio fallback OK; `APP_VERSION` = 1.0.14.
+- 2026-12-03 (v1.0.15, **non pubblicata**): loopback `soundcard` con ring WASAPI da 1 s invece di 100 ms (il ring da 100 ms andava in overflow quando il thread Python si fermava, con `data discontinuity` e parole mancanti dopo 30–60 s); blocchi consegnati restano da 100 ms. Nuova sorgente **Audio di sistema (DirectShow)** (`app/dshow.py`, terza voce in `SOURCE_MODES`): elenco dispositivi via ffmpeg (`-list_devices true -f dshow`), cattura `-f dshow -ac 1 -ar 16000 -f s16le` con `rtbufsize` 64 MB letta a blocchi da 100 ms, download di ffmpeg proposto all'avvio, `dshow_device` in `config.json`, hint per ffmpeg/driver mancanti, errori di avvio/cattura riportati con la coda di stderr; README aggiornato; `APP_VERSION` = 1.0.15; nuovi test `devtest/dshow_test.py`, smoke UI esteso alla modalità DirectShow, audio fallback e smoke OK.
 - 2026-12-02: **issue #4 (stuttering/ripetizioni)**: `streaming.Segmenter` non duplica più il blocco che rileva l'inizio del parlato (`cur = list(pending)`) e non riporta audio già emesso nel chunk successivo (niente pre-roll sovrapposto, 12→0 blocchi duplicati sulla sessione dell'issue); prompt di continuità a 120 caratteri tagliati a parola intera e non usato sotto 1 s; `collapse_repeats` elimina i loop di ≥3 parole in `_clean_text`; regressione in `segmenter_test.py`.
 - 2026-12-02: **trasparenza e salvataggi opzionali**: slider **Opacità testo** 30–100% nella finestra principale (sincronizzato con Ctrl+rotella e menu overlay, salvataggio debounce 300 ms), caselle **Salva log testo** e **Salva audio OGG 128 kbps** (`save_session_text`/`save_session_audio`, **default false**: il salvataggio è una scelta esplicita), `OggRecorder` a 128 kbps; smoke UI esteso e README aggiornato.
 - 2026-12-02: **updater senza console residua**: il riavvio senza `noScribeLive.exe` usa `start "" /D "%ROOT%" cmd /c start.cmd` (START su un .cmd lasciava il prompt aperto); test `update_test.py` aggiornato.
