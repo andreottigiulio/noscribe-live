@@ -482,7 +482,7 @@ class WasapiLoopback:
                                     callback(np.zeros(blocksize, dtype=np.float32))
                         time.sleep(0.01)
                         continue
-                    last_data = time.monotonic()
+                    gained = 0.0
                     while size.value > 0:
                         if dbg is not None:
                             dbg["pkts"] += 1
@@ -510,6 +510,7 @@ class WasapiLoopback:
                         if mono is not None:
                             if dbg is not None:
                                 dbg["frames"] += n
+                            gained += n / float(src_rate)
                             if flags.value & AUDCLNT_BUFFERFLAGS_SILENT:
                                 mono = np.zeros_like(mono)
                             if first:
@@ -524,13 +525,20 @@ class WasapiLoopback:
                             if src_rate != SAMPLE_RATE:
                                 mono = _resample(mono, src_rate)
                             carry = np.concatenate((carry, mono)) if carry.size else mono
+                            # emissione immediata: sotto carico il driver non
+                            # resta mai a size==0, aspettare lo zero bloccherebbe
+                            # la callback a tempo indefinito
+                            while len(carry) >= blocksize:
+                                if dbg is not None:
+                                    dbg["emitted"] += 1
+                                callback(np.ascontiguousarray(
+                                    carry[:blocksize], dtype=np.float32))
+                                carry = carry[blocksize:]
                         size = ctypes.c_uint()
                         get_next(ctypes.byref(size))
-                    while len(carry) >= blocksize:
-                        if dbg is not None:
-                            dbg["emitted"] += 1
-                        callback(np.ascontiguousarray(carry[:blocksize], dtype=np.float32))
-                        carry = carry[blocksize:]
+                    # avanzamento ancorato all'audio davvero consumato: cosi'
+                    # la sintesi zero non conta due volte il tempo di drain
+                    last_data = min(time.monotonic(), last_data + gained)
             finally:
                 _release(device)
         except Exception as exc:
