@@ -1186,7 +1186,7 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `7066994` (tag `v1.0.21`, release con zip `noscribe-live-20261203-2008.zip`, 731.551 byte: distribuzione alleggerita + `timeline.md`; prima `2fd682d` avviso buffer/silenzio, `6c58c56` forma d'onda, `cb67b9f` pannello Prestazioni, `daf29f8` Livella voce, `e78cc25` avviso lingua parlata; `d7bc612` release v1.0.20 Isola voce). Precedente: `903c57c` (release v1.0.18: esito dell'installazione DirectShow verificato, motivo ffmpeg corretto e riparazione della registrazione, `APP_VERSION` = 1.0.18; `2b90412` release v1.0.17: re-registrazione del filtro audio DirectShow a 64-bit dopo l'installazione, motivo ffmpeg nel hint e stop ai prompt ripetuti; `b8d7576` release v1.0.16: avviso DirectShow visibile e installazione guidata di screen-capture-recorder, `APP_VERSION` = 1.0.16; `6a30081` release v1.0.15: sorgente DirectShow ffmpeg e ring WASAPI da 1 s; `600572e` release v1.0.14: priorità alla cattura; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `69de313` (tag `v1.0.21`, release con asset `noscribe-live-20261203-2213.zip`, 731.610 byte: distribuzione alleggerita + `timeline.md`; commit della release `7066994`, handoff `01a086d`; prima `2fd682d` avviso buffer/silenzio, `6c58c56` forma d'onda, `cb67b9f` pannello Prestazioni, `daf29f8` Livella voce, `e78cc25` avviso lingua parlata; `d7bc612` release v1.0.20 Isola voce). Precedente: `903c57c` (release v1.0.18: esito dell'installazione DirectShow verificato, motivo ffmpeg corretto e riparazione della registrazione, `APP_VERSION` = 1.0.18; `2b90412` release v1.0.17: re-registrazione del filtro audio DirectShow a 64-bit dopo l'installazione, motivo ffmpeg nel hint e stop ai prompt ripetuti; `b8d7576` release v1.0.16: avviso DirectShow visibile e installazione guidata di screen-capture-recorder, `APP_VERSION` = 1.0.16; `6a30081` release v1.0.15: sorgente DirectShow ffmpeg e ring WASAPI da 1 s; `600572e` release v1.0.14: priorità alla cattura; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8. `File…`, OGG di sessione, blocchi a pausa e overlay senza bordo sono nella
@@ -1214,7 +1214,7 @@ all'app l'esito reale dell'installazione (DLL mancanti / regsvr32 fallito) e pro
 Ricarica la sola registrazione quando le DLL ci sono ma il filtro non viene elencato.
 `APP_VERSION` in `app/update.py` è `1.0.21` (era `1.0.18` quando questo paragrafo è stato scritto).
 Release **v1.0.21**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.21
-con asset `noscribe-live-20261203-2008.zip` (731.551 byte) — pannello Prestazioni + forma
+con asset `noscribe-live-20261203-2213.zip` (731.610 byte) — pannello Prestazioni + forma
 d'onda, Livella voce, avviso lingua parlata, avviso buffer distinto dal silenzio, zip senza
 gli script dev e `handoff.md`. `releases/latest` verificato dopo la pubblicazione (l'updater
 in-app la offre).
@@ -1258,6 +1258,11 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
+- 2026-12-03 22:13: ripubblicato l'asset di **v1.0.21** come
+  `noscribe-live-20261203-2213.zip` (731.610 byte): stesso codice, `timeline.md` dentro il
+  pacchetto che cita la tag invece del proprio nome di file (così resta vera). Sostituito via
+  REST (`DELETE /releases/assets/828621926` + upload su `uploads.github.com`); l'asset
+  precedente `noscribe-live-20261203-2008.zip` (731.551 byte) aveva già 2 download.
 - 2026-12-03 20:12: pubblicata release **v1.0.21** (`noscribe-live-20261203-2008.zip`,
   731.551 byte, tag `v1.0.21`, commit `7066994`) con pannello Prestazioni + forma d'onda,
   Livella voce, avviso lingua parlata, avviso buffer/silenzio e zip alleggerito;
