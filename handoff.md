@@ -157,6 +157,12 @@ https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
 - UI: casella **Isola voce** in `row2c`, download dedicato con messaggi
   `voice_model_progress`/`voice_model_done` nella pompa UI; `_transcribe_feed` estratto da
   `_worker` (stesso comportamento, riusato anche per il flush).
+- **Comportamento noto di Whisper** (segnalato dall'utente, NON è un bug dell'app): la voce del
+  menu **Lingua** viene passata a faster-whisper come lingua di **decodifica**
+  (`app/engine.py`, `kwargs["language"]`), quindi con Lingua=`Italiano` e parlato inglese il
+  modello **traduce da sé** anche con Traduzione=`Nessuna`. Decisione dell'utente: comportamento
+  invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
+  sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
 Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
@@ -245,9 +251,8 @@ coda è piena (la barra mostra `coda N · ritardo ~Xs` e un avviso oltre 15 s), 
 del microfono e interruzioni del loopback, e se la GPU non parte ripiega su un **modello adatto
 alla CPU** invece di usare quello scelto per la GPU. Incluso nella v1.0.7.
 Il limite dei blocchi è ora scegliibile in UI (**Blocchi**, 2–15 s, default 4) e il VAD di
-Whisper è disattivabile con **Filtro voce**: serve per i brani musicali, dove il VAD tarato
-sulla voce può scartare la voce sopra lo strumentale. Con il filtro attivo compare lo slider
-**Soglia** (0,10–0,90, default 0,50; basso = più permissivo). Incluse nella v1.0.7.
+Whisper era disattivabile con **Filtro voce** + slider **Soglia** (v1.0.7; **rimossi in
+v1.0.20** perché il VAD non separa la voce dalla musica: al loro posto **Isola voce**).
 **Blocchi variabili guidati dalla pausa** (incluso nella v1.0.9): il
 segmenter chiude il blocco quando la pausa nel parlato raggiunge **Pausa** (0,2–2,0 s,
 default 0,4, salvata in `pause_seconds`) e altrimenti al limite massimo **Blocchi**
@@ -298,7 +303,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Filtro voce** (VAD) e **Soglia** VAD (0,10–0,90, slider attivo solo con il filtro) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) configurabile, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/media.py` | decodifica file audio/video con PyAV in PCM float32 mono 16 kHz (`decode_media`, cancellabile) e `speech_only` che replica il VAD Silero di faster-whisper (stessi parametri: threshold, min_silence 300 ms, pad 80 ms) per salvare l'audio effettivamente trascritto |
 | `app/session_audio.py` | `OggRecorder`: OGG/Opus mono con i chunk PCM inviati al motore (frame `fltp` 16 kHz, pts cumulativi, flush alla chiusura) |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
@@ -385,14 +390,15 @@ subito (loop tipici di Whisper, es. «queste due caselle queste due caselle»). 
 trascrive in ordine FIFO e aggiorna la UI appena il blocco è pronto (con la traduzione, se
 attiva).
 
-**Filtro voce** (`vad_filter` in `config.json`) attiva il VAD di Whisper dentro ogni blocco:
-utile per la voce, controproducente per la musica perché può scartare la voce sopra lo
-strumentale. Con il filtro attivo lo slider **Soglia** (`vad_threshold`, 0,10–0,90, default
-0,50) regola la sensibilità Silero: valori bassi tengono più voce (anche sopra la musica),
-valori alti sono più selettivi; è disabilitato quando il filtro è spento. Per un brano conviene
-abbassare la soglia (es. 0,30), scegliere la lingua invece di `Auto` e, se serve più contesto,
-alzare `Pausa` (es. 1,0 s) e `Blocchi` a 10–15 s. Non è una separazione voce/musica: per quella servirebbe un modello
-dedicato (Demucs), escluso perché troppo pesante per il realtime e per i PC senza GPU.
+**Isola voce** (`voice_isolation` in `config.json`, default **false**) separa la voce con
+MDX-Net (`app/voice_isolator.py`, modello `UVR-MDX-NET-Voc_FT` via onnxruntime) prima di
+passare l'audio al motore: toglie musica e rumori sovrapposti, cosa che il VAD non può fare.
+Costo: ~0,6x del tempo reale su CPU (i7-5820K misurato), finestra da 5,92 s (i primi ~6 s di
+sessione non producono output) e ~64 MB di modello scaricato al primo uso con SHA256. La coda
+finale viene scaricata e trascritta alla stop (`flush`). Non si applica alla trascrizione
+**File…**, che usa l'audio del file com'è. Il **VAD interno di faster-whisper** resta sempre
+attivo (`vad_filter=True` di default nel motore) e scarta silenzio/brani puri. Per un brano:
+**Isola voce** + lingua parlata invece di `Auto`, `Pausa` 1,0 s e `Blocchi` 10–15 s.
 
 La coda non ha più limite e l'audio non viene mai scartato: se il modello è più lento del
 parlato la coda cresce e la barra mostra `coda N · ritardo ~Xs`; oltre 15 s compare un avviso
@@ -453,11 +459,12 @@ Pulsante **File…** accanto ad Avvia (`_transcribe_file`, stato `file`). Fasi:
   accanto al `.txt`: stesso stem, estensione `.ogg`; **bitrate libopus 128 kbps**, il
   nome è scritto nell'header
   (`Audio: … (Opus mono 128 kbps, chunk inviati al motore)`).
-- Nel worker, per ogni blocco con ≥4000 campioni, si applica `media.speech_only`
-  (stesse opzioni Silero del motore: threshold UI, min_silence 300 ms, pad 80 ms) e si
-  passa l'audio filtrato a `eng.transcribe(..., vad_filter=False)`: il modello riceve
-  esattamente il PCM salvato in OGG. Con **Filtro voce** spento l'audio salvato è il
-  blocco intero. Blocchi senza parlato non arrivano al motore e non vengono scritti.
+- Nel worker, per ogni blocco con ≥4000 campioni, `feed` è il blocco intero, o l'uscita di
+  `VoiceIsolator.process(feed)` se **Isola voce** è attivo; lo stesso `feed` va a
+  `eng.transcribe(...)` e a `recorder.write(...)`: il modello riceve esattamente il PCM
+  salvato in OGG. Blocchi troppo corti (`worker_short`) non arrivano al motore e non vengono
+  scritti; con l'isolamento attivo i blocchi in riempimento della finestra non producono
+  output e vengono saltati (nessun campione perso).
 - L'OGG è Opus mono (container 48 kHz, sorgente 16 kHz); dura quanto il parlato
   effettivamente trascritto, non quanto la cattura. Scrittura e chiusura sono nel
   `finally` del worker; errori di registrazione sono loggati e non fermano la sessione;
@@ -810,10 +817,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   il blocco è più completo ma arriva più tardi; un taglio al tetto `Blocchi` (parlato senza
   pause) può spezzare una parola: il blocco conserva fino a 0,5 s di audio precedente
   all'inizio del parlato ma non ripete audio già trascritto, e il `prompt_tail` dà continuità.
-- Musica: il VAD di Whisper è tarato sulla voce e può scartare la voce sopra lo strumentale;
-  per i brani togliere **Filtro voce**, scegliere la lingua e usare blocchi 10–15 s. Non c'è
-  separazione dei sorgenti: un servizio online con `large-v3` su GPU e file intero può restare
-  superiore, soprattutto su PC senza GPU.
+- Musica: con **Isola voce** (v1.0.20) la separazione MDX-Net rimuove lo strumentale (musica
+  sintetica −60 dB nei test) prima della trascrizione; senza, il VAD di Whisper scarta solo il
+  silenzio e i passaggi di sola musica. Un servizio online con `large-v3` su GPU e file intero
+  può restare superiore: qui il vincolo è il tempo reale e i PC senza GPU.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo come fallback del loopback, non serve più
   per il percorso primario; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in

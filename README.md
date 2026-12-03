@@ -102,16 +102,21 @@ build.cmd
    installato), la dimensione occupata, il download con avanzamento, la rimozione e **Usa**.
    Se avvii con un modello mancante, l'app chiede conferma indicando la dimensione prima di
    scaricarlo: non parte mai senza modello né va in errore per un download mancante.
-4. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
+4. **Lingua**: `Auto` (default) oppure una lingua fissa. **Attenzione**: per Whisper la
+   lingua scelta è la lingua di **uscita** del modello, non solo quella parlata. Se imposti
+   `Italiano` e qualcuno parla inglese, il modello **traduce da sé** e il testo arriva già in
+   italiano, anche con **Traduzione = Nessuna**. È il comportamento del modello, non un
+   passaggio dell'app: non esiste un'opzione "trascrizione verbatim" con lingua fissa.
+   Per il testo nella lingua originale usa `Auto`; se vuoi la lingua fissa per migliorare il
+   riconoscimento, impostala sulla lingua che verrà davvero parlata.
+5. **Traduzione** (opzionale, vedi sotto): *Nessuna*, *Locale (NLLB)* o *DeepL*, con lingua
    di destinazione. La traduzione appare sotto ogni frase.
-5. **Avvia**. La trascrizione appare a **blocchi variabili**: il motore chiude il blocco
+6. **Avvia**. La trascrizione appare a **blocchi variabili**: il motore chiude il blocco
    quando rileva una pausa nel parlato (**Pausa**, 0,2–2,0 s, default 0,4) e altrimenti al
    raggiungimento del limite massimo (**Blocchi**, 2–15 s, default 4). Una pausa più lunga
    raggruppa frasi più complete ma ritarda l'uscita; valori bassi sono più reattivi.
-   **Filtro voce** attiva il VAD di Whisper, utile per la voce ma non per
-   la musica (può tagliare la voce sopra lo strumentale): toglilo per i brani musicali.
-   La **Soglia** (0,10–0,90, default 0,50) è attiva solo con il filtro: valori bassi tengono
-   più voce (anche sopra la musica), valori alti sono più selettivi.
+   Il VAD interno di Whisper scarta silenzio e tratti di sola musica; per rimuovere la musica
+   **sovrapposta** alla voce usa **Isola voce** (vedi sotto).
    La barra di stato mostra la coda e, se il PC non tiene il passo, il ritardo stimato
    (`ritardo ~12 s`) con un avviso: in quel caso usa `small` su CPU oppure la GPU.
    `Copia` e `Salva` esportano il testo.
@@ -140,7 +145,8 @@ build.cmd
 La casella **Isola voce** (riga *Opacità testo*, **spenta di default**) applica la
 separazione MDX-Net (modello `UVR-MDX-NET-Voc_FT` via ONNX, come UVR): alla
 trascrizione e all'eventuale OGG arriva **solo la voce** — musica e rumori di sottofondo
-vengono rimossi. Al primo uso scarica il modello (~64 MB, una volta sola) con verifica
+vengono rimossi. Vale per la trascrizione **in tempo reale**; con **File…** l'audio del
+filmato viene trascritto com'è. Al primo uso scarica il modello (~64 MB, una volta sola) con verifica
 SHA256. Il separatore lavora a finestre di ~6 s su CPU: nei primi secondi di sessione
 non esce ancora nulla e il calcolo costa circa il 60% del tempo reale su un PC recente —
 se la macchina non basta, la coda si allunga e compare l'avviso di ritardo, come per gli
@@ -153,8 +159,9 @@ la scheda audio. Accetta i formati più comuni (`mp3`, `wav`, `m4a`, `aac`, `fla
 `opus`, `wma`, `mp4`, `mkv`, `mov`, `avi`, `webm`): l'audio viene decodificato in locale
 con PyAV/ffmpeg, quindi non serve convertirlo prima.
 
-- usa **Modello**, **Lingua**, **Filtro voce/Soglia** e **Traduzione** impostati nella
-  finestra; se il modello manca lo scarica con la solita conferma;
+- usa **Modello**, **Lingua** e **Traduzione** impostati nella
+  finestra; se il modello manca lo scarica con la solita conferma
+  (**Isola voce** si applica solo alla trascrizione in tempo reale);
 - mostra l'avanzamento percentuale nella barra di stato e il pulsante **Avvia** diventa
   **Annulla** durante l'elaborazione;
 - se c'è già una trascrizione nella finestra, chiede se svuotarla o aggiungere il file
@@ -363,14 +370,17 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   e controlla in `logs/app.log` le righe `chunk … infer … coda`. L'app non scarta più l'audio:
   se il ritardo cresce, ferma la sessione e riavviala con un modello più leggero. Su CPU i
   modelli `medium`, `large-v3` e `large-v3-turbo` possono non essere in tempo reale.
-- *Un brano musicale esce peggio di un servizio online*: il VAD è tarato sulla voce e può
-  scartare la voce sopra la musica. Abbassa la **Soglia** (es. 0,30), alza **Pausa** (es. 1,0 s)
-  e porta **Blocchi** a 10–15 s, e scegli la lingua invece di `Auto`: il contesto più lungo e la
-  lingua fissa recuperano molto.
-  Se restano buchi, prova a togliere del tutto **Filtro voce**, sapendo che nei passaggi
-  strumentali possono comparire parole inventate. Non è
-  una separazione voce/musica vera: per quella serve un modello dedicato (es. Demucs), non
-  incluso perché troppo pesante per il tempo reale e per i PC senza GPU.
+- *Un brano musicale esce peggio di un servizio online*: attiva **Isola voce**, che rimuove
+  lo strumentale e lascia solo la voce (costo: ~0,6x del tempo reale su CPU e ~6 s di coda
+  iniziale), e scegli la **lingua parlata** invece di `Auto`: il contesto più lungo e la
+  lingua fissa recuperano molto. Senza isolamento, il VAD interno di Whisper scarta il
+  silenzio e i tratti di sola musica ma non può separare la voce sopra lo strumentale, e nei
+  passaggi puramente musicali possono comparire parole inventate: alza **Pausa** (es. 1,0 s)
+  e porta **Blocchi** a 10–15 s per dare al modello frasi più complete.
+- *Il testo arriva nella lingua sbagliata / sembra già tradotto*: con **Lingua** fissa il
+  modello produce testo in **quella** lingua, quindi con parlato diverso traduce da sé anche
+  con **Traduzione = Nessuna**. Metti `Auto` per il testo originale, o imposta la lingua che
+  verrà davvero parlata.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider
   (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
 - *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa
