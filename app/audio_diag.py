@@ -1,11 +1,10 @@
-"""Contatori della pipeline audio: cattura -> segmenter -> VAD -> motore.
+"""Contatori della pipeline audio: cattura -> segmenter -> motore.
 
 Ogni campione che entra nel callback di cattura deve finire in uno dei rami
 misurati, cosi' un totale che non torna indica dove viene perso audio:
 
     capture_samples = seg_out + seg_drop_pre + seg_drop_tail + seg_drop_short
-    seg_out         = worker_short + vad_in
-    vad_in          = vad_out + vad_removed        (vad_out e' cio' che il motore trascrive)
+    seg_out         = worker_short + engine_in   (engine_in = al motore)
 """
 
 import threading
@@ -32,10 +31,7 @@ FIELDS = (
     "queue_samples",
     "worker_chunks",
     "worker_short",
-    "vad_in",
-    "vad_out",
-    "vad_removed",
-    "vad_silent",
+    "engine_in",
     "engine_chunks",
     "engine_empty",
     "ogg_samples",
@@ -70,8 +66,8 @@ class AudioDiag:
         return (
             "diag audio: %.1fs catturati %.1fs (%d blocchi) · buchi %d (%.1fs) · "
             "persi dal driver %d · ripetuti %d (%.1fs) · segmenter out %.1fs "
-            "(pre %.1fs, coda %.1fs, corti %.1fs, %d chunk) · vad %.1fs -> %.1fs "
-            "(-%.1fs, %d senza voce) · motore %d chunk (%d senza testo, %d ripetuti) "
+            "(pre %.1fs, coda %.1fs, corti %.1fs, %d chunk) · al motore %.1fs "
+            "· motore %d chunk (%d senza testo, %d ripetuti) "
             "· ogg %.1fs"
             % (
                 c["elapsed"], _s(c["capture_samples"]), c["capture_blocks"],
@@ -79,7 +75,7 @@ class AudioDiag:
                 c["capture_repeats"], _s(c["capture_repeat_samples"]),
                 _s(c["seg_out"]), _s(c["seg_drop_pre"]), _s(c["seg_drop_tail"]),
                 _s(c["seg_drop_short"]), c["seg_chunks"],
-                _s(c["vad_in"]), _s(c["vad_out"]), _s(c["vad_removed"]), c["vad_silent"],
+                _s(c["engine_in"]),
                 c["engine_chunks"], c["engine_empty"], c["feed_repeats"],
                 _s(c["ogg_samples"]),
             )
@@ -96,16 +92,14 @@ class AudioDiag:
         return (
             "t=%6.1fs | catturati %9.2fs%s | buchi %d (%.2fs) persi_driver %d "
             "ripetuti %d (%.2fs) | seg_out %8.2fs pre %.2f coda %.2f corti %.2f | "
-            "vad %.2fs->%.2fs (-%.2fs, %d vuoti) | motore %d chunk %d vuoti %d ripetuti | "
-            "ogg %.2fs"
+            "motore %.2fs | %d chunk %d vuoti %d ripetuti | ogg %.2fs"
             % (
                 snap["elapsed"], _s(snap["capture_samples"]), rate,
                 snap["capture_gaps"], _s(snap["capture_gap_samples"]), lost,
                 snap["capture_repeats"], _s(snap["capture_repeat_samples"]),
                 _s(snap["seg_out"]), _s(snap["seg_drop_pre"]),
                 _s(snap["seg_drop_tail"]), _s(snap["seg_drop_short"]),
-                _s(snap["vad_in"]), _s(snap["vad_out"]), _s(snap["vad_removed"]),
-                snap["vad_silent"], snap["engine_chunks"], snap["engine_empty"],
+                _s(snap["engine_in"]), snap["engine_chunks"], snap["engine_empty"],
                 snap["feed_repeats"], _s(snap["ogg_samples"]),
             )
         )

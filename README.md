@@ -120,8 +120,7 @@ build.cmd
    timestamp (vedi sotto). I salvataggi automatici in `transcripts/` sono **opzionali**,
    con due caselle nella riga *Opacità testo*: **Salva log testo**
    (`sessione-<data>.txt`) e **Salva audio OGG 128 kbps** (`sessione-<data>.ogg`, Opus
-   mono con l'audio effettivamente inviato al motore, quindi dopo il filtro voce se
-   attivo). Sono entrambe **spente di default**: spunta ciò che vuoi salvare, la scelta
+   mono con l'audio catturato dalla sorgente). Sono entrambe **spente di default**: spunta ciò che vuoi salvare, la scelta
    resta in `config.json` e vale dalla sessione successiva. L'intestazione del `.txt`
    riporta il nome del file audio.
    La casella **Log audio** (anch'essa opzionale, spenta di default) scrive in
@@ -129,12 +128,12 @@ build.cmd
    gli stalli della cattura (`buchi`), le perdite segnalate dal driver WASAPI
    (`persi_driver`), i blocchi **identici consecutivi** consegnati dal dispositivo
    (`ripetuti`, con i campioni coinvolti), i campioni scartati dal segmentatore (pre-roll,
-   coda di silenzio, blocchi troppo corti), quelli rimossi dal **filtro voce** e quelli
+   coda di silenzio, blocchi troppo corti) e quelli
    arrivati al motore, oltre all'audio effettivamente registrato. Se `ripetuti` cresce, il
    dispositivo sta consegnando a loop lo stesso buffer e anche il testo si ripeterà. Lo
    stesso riepilogo compare ogni 15 s in
    `logs/app.log` (righe `diag audio:`), così si vede subito se l'audio si perde nella
-   cattura, nel filtro o nella trascrizione.
+   cattura o nella trascrizione.
 
 ### Trascrivere un file
 
@@ -342,8 +341,7 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
 - *Mancano pezzi di parlato*: attiva **Log audio** e guarda `logs/audio-<data>.txt` (o le
   righe `diag audio:` in `logs/app.log`). Se `catturati` cresce meno del tempo trascorso o
   `persi_driver`/`buchi` aumentano, l'audio si perde nella cattura (loopback o driver);
-  se quasi tutto è in `vad -`, è il **Filtro voce** a tagliare (abbassa la Soglia o
-  disattivalo); i campioni in `pre`/`coda` sono silenzio scartato dal segmentatore.
+  i campioni in `pre`/`coda` sono silenzio scartato dal segmentatore.
 - *Il testo si ripete sempre uguale / l'audio salvato suona a loop*: se in **Log audio**
   `ripetuti` cresce, il dispositivo consegna sempre lo stesso blocco (spesso un cavo
   virtuale o un microfono in stallo): scegli un altro ingresso, premi **Ricarica** e

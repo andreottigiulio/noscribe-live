@@ -347,24 +347,6 @@ class App(tk.Tk):
         )
         self.pause_combo.pack(side="left", padx=(6, 14))
         self.pause_combo.bind("<<ComboboxSelected>>", self._on_pause_selected)
-        self.vad_var = tk.BooleanVar(value=bool(self.cfg.get("vad_filter", True)))
-        self.vad_check = ttk.Checkbutton(
-            row2b, text="Filtro voce", variable=self.vad_var, command=self._on_vad_changed
-        )
-        self.vad_check.pack(side="left")
-        ttk.Label(row2b, text="Soglia").pack(side="left", padx=(12, 0))
-        self.vad_thr_var = tk.DoubleVar(value=self._vad_threshold())
-        self.vad_scale = ttk.Scale(
-            row2b, from_=0.10, to=0.90, length=100,
-            variable=self.vad_thr_var, command=self._on_vad_threshold,
-        )
-        self.vad_scale.pack(side="left", padx=(4, 4))
-        self.vad_thr_lbl = ttk.Label(
-            row2b, text=("%.2f" % self._vad_threshold()).replace(".", ","),
-            style="Hint.TLabel", width=4,
-        )
-        self.vad_thr_lbl.pack(side="left")
-        self._update_vad_scale_state()
 
         row2c = ttk.Frame(controls)
         row2c.pack(fill="x", pady=(6, 0))
@@ -492,7 +474,7 @@ class App(tk.Tk):
 
         self._input_widgets = [
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
-            self.lang_combo, self.seg_combo, self.pause_combo, self.vad_check, self.vad_scale,
+            self.lang_combo, self.seg_combo, self.pause_combo,
             self.save_text_check, self.save_audio_check, self.save_diag_check,
             self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
@@ -812,39 +794,6 @@ class App(tk.Tk):
         if 0 <= pos < len(PAUSE_CHOICES):
             self.cfg["pause_seconds"] = PAUSE_CHOICES[pos]
             config.save(self.cfg)
-
-    def _vad_threshold(self):
-        try:
-            thr = float(self.cfg.get("vad_threshold", 0.5))
-        except (TypeError, ValueError):
-            thr = 0.5
-        return min(0.9, max(0.1, thr))
-
-    def _on_vad_changed(self):
-        self.cfg["vad_filter"] = bool(self.vad_var.get())
-        config.save(self.cfg)
-        self._update_vad_scale_state()
-
-    def _on_vad_threshold(self, value=None):
-        try:
-            thr = float(value if value is not None else self.vad_thr_var.get())
-        except (TypeError, ValueError):
-            return
-        thr = min(0.9, max(0.1, thr))
-        self.cfg["vad_threshold"] = round(thr, 2)
-        label = getattr(self, "vad_thr_lbl", None)
-        if label is not None:
-            label.configure(text=("%.2f" % thr).replace(".", ","))
-        if self._vad_save_after is not None:
-            self.after_cancel(self._vad_save_after)
-        self._vad_save_after = self.after(300, self._save_vad_threshold)
-
-    def _save_vad_threshold(self):
-        self._vad_save_after = None
-        config.save(self.cfg)
-
-    def _update_vad_scale_state(self):
-        self.vad_scale.configure(state="normal" if self.vad_var.get() else "disabled")
 
     # ---------- models ----------
 
@@ -1327,8 +1276,6 @@ class App(tk.Tk):
             segments, detected = eng.transcribe_file(
                 audio,
                 language=self.cfg.get("language"),
-                vad_filter=bool(self.cfg.get("vad_filter", True)),
-                vad_threshold=self._vad_threshold(),
                 total_duration=total_s,
                 progress=progress,
                 stop=stop_event,
@@ -1556,7 +1503,7 @@ class App(tk.Tk):
                          "stimati sull'orologio; persi_driver = data discontinuity WASAPI "
                          "o overflow dell'ingresso (non usato da DirectShow); "
                          "pre/coda/corti = campioni scartati dal segmenter; "
-                         "vad = filtro voce (in -> al motore); ogg = campioni registrati\n")
+                         "ogg = campioni registrati\n")
                 while not stop.wait(1.0):
                     snap = diag.snapshot()
                     fh.write(audio_diag_mod.AudioDiag.line(snap, prev, lost()) + "\n")
@@ -1570,8 +1517,6 @@ class App(tk.Tk):
             log.exception("scrittura diagnostica audio fallita")
 
     def _worker(self, session_queue, stop_event, eng, translator, recorder=None):
-        vad_enabled = bool(self.cfg.get("vad_filter", True))
-        vad_threshold = self._vad_threshold()
         diag = self.audio_diag
         last_diag_log = time.time()
         prev_feed = None
@@ -1591,19 +1536,7 @@ class App(tk.Tk):
                     diag.add("worker_short", len(audio))
                     continue
                 feed = audio
-                diag.add("vad_in", len(audio))
-                if vad_enabled:
-                    try:
-                        feed = media_mod.speech_only(audio, vad_threshold)
-                    except Exception:
-                        log.exception("filtro voce fallito, uso l'audio intero")
-                        feed = audio
-                diag.add("vad_out", len(feed))
-                diag.add("vad_removed", len(audio) - len(feed))
-                if len(feed) == 0:
-                    diag.add("vad_silent")
-                    self.dropped += 1
-                    continue
+                diag.add("engine_in", len(feed))
                 if (
                     prev_feed is not None
                     and len(prev_feed) == len(feed)
@@ -1631,8 +1564,6 @@ class App(tk.Tk):
                         feed,
                         language=self.cfg.get("language"),
                         prompt=prompt,
-                        vad_filter=False,
-                        vad_threshold=vad_threshold,
                     )
                 except Exception as exc:
                     log.exception("errore di trascrizione")
@@ -1641,9 +1572,9 @@ class App(tk.Tk):
                 elapsed = time.time() - started
                 text = self._clean_text(text, duration)
                 log.info(
-                    "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs vad -%.2fs",
+                    "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
                     duration, elapsed, elapsed / duration if duration else 0.0,
-                    self.backlog_s, (len(audio) - len(feed)) / 16000.0,
+                    self.backlog_s,
                 )
                 if time.time() - last_diag_log >= 15:
                     last_diag_log = time.time()
@@ -2965,7 +2896,6 @@ class App(tk.Tk):
             else:
                 widget.configure(state="normal" if enabled else "disabled")
         if enabled:
-            self._update_vad_scale_state()
             self._update_translate_status()
         if self.models_win is not None:
             self._refresh_model_rows()

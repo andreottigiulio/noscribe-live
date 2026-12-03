@@ -1,4 +1,4 @@
-"""OGG recording / media decoding / VAD speech extraction."""
+"""OGG recording / media decoding."""
 import os
 import sys
 import tempfile
@@ -61,16 +61,6 @@ except media.MediaCancelled:
 else:
     raise AssertionError("MediaCancelled non sollevata")
 print("decode cancel: OK")
-
-w = wave.open(os.path.join(ROOT, "devtest", "samples", "jfk.wav"))
-speech = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
-speech = speech.astype(np.float32) / 32768.0
-kept = media.speech_only(speech, threshold=0.5)
-print("vad jfk: %d -> %d samples" % (speech.size, kept.size))
-assert 0 < kept.size <= speech.size
-silence = np.zeros(16000 * 2, dtype=np.float32)
-assert media.speech_only(silence, threshold=0.5).size == 0
-print("vad silence: discarded")
 
 for path in (ogg, wav):
     os.remove(path)

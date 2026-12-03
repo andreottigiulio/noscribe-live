@@ -76,7 +76,7 @@ for _ in range(3):
     app.update()
 print("compute:", app.compute_var.get(), "| cuda:", app.cuda_count, "| gpu_info:", app.gpu_info_var.get())
 print("model:", app.model_combo.get(), "| lang:", app.lang_combo.get())
-print("segment:", app.seg_combo.get(), "| vad:", app.vad_var.get())
+print("segment:", app.seg_combo.get())
 assert app.seg_combo.get().endswith(" s")
 app.seg_combo.current(6)  # 10 s
 app._on_segment_selected()
@@ -90,19 +90,6 @@ assert app.pause_combo.get() == "1.0 s"
 app.pause_combo.current(main.PAUSE_CHOICES.index(0.4))
 app._on_pause_selected()
 assert app.cfg["pause_seconds"] == 0.4, app.cfg["pause_seconds"]
-assert str(app.vad_scale.cget("state")) == "normal"
-app.vad_var.set(False)
-app._on_vad_changed()
-assert app.cfg["vad_filter"] is False
-assert str(app.vad_scale.cget("state")) == "disabled"
-app.vad_var.set(True)
-app._on_vad_changed()
-assert str(app.vad_scale.cget("state")) == "normal"
-app.vad_thr_var.set(0.3)
-app._on_vad_threshold(0.3)
-app.update()
-assert abs(app.cfg["vad_threshold"] - 0.3) < 0.001
-assert app.vad_thr_lbl.cget("text") == "0,30"
 print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
 
 app.trans_provider_combo.current(1)
@@ -642,8 +629,6 @@ assert app.tray is None and tray.stopped
 cfg = main.config.load()
 cfg["close_to_tray"] = False
 cfg["segment_seconds"] = 4
-cfg["vad_filter"] = True
-cfg["vad_threshold"] = 0.5
 cfg["save_session_text"] = False
 cfg["save_session_audio"] = False
 cfg["save_audio_diag"] = False

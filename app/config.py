@@ -40,8 +40,6 @@ DEFAULTS = {
     "language": "auto",
     "segment_seconds": 4,
     "pause_seconds": 0.4,
-    "vad_filter": True,
-    "vad_threshold": 0.5,
     "compute": "auto",
     "always_on_top": False,
     "overlay_enabled": False,

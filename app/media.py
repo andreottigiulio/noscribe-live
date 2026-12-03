@@ -33,20 +33,3 @@ def decode_media(path, rate=16000, stop=None):
         return np.zeros(0, dtype=np.float32), 0.0
     audio = np.concatenate(parts)
     return audio, audio.size / float(rate)
-
-
-def speech_only(audio, threshold=0.5):
-    """Riproduce il filtro voce di faster-whisper e restituisce solo il parlato."""
-    from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
-
-    audio = np.asarray(audio, dtype=np.float32).reshape(-1)
-    options = VadOptions(
-        threshold=threshold, min_silence_duration_ms=300, speech_pad_ms=80
-    )
-    stamps = get_speech_timestamps(audio, options)
-    if not stamps:
-        return np.zeros(0, dtype=np.float32)
-    chunks, _meta = collect_chunks(audio, stamps)
-    if len(chunks) == 1:
-        return chunks[0]
-    return np.concatenate(chunks)

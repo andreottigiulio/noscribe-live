@@ -120,6 +120,19 @@ registrazione 32/64 bit, un UAC) e riporta l'esito (0/3/4); `filter_dlls()` vien
 dopo il setup. `APP_VERSION` = 1.0.18.
 Release **v1.0.18** pubblicata su GitHub (`noscribe-live-20261203-0222.zip`, 734.065 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
+**v1.0.20 (non rilasciata, working tree)** — opzione **Filtro voce** rimossa:
+- L'utente chiarisce che per "filtro voce" intende togliere musica/rumori e lasciare solo la
+  voce. Il vecchio filtro era Silero VAD con soglia in UI: scarta i pezzi di **sola** musica o
+  rumore, ma non può rimuovere la musica **sovrapposta** alla voce — servirebbe un modello di
+  separazione sorgenti (Demucs/simili), non fattibile in realtime sui PC target → l'opzione
+  esce dalla UI (casella + slider Soglia, chiavi `vad_filter`/`vad_threshold` in `config.json`,
+  `speech_only` in `app/media.py`). Rimane il **VAD interno di faster-whisper** (`vad_filter=True`
+  di default sia in realtime sia nei file) che pulisce silenzio/musica pura a costo trascrizione.
+- Diagnostica: contatori `vad_in/vad_out/vad_removed/vad_silent` sostituiti da `engine_in`
+  (identità `seg_out = worker_short + engine_in`); testata e riepilogo aggiornati.
+- Test: `media_test` senza sezione VAD, `smoke_ui` senza controlli soglia, `integration` OK;
+  `engine_flags_test` resta (l'API del motore accetta ancora `vad_filter`/`vad_threshold`).
+
 Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
 **nativo** + validazione su
