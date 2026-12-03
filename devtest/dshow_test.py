@@ -170,6 +170,43 @@ def test_installer_guard_and_checksum():
     print("OK installer: URL/sha pinnati e file corrotto rifiutato")
 
 
+def test_install_script_registers_64bit():
+    import tempfile
+
+    tmp = tempfile.mkdtemp()
+    original = dshow.ffmpeg_mod.TOOLS_DIR
+    dshow.ffmpeg_mod.TOOLS_DIR = tmp
+    try:
+        path = dshow.install_script()
+        assert path.endswith("scrcap-install.cmd"), path
+        with open(path, "r", encoding="ascii") as fh:
+            text = fh.read()
+        assert "/SILENT" in text and "/SUPPRESSMSGBOXES" in text
+        assert "System32\\regsvr32.exe" in text
+        assert "SysWOW64\\regsvr32.exe" in text
+        assert "audio_sniffer-x64.dll" in text
+        assert "Screen Capturer Recorder" in text
+    finally:
+        dshow.ffmpeg_mod.TOOLS_DIR = original
+        import shutil
+
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("OK script di installazione registra i filtri 32 e 64 bit")
+
+
+def test_list_error_text_picks_ffmpeg_reason():
+    text = (
+        "[in#0 @ 1] Could not enumerate video devices (or none found).\n"
+        "[in#0 @ 1] Could not enumerate audio only devices (or none found).\n"
+        "dummy: Immediate exit requested\n"
+    )
+    assert dshow.list_error_text(text) == (
+        "Could not enumerate audio only devices (or none found)."
+    )
+    assert dshow.list_error_text("") == ""
+    print("OK motivazione ffmpeg estratta per l'elenco vuoto")
+
+
 test_parse_audio_section_only()
 test_parse_empty_and_video_only()
 test_guess_prefers_system_audio()
@@ -177,4 +214,6 @@ test_capture_delivers_blocks_and_reports_eof()
 test_capture_start_fails_with_ffmpeg_error()
 test_stop_is_idempotent()
 test_installer_guard_and_checksum()
+test_install_script_registers_64bit()
+test_list_error_text_picks_ffmpeg_reason()
 print("dshow OK")

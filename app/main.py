@@ -198,6 +198,7 @@ class App(tk.Tk):
         self._ffmpeg_downloading = False
         self._scrcap_downloading = False
         self._dshow_setup_open = False
+        self._dshow_info_shown = False
         self._model_dl_name = None
         self._model_dl_dir = None
         self._model_dl_last = 0.0
@@ -445,7 +446,10 @@ class App(tk.Tk):
             side="left", padx=(12, 0))
 
         self.hint_var = tk.StringVar(value="")
-        self.hint_lbl = ttk.Label(self, textvariable=self.hint_var, style="Hint.TLabel")
+        self.hint_lbl = ttk.Label(
+            self, textvariable=self.hint_var, style="Hint.TLabel",
+            wraplength=740, justify="left",
+        )
         self.hint_lbl.pack(fill="x", padx=16, pady=(6, 0))
 
         ttk.Separator(self).pack(fill="x", padx=14, pady=(8, 0))
@@ -523,6 +527,9 @@ class App(tk.Tk):
             if mode == "dshow" and not initial and prompt:
                 self.after(50, self._offer_dshow_setup)
             return
+        if mode == "dshow" and self.cfg.get("scrcap_attempted"):
+            self.cfg["scrcap_attempted"] = False
+            config.save(self.cfg)
         positions = {d["index"]: pos for pos, d in enumerate(self.devices)}
         if mode == "loopback":
             saved = self.cfg.get("loopback_index")
@@ -550,8 +557,17 @@ class App(tk.Tk):
             if not ffmpeg_mod.is_ready():
                 return ("DirectShow richiede ffmpeg: l'app propone di scaricarlo. "
                         "Premi Ricarica per riprovare.")
-            return ("Nessun dispositivo audio DirectShow rilevato: serve «virtual-audio-capturer» "
-                    "(screen-capture-recorder). Premi Ricarica per installarlo.")
+            reason = dshow_mod.last_list_error()
+            detail = (" (ffmpeg: %s)" % reason) if reason else ""
+            if self.cfg.get("scrcap_attempted"):
+                return (
+                    "Nessun dispositivo audio DirectShow rilevato%s. Il filtro è già stato "
+                    "installato: verifica che il PC abbia un'uscita audio attiva e riavvia. "
+                    "In alternativa usa «Audio di sistema (loopback)»." % detail
+                )
+            return ("Nessun dispositivo audio DirectShow rilevato%s: serve "
+                    "«virtual-audio-capturer» (screen-capture-recorder). Premi Ricarica per installarlo."
+                    % detail)
         return (
             "Nessuna periferica di input rilevata: attiva la virtual cable "
             "(es. VB-Audio CABLE) e premi Ricarica."
@@ -611,6 +627,23 @@ class App(tk.Tk):
                 ):
                     self._download_ffmpeg()
                 return
+            if self.cfg.get("scrcap_attempted"):
+                if not self._dshow_info_shown:
+                    self._dshow_info_shown = True
+                    reason = dshow_mod.last_list_error()
+                    messagebox.showinfo(
+                        "DirectShow — verifica",
+                        "L'installazione di screen-capture-recorder è già stata eseguita.\n\n"
+                        + ("ffmpeg risponde: %s\n\n" % reason if reason else "")
+                        + "Se «virtual-audio-capturer» non compare:\n"
+                        "• serve almeno un'uscita audio attiva sul PC (il filtro registra "
+                        "ciò che viene riprodotto);\n"
+                        "• riavvia il PC se l'installazione è appena avvenuta;\n"
+                        "• in alternativa usa «Audio di sistema (loopback)».\n\n"
+                        "I dettagli sono nel file di log dell'app.",
+                        parent=self,
+                    )
+                return
             size = dshow_mod.SCRCAP_SIZE / 1e6
             if not messagebox.askyesno(
                 "DirectShow — dispositivo mancante",
@@ -649,6 +682,7 @@ class App(tk.Tk):
             path = dshow_mod.ensure_installer(progress)
             self.ui_q.put(("scrcap_install", None))
             code = dshow_mod.run_installer(path)
+            log.info("DLL audio_sniffer installate: %s", dshow_mod.filter_dlls())
             self.ui_q.put(("scrcap_done", code))
         except Exception as exc:
             self.ui_q.put(("scrcap_failed", str(exc)))
@@ -2596,14 +2630,24 @@ class App(tk.Tk):
             code = msg[1]
             if code in (0, 3010):
                 log.info("screen-capture-recorder installato (codice %s)", code)
-                self._insert(None, "screen-capture-recorder installato (codice %s)." % code, "meta")
+                self.cfg["scrcap_attempted"] = True
+                config.save(self.cfg)
+                self._insert(
+                    None,
+                    "screen-capture-recorder installato (codice %s); filtri registrati 32/64 bit."
+                    % code,
+                    "meta",
+                )
                 self._refresh_devices(prompt=False)
                 found = any(
                     "virtual-audio-capturer" in d["name"].lower() for d in self.devices
                 )
+                reason = dshow_mod.last_list_error()
                 if found:
                     self._insert(None, "Dispositivo «virtual-audio-capturer» rilevato.", "meta")
                 else:
+                    if reason:
+                        self._insert(None, "ffmpeg: %s" % reason, "warn")
                     self._insert(
                         None,
                         "Dispositivo non ancora visibile: potrebbe servire un riavvio.",

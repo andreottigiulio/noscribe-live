@@ -35,6 +35,7 @@ DEFAULTS = {
     "device_index": None,
     "loopback_index": None,
     "dshow_device": "",
+    "scrcap_attempted": False,
     "model": "auto",
     "language": "auto",
     "segment_seconds": 4,

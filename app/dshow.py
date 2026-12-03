@@ -46,8 +46,27 @@ INSTALL_TIMEOUT = 900.0
 
 
 
+_last_list_error = ""
+
+
 class DShowError(RuntimeError):
     pass
+
+
+def last_list_error():
+    """Last ffmpeg stderr reason for an empty device list ("" if none)."""
+    return _last_list_error
+
+
+def list_error_text(stderr_text):
+    """Extract the ffmpeg line that explains an empty DirectShow device list."""
+    keep = []
+    for raw in (stderr_text or "").splitlines():
+        text = raw.split("]", 1)[-1].strip() if raw.lstrip().startswith("[") else raw.strip()
+        low = text.lower()
+        if "could not enumerate" in low or "error" in low or "failed" in low:
+            keep.append(text)
+    return keep[-1] if keep else ""
 
 
 def _ffmpeg_exe():
@@ -106,7 +125,11 @@ def list_devices():
     # -list_devices always exits non-zero ("Immediate exit requested")
     text = (proc.stderr or b"").decode("utf-8", "replace")
     devices = parse_devices(text)
+    global _last_list_error
+    _last_list_error = "" if devices else list_error_text(text)
     log.info("dispositivi DirectShow: %s", [d["name"] for d in devices] or "nessuno")
+    if not devices and _last_list_error:
+        log.info("ffmpeg: %s", _last_list_error)
     return devices
 
 
@@ -169,19 +192,69 @@ def ensure_installer(progress=None):
     return path
 
 
+INSTALL_DIRS = (
+    os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                 "Screen Capturer Recorder"),
+    os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 "Screen Capturer Recorder"),
+)
+
+
+def filter_dlls():
+    """Existing audio_sniffer DLLs installed by screen-capture-recorder."""
+    found = []
+    for base in INSTALL_DIRS:
+        for name, bits in (("audio_sniffer.dll", 32), ("audio_sniffer-x64.dll", 64)):
+            path = os.path.join(base, "vendor", "virtual-audio", name)
+            if os.path.isfile(path):
+                found.append((path, bits))
+    return found
+
+
+def install_script(path=None):
+    """Write a .cmd that installs the setup and registers both filter bitnesses.
+
+    The vendor setup registers the filters with the 32-bit regsvr32 only, so a
+    64-bit ffmpeg (ours) cannot see «virtual-audio-capturer»; this re-registers
+    the x64 DLL with the 64-bit regsvr32 after the silent install.
+    """
+    path = path or installer_path()
+    script_path = os.path.join(ffmpeg_mod.TOOLS_DIR, "scrcap-install.cmd")
+    os.makedirs(ffmpeg_mod.TOOLS_DIR, exist_ok=True)
+    lines = ["@echo off", "setlocal", "echo Installazione screen-capture-recorder"]
+    lines.append('"%s" /SILENT /SUPPRESSMSGBOXES /NORESTART' % path)
+    lines.append('set "RC=%ERRORLEVEL%"')
+    for base, dll, regsvr in (
+        (r"%ProgramFiles(x86)%", "audio_sniffer.dll", r"%SystemRoot%\SysWOW64\regsvr32.exe"),
+        (r"%ProgramFiles(x86)%", "audio_sniffer-x64.dll", r"%SystemRoot%\System32\regsvr32.exe"),
+        (r"%ProgramFiles%", "audio_sniffer.dll", r"%SystemRoot%\SysWOW64\regsvr32.exe"),
+        (r"%ProgramFiles%", "audio_sniffer-x64.dll", r"%SystemRoot%\System32\regsvr32.exe"),
+    ):
+        dll_path = base + r"\Screen Capturer Recorder\vendor\virtual-audio" + "\\" + dll
+        lines.append(
+            'if exist "%s" if exist "%s" "%s" /s "%s"' % (dll_path, regsvr, regsvr, dll_path)
+        )
+    lines.append('if not "%RC%"=="0" exit /b %RC%')
+    lines.append("exit /b 0")
+    with open(script_path, "w", encoding="ascii", newline="\r\n") as fh:
+        fh.write("\r\n".join(lines) + "\r\n")
+    return script_path
+
+
 def run_installer(path=None, timeout=INSTALL_TIMEOUT):
-    """Run the setup elevated (UAC) and wait; returns the installer exit code."""
+    """Install elevated (UAC) and register the x64/x86 audio filters; returns the exit code."""
     if os.name != "nt":
         raise DShowError("L'installazione DirectShow è disponibile solo su Windows")
     path = path or installer_path()
     if not installer_ready():
         raise DShowError("installer screen-capture-recorder assente o non valido")
+    script_path = install_script(path)
     script = (
-        "$p = Start-Process -FilePath $env:NOSCRIBE_SETUP -Verb RunAs "
-        "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru; "
-        "exit $p.ExitCode"
+        "$p = Start-Process -FilePath $env:ComSpec -Verb RunAs "
+        "-ArgumentList @('/c', ('\"{0}\"' -f $env:NOSCRIBE_INSTALL_CMD)) "
+        "-Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode"
     )
-    env = dict(os.environ, NOSCRIBE_SETUP=path)
+    env = dict(os.environ, NOSCRIBE_INSTALL_CMD=script_path)
     try:
         proc = subprocess.run(
             [
@@ -194,6 +267,11 @@ def run_installer(path=None, timeout=INSTALL_TIMEOUT):
         )
     except subprocess.TimeoutExpired as exc:
         raise DShowError("installazione non terminata entro %.0f s" % timeout) from exc
+    finally:
+        try:
+            os.remove(script_path)
+        except OSError:
+            pass
     log.info("installer screen-capture-recorder: codice %s", proc.returncode)
     return proc.returncode
 
