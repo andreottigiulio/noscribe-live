@@ -147,6 +147,28 @@ macchina **con scheda audio**:
   mic WASAPI 48k → blocchi 16k; `dshow.list_devices()` + cattura dal microfono via ffmpeg
   portable (24 blocchi da 100 ms in 2 s). `virtual-audio-capturer` assente qui (screen-capture-
   recorder non installato): flusso guidato intatto, testato in simulazione.
+- **Fix thread scoperti dal test sotto carico** (`live_tone_intermittent.py --load`:
+  2 burner Python + GIL holder + motore finto lento, 3 min):
+  - `SetThreadPriority` **falliva in silenzio ovunque** (wasapi/audio/dshow): ctypes con
+    `windll` restituisce `GetCurrentThread()` come int a 32 bit (−2) e rinviandolo dentro
+    l'handle viene troncato → HANDLE invalido. Ora `SetThreadPriority(ctypes.c_void_p(-2), 2)`
+    con verifica del ritorno e `log.warning` se non applicato.
+  - `app/wasapi.py`: i blocchi uscivano **solo a coda driver vuota** (`size==0`), che sotto
+    carico non avviene mai → callback ferma a 2 blocchi in 22 s. Emissione spostata **durante
+    il drain**, pacchetto per pacchetto: ~10 blocchi/s costanti anche sotto carico estremo.
+  - `app/wasapi.py`: `last_data` (clock della sintesi zero) avanzava a `now` all'arrivo dei
+    pacchetti, raddoppiando il tempo speso nel drain → copertura 138% e timeline stirata. Ora
+    avanza di `audio_consumato/src_rate` (cap a `now`).
+  - Contatore `self._dbg` opzionale (`lb._debug = True`): pacchetti letti, frame, blocchi
+    emessi — per diagnostica da remoto senza logging verboso.
+- Test dell'acqua (tono intermittente unico) reso immune allo stiramento di timeline: ogni
+  frequenza codifica l'indice della raffica, quindi il giudizio è **global_seen 90/90 +
+  ordine temporale crescente** (niente buchi, niente loop, a prescindere dal drift di
+  avvio winsound); sotto `--load` la finestra rigida è solo diagnostica.
+- UI: quando la coda cresce oltre **10 s** la riga di stato diventa **rossa**
+  (`StatusLag.TLabel`, `● In ascolto · RITARDO ~N s (coda … · buffer ~… MB) — il PC non
+  tiene il passo, niente audio scartato`); la coda è sempre stata illimitata, nessun drop.
+- `APP_VERSION` = **1.0.19**.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
