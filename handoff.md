@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 01:30
+Ultimo aggiornamento: 2026-12-03 12:00
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -120,6 +120,33 @@ registrazione 32/64 bit, un UAC) e riporta l'esito (0/3/4); `filter_dlls()` vien
 dopo il setup. `APP_VERSION` = 1.0.18.
 Release **v1.0.18** pubblicata su GitHub (`noscribe-live-20261203-0222.zip`, 734.065 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
+**v1.0.19 (non rilasciata, working tree)** — loopback WASAPI **nativo** + validazione su
+macchina **con scheda audio**:
+- Nuovo `app/wasapi.py`: cattura loopback in **ctypes puro** (zero dipendenze esterne) —
+  IMMDeviceEnumerator/IAudioClient/IAudioCaptureClient via slot di vtable verificati
+  sperimentalmente e confrontati con gli header cffi di `soundcard`. Inizializza il
+  mix format come float32 a 16 kHz con `LOOPBACK|NOPERSIST|AUTOCONVERTPCM|SRC_QUALITY|
+  RATEADJUST` e **buffer kernel da 3 s** (il ring `soundcard` da 1 s in user-space era
+  la causa dei `data discontinuity`); se il driver rifiuta il rewrite ripiega sul formato
+  nativo con resample interno. Gestione fedele a `soundcard`: primo pacchetto con
+  `DATA_DISCONTINUITY` azzerato, flag `SILENT` → blocchi di zero, inattività >0,25 s →
+  zeros sintetizzati (i contatori `catturati` restano ancorati al tempo reale), interruzione
+  a sessione avviata → `on_error(..., fatal=True)`.
+- `app/audio.py`: **nativo primario**, `soundcard` mantenuta come fallback (enumerazione
+  uscite:
+  `wasapi.list_render_devices()`/`default_render_id()` prima di `sc.all_speakers()`; gli
+  endpoint id coincidono → `loopback_index` in `config.json` resta valido). `on_lost` del
+  nativo incrementa `capture_losses()` come prima.
+- DirectShow: i ffmpeg recenti (7.x, portable BtbN) stampano l'elenco **piatto**
+  `"nome" (audio)` senza le intestazioni «DirectShow audio/video devices» → `parse_devices`
+  ora riconosce il suffisso `(audio)`; rimosse le **virgolette** da `audio="<nome>"`
+  (senza shell restavano dentro il nome e ffmpeg non trovava il dispositivo).
+- Validato dal vivo su macchina con audio reale (2 render endpoint + mic USB): loopback
+  nativo ~16k campioni/s continui, RMS tono 440 Hz corretto, **0 discontinuità**, restart
+  pulito (`devtest/live_loopback_check.py`); fallback `soundcard` alla stessa RMS; periferica
+  mic WASAPI 48k → blocchi 16k; `dshow.list_devices()` + cattura dal microfono via ffmpeg
+  portable (24 blocchi da 100 ms in 2 s). `virtual-audio-capturer` assente qui (screen-capture-
+  recorder non installato): flusso guidato intatto, testato in simulazione.
 Release **v1.0.9** pubblicata su GitHub: **trascrizione file** (`File…`), **audio di sessione
 in OGG** (dopo il filtro voce), **blocchi variabili guidati dalla pausa** (`Pausa` 0,2–2,0 s,
 `Blocchi` come tetto) e **overlay senza bordo** (spostamento dal testo, resize dai bordi).
@@ -219,8 +246,9 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `transcribe_file(...)` per file interi con segmenti `(start, end, text)`, `condition_on_previous_text=True`, progresso e stop; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
-| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback via `soundcard` con COM inizializzato sul thread chiamante e ring da 1 s), audio di sistema DirectShow (`dshow=True`, delega a `app/dshow.py`), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso, interruzioni del loopback e della cattura DirectShow riportati all'app (`on_error`) |
-| `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" dell'output ffmpeg; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
+| `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback: primario `app/wasapi.py` nativo, fallback `soundcard` con COM inizializzato sul thread chiamante e ring da 1 s), audio di sistema DirectShow (`dshow=True`, delega a `app/dshow.py`), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso, interruzioni del loopback e della cattura DirectShow riportati all'app (`on_error`) |
+| `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con resample interno, flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
+| `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" **e** formato piatto `"nome" (audio)` dei ffmpeg recenti; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
@@ -235,14 +263,17 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, dshow_test.py, stdio_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, samples/jfk.wav |
 
 ## Sorgenti audio
 
 Tre modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
 - `device`: periferica di input classica (virtual cable VB-Audio/VoiceMeeter, microfono). `device_index`.
-- `loopback`: audio di sistema via **WASAPI loopback** con la libreria `soundcard` (solo Windows),
-  `loopback_index` = id WASAPI del dispositivo di riproduzione. Nessuna cable necessaria.
+- `loopback`: audio di sistema via **WASAPI loopback**, backend primario **nativo** in
+  ctypes puro (`app/wasapi.py`, nessuna dipendenza) con buffer kernel da 3 s; fallback
+  automatico sulla libreria `soundcard` (ring da 1 s) se il nativo fallisce. Solo Windows,
+  `loopback_index` = id endpoint WASAPI del dispositivo di riproduzione (stesso formato per
+  entrambi i backend, la configurazione resta valida). Nessuna cable necessaria.
 - `dshow`: audio di sistema via **DirectShow/ffmpeg** (`app/dshow.py`), `dshow_device` = nome del
   dispositivo (di solito `virtual-audio-capturer` del driver screen-capture-recorder, lo stesso
   usato da ShareX, oppure *Stereo Mix*). Richiede ffmpeg: se manca, `_start` (premendo Avvia)
@@ -255,12 +286,17 @@ Tre modalità selezionabili in UI (salvate in `config.json` come `source_mode`):
   e un avviso mostrano il motivo ffmpeg (`last_list_error`) e i controlli da fare, senza
   riproporre il download. Se le DLL sono installate ma il filtro non è elencato,
   **Ricarica** propone `register_filters` (sola registrazione, UAC) e riporta l'esito
-  (0 ok, 3 DLL mancanti, 4 regsvr32 fallito). Cattura: `ffmpeg -f dshow -i audio="<nome>" -ac 1 -ar 16000
-  -f s16le pipe:1` con `-rtbufsize 64M`; un thread legge blocchi da 100 ms (s16 → float32) e
+  (0 ok, 3 DLL mancanti, 4 regsvr32 fallito). Cattura: `ffmpeg -f dshow -i audio=<nome> -ac 1 -ar 16000
+  -f s16le pipe:1` con `-rtbufsize 64M` (senza virgolette: il nome arriva a ffmpeg via
+  subprocess, non via shell); un thread legge blocchi da 100 ms (s16 → float32) e
   chiama la callback. Se ffmpeg muore la sessione si ferma con l'errore (coda stderr); se
   l'avvio non produce audio entro 6 s `start()` solleva `DShowError` con il motivo.
-Il loopback gira su un thread dedicato con capture a blocchi da 100 ms (ring WASAPI da 1 s) e
-resample a 16 kHz; la cattura DirectShow non ha bisogno di resample (ffmpeg esce già a 16 kHz).
+Il loopback gira su un thread dedicato e consegna blocchi da 100 ms resamplati a 16 kHz:
+il nativo legge i pacchetti da `IAudioCaptureClient` (buffer kernel da 3 s, l'OS resample a
+16 kHz float32 grazie ad `AUTOCONVERTPCM`), il fallback `soundcard` usa un ring da 1 s; la
+cattura DirectShow non ha bisogno di resample (ffmpeg esce già a 16 kHz).
+`list_output_devices()`/`default_output_index()` enumerano prima in nativo
+(`wasapi.list_render_devices`/`default_render_id`), poi con `soundcard`.
 `soundcard` inizializza COM solo sul thread di import: `_ensure_com()` (CoInitializeEx) viene
 chiamato prima di ogni uso su un thread diverso (enumerazione uscite, `get_microphone`).
 Per l'input, se il device selezionato è WDM-KS e PortAudio non riesce ad aprirlo
@@ -298,7 +334,12 @@ dedicato (Demucs), escluso perché troppo pesante per il realtime e per i PC sen
 
 La coda non ha più limite e l'audio non viene mai scartato: se il modello è più lento del
 parlato la coda cresce e la barra mostra `coda N · ritardo ~Xs`; oltre 15 s compare un avviso
-("il PC non tiene il passo…"). Ogni blocco scrive in `logs/app.log`
+("il PC non tiene il passo…"). Da ~10 s di backlog la riga di stato diventa **rossa grossetta**
+(`StatusLag.TLabel`, persistente finché il ritardo scende) con
+`RITARDO ~Xs (coda N · buffer ~Y MB) — il PC non tiene il passo, niente audio scartato`:
+il buffer float32 16 kHz costa ~64 MB/ora di ritardo, quindi nessuna ragione di limitarlo;
+l'utente capisce che il realtime non regge ma l'audio esce tutto, recuperato quando la CPU
+respira. Ripristinata a `Status.TLabel` allo stop (verificato in `smoke_ui.py`). Ogni blocco scrive in `logs/app.log`
 `chunk Xs: infer Ys (Zx) coda Ws`. Se la GPU non si inizializza, il motore ripiega su CPU con
 il modello consigliato per la macchina (`recommended_model`) e lo segnala, invece di usare il
 modello scelto per la GPU (es. turbo) che su CPU sarebbe molto più lento del tempo reale.
@@ -615,12 +656,15 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
 - `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
 - `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
-- `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente)
+- `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente); aggiunto il `sys.path` per `app/` che mancava (il test falliva da repo root)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
-- `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
+- `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: con nativo funzionante `soundcard` **non** viene invocato e `on_lost()` incrementa `capture_losses()`; senza nativo, `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
+- `devtest/wasapi_test.py` → `_format_info` (float/PCM/EXTENSIBLE, rifiuto di subformat e int24 con messaggi chiari — richiede `_pack_=2` su WAVEFORMATEX), `GUID.from_string`, `_resample`, guardie di `start` (device_id vuoto, `stop` idempotente) + **live**: enumerazione reale (2 uscite, canali corretti), `default_render_id` nell'elenco, id inesistente → `WasapiError` con HRESULT, 1 s di cattura reale → blocchi da 1600 float32 a ritmo, 0 discontinuità
+- `devtest/live_loopback_check.py` (macchina con scheda audio) → tono 440 Hz riprodotto via `winsound`, loopback nativo: ≥15 blocchi in ~2 s, RMS del tono > 0,1, velocità di consegna entro il 10% da 16 k, 0 errori; secondo `start()`/`stop()` → riavvio pulito
+- `devtest/live_tone_intermittent.py` → **3 min di tono intermittente a frequenze uniche** (raffiche 1 s on / 1 s off, 320+22·i Hz: la frequenza decodificata identifica il secondo di provenienza, quindi buchi anche da ~30 s, loop di blocchi e audio estraneo sono rilevati senza ambiguità — un pattern ripetuto li maschererebbe). Esito su questa macchina: 90/90 raffiche alla frequenza attesa, 0 blocchi fuori raffica, copertura 100,1% del tempo reale, max intervallo tra blocchi 0,27 s, 0 discontinuità, 0 `capture_losses`. Il WAV generato è verificato offline prima della riproduzione (attendere ~3,5 min)
 - `devtest/audio_fallback_test.py` (dshow) → `AudioSource.start(dshow=True)` delega a `DShowCapture` con nome dispositivo e blocksize 1600, imposta `sample_rate` 16000 e `stop()` ferma la cattura
-- `devtest/dshow_test.py` → parse dell'output ffmpeg (solo sezione "DirectShow audio devices", "Alternative name" ignorate, duplicati rimossi, dispositivi video esclusi, input vuoto → lista vuota), `guess_device` (preferisce `virtual-audio-capturer`, poi Stereo Mix, `None` senza dispositivi), cattura con processo simulato (2 blocchi float32 da 1600 campioni, EOF → avviso fatale con motivo `Device unplugged`), avvio fallito (ffmpeg chiude senza audio → `DShowError` con "Could not run graph" entro il timeout ridotto), `stop()` idempotente; installer: URL GitHub https, SHA-256 di 64 hex e dimensione pinnati, `installer_ready` falso e `run_installer` che rifiuta un file non valido senza elevare, `install_script` che genera un `.cmd` con `/SILENT`, le righe regsvr32 SysWOW64/System32 per `audio_sniffer(-x64).dll` e gli exit code 3 (DLL mancanti)/4 (regsvr32 fallito), `register_script` che distingue gli stessi esiti, `list_error_text` che estrae «Could not enumerate audio only devices» ignorando l'input fittizio `dummy`; smoke UI: terza voce in `SOURCE_MODES`, passaggio alla modalità DirectShow con lista vuota → dialogo `DirectShow — dispositivo mancante` (rifiutato nel test, nessun download) e hint in stile `HintWarn.TLabel` (ambra grassetto) con la motivazione ffmpeg; su questa macchina `dshow devices: 0`, ffmpeg presente; batch di sola registrazione eseguito da qui senza DLL → exit 3
-- **dshow con ffmpeg reale** (qui, nessuna scheda audio) → `list_devices()` = `[]` (hint corretto); `DShowCapture.start("virtual-audio-capturer")` → `DShowError` con "Could not enumerate audio only devices / Error opening input" (argomenti ffmpeg validi, percorso d'errore reale)
+- `devtest/dshow_test.py` → parse dell'output ffmpeg (sezione "DirectShow audio devices" **e** formato piatto dei ffmpeg recenti `"nome" (audio)`, "Alternative name" ignorate, duplicati rimossi, dispositivi video esclusi, input vuoto → lista vuota), `guess_device` (preferisce `virtual-audio-capturer`, poi Stereo Mix, `None` senza dispositivi), cattura con processo simulato (2 blocchi float32 da 1600 campioni, EOF → avviso fatale con motivo `Device unplugged`, e verifica che l'argomento sia `audio=<nome>` **senza virgolette**), avvio fallito (ffmpeg chiude senza audio → `DShowError` con "Could not run graph" entro il timeout ridotto), `stop()` idempotente; installer: URL GitHub https, SHA-256 di 64 hex e dimensione pinnati, `installer_ready` falso e `run_installer` che rifiuta un file non valido senza elevare, `install_script` che genera un `.cmd` con `/SILENT`, le righe regsvr32 SysWOW64/System32 per `audio_sniffer(-x64).dll` e gli exit code 3 (DLL mancanti)/4 (regsvr32 fallito), `register_script` che distingue gli stessi esiti, `list_error_text` che estrae «Could not enumerate audio only devices» ignorando l'input fittizio `dummy`; smoke UI: terza voce in `SOURCE_MODES`, passaggio alla modalità DirectShow con lista vuota → dialogo `DirectShow — dispositivo mancante` (rifiutato nel test, nessun download) e hint in stile `HintWarn.TLabel` (ambra grassetto) con la motivazione ffmpeg; batch di sola registrazione eseguito da qui senza DLL → exit 3
+- **dshow con ffmpeg reale** (macchina con scheda audio, ffmpeg portable 7.x BtbN) → `list_devices()` = `["Microfono (USBAudio2.0)"]` (formato piatto `"nome" (audio)`); `DShowCapture.start` consegna 24 blocchi da 100 ms in 2 s a ritmo; `virtual-audio-capturer` assente (screen-capture-recorder non installato qui: flusso guidato invariato, coperto dai test simulati)
 - `devtest/stdio_test.py` → `config` imposta `HF_HUB_DISABLE_PROGRESS_BARS=1`; con `sys.stdout/stderr = None` (pythonw) `_ensure_standard_streams` li sostituisce con stream scrivibili; stream esistenti non toccati
 - **download NLLB sotto pythonw reale** (Start-Process, nessuna console): rimozione modello → `download_local_model()` completa (647,4 MB) senza l'errore `'NoneType' object has no attribute 'write'`; `local_translate_test.py` poi traduce EN/DE→IT
 - **ffmpeg download mock** → `download_ffmpeg` chiama l'helper URL BtbN e `_extract` installa solo `ffmpeg.exe`+DLL in `tools\ffmpeg`, zip temporaneo rimosso
@@ -651,15 +695,17 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   parole assenti, salti istantanei senza silenzio, OGG fedele all'audio ricevuto. Causa
   identificata: ring WASAPI di `soundcard` da 100 ms in overflow quando il thread Python si
   ferma (`data discontinuity`). Nella v1.0.15 il ring passa a **1 s** e la
-  UI offre la sorgente **DirectShow** come alternativa con buffer ffmpeg. La conferma deve
-  arrivare da una sessione dell'utente con **Log audio** attivo: `persi_driver` e `buchi`
+  UI offre la sorgente **DirectShow** come alternativa con buffer ffmpeg. Dalla v1.0.19 il
+  backend primario è il **loopback nativo** `app/wasapi.py` con buffer kernel da **3 s**:
+  su una macchina con scheda audio il `live_loopback_check` ha dato 0 discontinuità e
+  consegna a ritmo; resta la conferma da una sessione dell'utente con **Log audio** attivo: `persi_driver` e `buchi`
   devono restare a zero (o quasi) e `catturati` seguire il tempo trascorso. I "salti"
   nell'OGG da soli non provano una perdita: l'OGG è registrato dopo il VAD.
-- **DirectShow non provabile su questa macchina**: ffmpeg è installato ma non ci sono
-  dispositivi audio né `virtual-audio-capturer` (elenco vuoto, hint corretto in UI); il
-  backend è coperto da `devtest/dshow_test.py` con processo ffmpeg simulato. Su un PC
-  reale serve il driver screen-capture-recorder (installazione di terze parti, non
-  inclusa: fuori dalla regola "nessuna installazione di sistema" del progetto).
+- **DirectShow: solo dispositivi nativi provati**: su questa macchina l'elenco ffmpeg contiene
+  solo `Microfono (USBAudio2.0)` e la cattura da esso funziona; `virtual-audio-capturer` non
+  è mai stato provato dal vivo qui perché screen-capture-recorder richiede installazione
+  di terze parti con UAC (non inclusa: fuori dalla regola "nessuna installazione di sistema"
+  del progetto) — il flusso guidato è coperto dai test simulati.
 - **Audio a loop / testo ripetuto (commento issue #4 del 2026-12-02)**: due OGG da microfono
   (9,2 s e 5,8 s) sono un unico blocco da 100 ms (1600 campioni) ripetuto per tutta la
   sessione, quasi silenzioso (picco −33 dBFS): il motore riceve sempre lo stesso frammento e
@@ -668,8 +714,13 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   segmenter. Dalla v1.0.13 `capture_repeats`/`feed_repeats` + avviso UI localizzano il
   punto; non c'è ancora una correzione automatica (da decidere se scartare i blocchi
   identici o forzare la riapertura dello stream).
-- Su questa macchina 0 dispositivi audio: test audio solo via FakeSource/jfk.wav.
-- Loopback WASAPI non provabile qui (nessuna uscita audio); verificare su un PC con audio attivo.
+- Macchina di sviluppo aggiornata: **con scheda audio** (2 uscite + mic USB, 2026-12-03) —
+  device, loopback nativo, fallback `soundcard` e dshow sono stati validati dal vivo
+  (`devtest/live_loopback_check.py`, `wasapi_test.py` parte live, capture ffmpeg).
+- Loopback nativo `app/wasapi.py`: slot di vtable e flag verificati contro gli header cffi
+  di `soundcard` e dal vivo; `WAVEFORMATEX`/`WAVEFORMATEXTENSIBLE` **devono** restare
+  `_pack_=2` (altrimenti il subformat WAVE_FORMAT_EXTENSIBLE cade fuori offset e ogni
+  formato sembra "non supportato").
 - Issue #1 ("ERRORE premendo il pulsante avvio", 2026-12-01): `0x800401f0` = COM non inizializzato
   sul thread del loopback (`soundcard` inizializza COM solo all'import); `WdmSyncIoctl` = apertura
   WDM-KS fallita. Corretto in `audio.py` (COM init + fallback WASAPI/MME), **risolta nella v1.0.4
@@ -701,7 +752,8 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   per i brani togliere **Filtro voce**, scegliere la lingua e usare blocchi 10–15 s. Non c'è
   separazione dei sorgenti: un servizio online con `large-v3` su GPU e file intero può restare
   superiore, soprattutto su PC senza GPU.
-- Dipendenza aggiuntiva `soundcard==0.4.6` (solo per loopback; importata in modo lazy).
+- Dipendenza aggiuntiva `soundcard==0.4.6` (solo come fallback del loopback, non serve più
+  per il percorso primario; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
   `app/tray.py`); se mancano l'opzione mostra un avviso e resta disattivata, il resto funziona.
 - PyAV 19 impacchettato va con faster-whisper 1.2.1 solo su input numpy (l'app fa così); `av.open()` su file dà `unexpected keyword argument 'metadata_errors'`.
@@ -731,6 +783,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **Rilascio v1.0.19 in sospeso (working tree, non committato)**: loopback nativo ctypes,
+  fallback soundcard, fix DirectShow per ffmpeg 7.x (elenco piatto + niente virgolette in
+  `audio=`), validati su macchina con scheda audio. Da fare su richiesta: bump di
+  `APP_VERSION` in `app/update.py`, commit/push, release zip come da sezione Git.
 - **Verifica v1.0.18 con l'utente** (esito installazione + riparazione): dopo il setup
   leggere in `logs/app.log` «DLL audio_sniffer installate: [...]» e il codice dello script
   (3 = DLL non trovate, 4 = regsvr32 fallito, 0 = ok). Se le DLL mancano è probabile un

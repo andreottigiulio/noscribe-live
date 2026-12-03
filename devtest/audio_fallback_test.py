@@ -166,6 +166,18 @@ def test_same_device_truncation():
     print("OK confronto nomi MME troncati")
 
 
+def with_fake_module(name, fake, fn):
+    saved = sys.modules.get(name)
+    sys.modules[name] = fake
+    try:
+        return fn()
+    finally:
+        if saved is None:
+            del sys.modules[name]
+        else:
+            sys.modules[name] = saved
+
+
 def test_loopback_maps_error_and_inits_com():
     calls = []
     original_ensure = audio._ensure_com
@@ -176,9 +188,14 @@ def test_loopback_maps_error_and_inits_com():
         def get_microphone(device_id, include_loopback=False):
             raise RuntimeError("Error 0x800401f0")
 
-    saved = sys.modules.get("soundcard")
-    sys.modules["soundcard"] = FakeSC
-    try:
+    class NoNative:
+        def start(self, *a, **k):
+            raise RuntimeError("nativo assente nel test")
+
+    fake_wasapi = types.ModuleType("wasapi")
+    fake_wasapi.WasapiLoopback = NoNative
+
+    def run():
         try:
             audio.AudioSource().start("out-1", lambda block: None, loopback=True)
         except RuntimeError as exc:
@@ -186,14 +203,54 @@ def test_loopback_maps_error_and_inits_com():
             assert "0x800401f0" in str(exc), exc
         else:
             raise AssertionError("loopback doveva fallire")
-    finally:
-        audio._ensure_com = original_ensure
-        if saved is None:
-            del sys.modules["soundcard"]
-        else:
-            sys.modules["soundcard"] = saved
+
+    with_fake_module("wasapi", fake_wasapi,
+                     lambda: with_fake_module("soundcard", FakeSC(), run))
+    audio._ensure_com = original_ensure
     assert calls == ["com"], calls
-    print("OK loopback: COM inizializzato prima di soundcard e errore chiaro")
+    print("OK loopback: senza nativo, COM prima di soundcard e errore chiaro")
+
+
+def test_loopback_prefers_native():
+    started = {}
+
+    class FakeNative:
+        sample_rate = 16000
+
+        def start(self, device_id, callback, blocksize=1600, on_error=None,
+                  on_lost=None):
+            started["device"] = device_id
+            started["on_lost"] = on_lost
+            callback(np.ones(blocksize, dtype=np.float32))
+
+        def stop(self):
+            started["stopped"] = True
+
+    fake_wasapi = types.ModuleType("wasapi")
+    fake_wasapi.WasapiLoopback = FakeNative
+
+    def boom(*a, **k):
+        raise AssertionError("soundcard non va usata se il nativo funziona")
+
+    fake_sc = types.ModuleType("soundcard")
+    fake_sc.get_microphone = boom
+
+    src = audio.AudioSource()
+    blocks = []
+    with_fake_module("wasapi", fake_wasapi,
+                     lambda: with_fake_module("soundcard", fake_sc,
+                                              lambda: src.start("out-1", blocks.append,
+                                                               loopback=True)))
+    assert started["device"] == "out-1", started
+    assert src._native_loop is not None
+    assert src.sample_rate == 16000
+    assert len(blocks) == 1
+    before = audio.capture_losses()
+    started["on_lost"]()
+    assert audio.capture_losses() == before + 1
+    src.stop()
+    assert started.get("stopped") is True
+    print("OK loopback: nativo WASAPI preferito, soundcard non invocato")
 
 
 test_listing_prefers_wasapi()
@@ -235,5 +292,6 @@ def test_dshow_delegates_to_capture():
 
 
 test_loopback_maps_error_and_inits_com()
+test_loopback_prefers_native()
 test_dshow_delegates_to_capture()
 print("audio fallback OK")

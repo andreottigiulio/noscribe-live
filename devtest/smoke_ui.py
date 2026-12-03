@@ -575,6 +575,21 @@ while not app.ui_q.empty():
     msgs.append(app.ui_q.get())
 assert any(m[0] == "warn" and "ritardo" in m[1] for m in msgs)
 print("backlog: %.1fs, %d chunk, warning OK" % (app.backlog_s, q.qsize()))
+
+# indicatore rosso persistente quando il PC resta indietro
+app.state = "running"
+app.queue = q
+app._pump_ui()
+assert "RITARDO" in app.status_var.get(), app.status_var.get()
+assert "niente audio scartato" in app.status_var.get()
+assert app.status_lbl.cget("style") == "StatusLag.TLabel"
+app.backlog_s = 0.0
+app._pump_ui()
+assert app.status_lbl.cget("style") == "Status.TLabel"
+assert "RITARDO" not in app.status_var.get()
+app.state = "idle"
+app.queue = None
+print("ritardo rosso: style e testo OK")
 app.backlog_s = 0.0
 
 

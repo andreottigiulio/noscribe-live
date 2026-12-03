@@ -1,7 +1,10 @@
+import os
 import sys
 import time
 
-import tray
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app"))
+
+import tray  # noqa: E402
 
 assert tray.available(), "pystray/Pillow non installati"
 

@@ -76,9 +76,12 @@ def _boost_current_thread():
         import ctypes
 
         kernel32 = ctypes.windll.kernel32
-        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 2)  # HIGHEST
+        # (HANDLE)-2 = thread corrente: serve c_void_p, un int troncato
+        # a 32 bit rende la chiamata invalida e silenziosa
+        if not kernel32.SetThreadPriority(ctypes.c_void_p(-2), 2):  # HIGHEST
+            log.warning("SetThreadPriority HIGHEST non applicato")
     except Exception:
-        pass
+        log.exception("SetThreadPriority fallita")
 
 
 def list_input_devices():
@@ -122,9 +125,20 @@ def guess_device(devices):
 
 
 def list_output_devices():
-    """WASAPI render devices usable for loopback capture (Windows only)."""
+    """WASAPI render devices usable for loopback capture (Windows only).
+
+    Native enumeration first (app/wasapi.py, no deps); soundcard as fallback.
+    """
     if os.name != "nt":
         return []
+    try:
+        import wasapi
+
+        devices = wasapi.list_render_devices()
+        if devices:
+            return devices
+    except Exception as exc:
+        log.warning("enumerazione WASAPI nativa fallita: %s", exc)
     _ensure_com()
     try:
         import soundcard as sc
@@ -156,12 +170,20 @@ def default_output_index(devices):
         return None
     _ensure_com()
     indexes = {d["index"] for d in devices}
+    dflt = None
     try:
-        import soundcard as sc
+        import wasapi
 
-        dflt = sc.default_speaker().id
+        dflt = wasapi.default_render_id()
     except Exception:
         dflt = None
+    if dflt is None:
+        try:
+            import soundcard as sc
+
+            dflt = sc.default_speaker().id
+        except Exception:
+            dflt = None
     if dflt in indexes:
         return dflt
     return devices[0]["index"]
@@ -188,6 +210,7 @@ class AudioSource:
         self.sample_rate = SAMPLE_RATE
         self._loop_stop = None
         self._loop_thread = None
+        self._native_loop = None
         self._dshow = None
         self._error_reported = False
         self._priority_set = False
@@ -303,6 +326,22 @@ class AudioSource:
         if os.name != "nt":
             raise RuntimeError("L'audio di sistema (loopback) è disponibile solo su Windows")
         try:
+            import wasapi
+
+            capture = wasapi.WasapiLoopback()
+            capture.start(
+                device_id,
+                callback,
+                blocksize,
+                on_error,
+                lambda: _note_loss("loopback WASAPI: data discontinuity dal driver"),
+            )
+            self._native_loop = capture
+            self.sample_rate = capture.sample_rate
+            return
+        except Exception as exc:
+            log.info("loopback nativo non disponibile (%s), ripiego su soundcard", exc)
+        try:
             import soundcard as sc
         except ImportError as exc:
             raise RuntimeError("Libreria 'soundcard' mancante: esegui setup.cmd") from exc
@@ -378,6 +417,9 @@ class AudioSource:
         self.sample_rate = dshow.SAMPLE_RATE
 
     def stop(self):
+        native, self._native_loop = self._native_loop, None
+        if native is not None:
+            native.stop()
         dshow, self._dshow = self._dshow, None
         if dshow is not None:
             dshow.stop()

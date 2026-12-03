@@ -262,6 +262,8 @@ class App(tk.Tk):
         style.configure("HintWarn.TLabel", foreground="#b45309",
                         font=("Segoe UI", 8, "bold"))
         style.configure("Status.TLabel", foreground="#4b5563", font=("Segoe UI", 8))
+        style.configure("StatusLag.TLabel", foreground="#dc2626",
+                        font=("Segoe UI", 8, "bold"))
         style.configure("Title.TLabel", font=("Segoe UI", 12, "bold"))
         style.configure("Sub.TLabel", foreground="#6b7280", font=("Segoe UI", 8))
 
@@ -442,8 +444,9 @@ class App(tk.Tk):
         self.meter_bar = self.meter.create_rectangle(0, 0, 0, 8, fill="#34a853", width=0)
 
         self.status_var = tk.StringVar(value="Pronto")
-        ttk.Label(actions, textvariable=self.status_var, style="Status.TLabel").pack(
-            side="left", padx=(12, 0))
+        self.status_lbl = ttk.Label(actions, textvariable=self.status_var,
+                                     style="Status.TLabel")
+        self.status_lbl.pack(side="left", padx=(12, 0))
 
         self.hint_var = tk.StringVar(value="")
         self.hint_lbl = ttk.Label(
@@ -1686,6 +1689,7 @@ class App(tk.Tk):
         self.state = "idle"
         self._set_inputs_enabled(True)
         self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
+        self.status_lbl.configure(style="Status.TLabel")
         self.status_var.set("Fermato")
         self.session_lbl.set("")
 
@@ -2476,8 +2480,19 @@ class App(tk.Tk):
             pending = self.queue.qsize() if self.queue else 0
             with self._backlog_lock:
                 backlog = self.backlog_s
-            extra = " · ritardo ~%d s" % int(round(backlog)) if backlog >= 1.0 else ""
-            self.status_var.set("● In ascolto · coda %d%s" % (pending, extra))
+            if backlog >= 10.0:
+                # la coda è illimitata: niente viene scartato, il ritardo
+                # recupera quando la CPU respira — va solo segnalato bene
+                self.status_lbl.configure(style="StatusLag.TLabel")
+                self.status_var.set(
+                    "● In ascolto · RITARDO ~%d s (coda %d · buffer ~%.0f MB) — "
+                    "il PC non tiene il passo, niente audio scartato"
+                    % (int(round(backlog)), pending, backlog * 64000.0 / 1e6)
+                )
+            else:
+                self.status_lbl.configure(style="Status.TLabel")
+                extra = " · ritardo ~%d s" % int(round(backlog)) if backlog >= 1.0 else ""
+                self.status_var.set("● In ascolto · coda %d%s" % (pending, extra))
         self.after(100, self._pump_ui)
 
     def _handle_ui_msg(self, msg):

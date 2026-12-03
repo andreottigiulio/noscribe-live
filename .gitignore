@@ -9,4 +9,6 @@ dist/
 updates/
 __pycache__/
 *.pyc
+devtest/tone440.wav
 !devtest/samples/
+devtest/tone_intermittent.wav

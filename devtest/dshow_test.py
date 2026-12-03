@@ -44,6 +44,22 @@ def test_parse_empty_and_video_only():
     print("OK parse senza audio -> lista vuota")
 
 
+FLAT_LIST_OUTPUT = """\
+[in#0 @ 0000024f] "USB2.0 FHD UVC WebCam" (video)
+[in#0 @ 0000024f]   Alternative name "@device_pnp_\\\\?\\usb#vid_04f2#{65e8773d}\\global"
+[in#0 @ 0000024f] "Microfono (USBAudio2.0)" (audio)
+[in#0 @ 0000024f]   Alternative name "@device_cm_{33D9A762}\\wave_{3C504BF2}"
+dummy: Immediate exit requested
+"""
+
+
+def test_parse_flat_format_with_suffix():
+    devices = dshow.parse_devices(FLAT_LIST_OUTPUT)
+    assert [d["name"] for d in devices] == ["Microfono (USBAudio2.0)"], devices
+    assert devices[0]["api"] == "DirectShow"
+    print("OK parse supporta l'elenco piatto dei ffmpeg recenti")
+
+
 def test_guess_prefers_system_audio():
     devices = dshow.parse_devices(LIST_OUTPUT)
     assert dshow.guess_device(devices) == "virtual-audio-capturer"
@@ -77,10 +93,12 @@ class FakeProc:
         return self.returncode
 
 
-def with_fake_popen(proc, fn):
+def with_fake_popen(proc, fn, seen_args=None):
     original_popen = dshow.subprocess.Popen
     original_exe = dshow._ffmpeg_exe
-    dshow.subprocess.Popen = lambda *a, **k: proc
+    dshow.subprocess.Popen = lambda *a, **k: (
+        seen_args.extend(a[0]) if seen_args is not None else None, proc
+    )[1]
     dshow._ffmpeg_exe = lambda: "ffmpeg"
     try:
         return fn()
@@ -94,6 +112,7 @@ def test_capture_delivers_blocks_and_reports_eof():
     proc = FakeProc(stdout=pcm, stderr=b"[dshow @ 1] Device unplugged\n")
     blocks = []
     errors = []
+    args = []
     capture = dshow.DShowCapture()
     with_fake_popen(
         proc,
@@ -101,7 +120,11 @@ def test_capture_delivers_blocks_and_reports_eof():
             "virtual-audio-capturer", blocks.append,
             on_error=lambda msg, fatal=False: errors.append((msg, fatal)),
         ),
+        seen_args=args,
     )
+    # subprocess bypasses the shell: quotes would stay inside the device name
+    assert 'audio=virtual-audio-capturer' in args, args
+    assert not any(a.startswith('audio="') for a in args), args
     deadline = time.time() + 2.0
     while len(errors) == 0 and time.time() < deadline:
         time.sleep(0.02)
@@ -234,6 +257,7 @@ def test_register_script_reports_outcome():
 
 test_parse_audio_section_only()
 test_parse_empty_and_video_only()
+test_parse_flat_format_with_suffix()
 test_guess_prefers_system_audio()
 test_capture_delivers_blocks_and_reports_eof()
 test_capture_start_fails_with_ffmpeg_error()

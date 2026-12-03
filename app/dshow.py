@@ -97,7 +97,11 @@ def _ffmpeg_exe():
 
 
 def parse_devices(stderr_text):
-    """Extract audio device names from `ffmpeg -list_devices true` output."""
+    """Extract audio device names from `ffmpeg -list_devices true` output.
+
+    Old ffmpeg groups devices under «DirectShow audio devices» headers; newer
+    builds (7.x) print flat «"name" (audio)» lines, so honour the suffix too.
+    """
     devices = []
     seen = set()
     section = None
@@ -110,10 +114,16 @@ def parse_devices(stderr_text):
         if "directshow video devices" in low:
             section = "video"
             continue
-        if section != "audio":
-            continue
         match = _DEVICE_LINE.match(line)
         if not match:
+            continue
+        if "(audio" in low:
+            kind = "audio"
+        elif "(video" in low:
+            kind = "video"
+        else:
+            kind = section
+        if kind != "audio":
             continue
         name = match.group(1).strip()
         if not name or name in seen:
@@ -378,9 +388,11 @@ def _boost_thread():
         import ctypes
 
         kernel32 = ctypes.windll.kernel32
-        kernel32.SetThreadPriority(kernel32.GetCurrentThread(), 2)  # HIGHEST
+        # c_void_p(-2) = GetCurrentThread(): un int 32-bit troncato è invalido
+        if not kernel32.SetThreadPriority(ctypes.c_void_p(-2), 2):  # HIGHEST
+            log.warning("SetThreadPriority HIGHEST non applicato")
     except Exception:
-        pass
+        log.exception("SetThreadPriority fallita")
 
 
 def _drain_stderr(pipe, sink):
@@ -411,7 +423,7 @@ class DShowCapture:
         args = [
             exe, "-hide_banner", "-loglevel", "error", "-nostdin",
             "-rtbufsize", "64M",
-            "-f", "dshow", "-i", 'audio="%s"' % device,
+            "-f", "dshow", "-i", "audio=%s" % device,
             "-ac", "1", "-ar", str(SAMPLE_RATE),
             "-f", "s16le", "pipe:1",
         ]
