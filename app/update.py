@@ -6,7 +6,7 @@ import shutil
 import urllib.request
 import zipfile
 
-APP_VERSION = "1.0.15"
+APP_VERSION = "1.0.16"
 REPO = "andreottigiulio/noscribe-live"
 API_LATEST = "https://api.github.com/repos/%s/releases/latest" % REPO
 

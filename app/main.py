@@ -196,6 +196,8 @@ class App(tk.Tk):
         self._rendering = False
         self._render_last_progress = 0.0
         self._ffmpeg_downloading = False
+        self._scrcap_downloading = False
+        self._dshow_setup_open = False
         self._model_dl_name = None
         self._model_dl_dir = None
         self._model_dl_last = 0.0
@@ -256,6 +258,8 @@ class App(tk.Tk):
         except tk.TclError:
             pass
         style.configure("Hint.TLabel", foreground="#6b7280", font=("Segoe UI", 8))
+        style.configure("HintWarn.TLabel", foreground="#b45309",
+                        font=("Segoe UI", 8, "bold"))
         style.configure("Status.TLabel", foreground="#4b5563", font=("Segoe UI", 8))
         style.configure("Title.TLabel", font=("Segoe UI", 12, "bold"))
         style.configure("Sub.TLabel", foreground="#6b7280", font=("Segoe UI", 8))
@@ -441,8 +445,8 @@ class App(tk.Tk):
             side="left", padx=(12, 0))
 
         self.hint_var = tk.StringVar(value="")
-        ttk.Label(self, textvariable=self.hint_var, style="Hint.TLabel").pack(
-            fill="x", padx=16, pady=(6, 0))
+        self.hint_lbl = ttk.Label(self, textvariable=self.hint_var, style="Hint.TLabel")
+        self.hint_lbl.pack(fill="x", padx=16, pady=(6, 0))
 
         ttk.Separator(self).pack(fill="x", padx=14, pady=(8, 0))
 
@@ -489,7 +493,11 @@ class App(tk.Tk):
             self.btn_model,
         ]
 
-    def _refresh_devices(self, initial=False):
+    def _set_hint(self, text, warn=False):
+        self.hint_var.set(text)
+        self.hint_lbl.configure(style="HintWarn.TLabel" if warn else "Hint.TLabel")
+
+    def _refresh_devices(self, initial=False, prompt=True):
         mode = self.source_mode
         try:
             if mode == "loopback":
@@ -511,7 +519,9 @@ class App(tk.Tk):
         if not names:
             self.dev_combo.set("")
             self.device_index = None
-            self.hint_var.set(self._no_device_hint(mode))
+            self._set_hint(self._no_device_hint(mode), warn=True)
+            if mode == "dshow" and not initial and prompt:
+                self.after(50, self._offer_dshow_setup)
             return
         positions = {d["index"]: pos for pos, d in enumerate(self.devices)}
         if mode == "loopback":
@@ -538,10 +548,10 @@ class App(tk.Tk):
             if os.name != "nt":
                 return "L'audio di sistema (DirectShow) è disponibile solo su Windows."
             if not ffmpeg_mod.is_ready():
-                return ("DirectShow richiede ffmpeg: premi Avvia per scaricarlo "
-                        "(una tantum), poi premi Ricarica.")
-            return ("Nessun dispositivo audio DirectShow rilevato: installa "
-                    "«virtual-audio-capturer» (screen-capture-recorder) e premi Ricarica.")
+                return ("DirectShow richiede ffmpeg: l'app propone di scaricarlo. "
+                        "Premi Ricarica per riprovare.")
+            return ("Nessun dispositivo audio DirectShow rilevato: serve «virtual-audio-capturer» "
+                    "(screen-capture-recorder). Premi Ricarica per installarlo.")
         return (
             "Nessuna periferica di input rilevata: attiva la virtual cable "
             "(es. VB-Audio CABLE) e premi Ricarica."
@@ -562,12 +572,12 @@ class App(tk.Tk):
         self.device_index = dev["index"]
         if self.source_mode == "loopback":
             self.cfg["loopback_index"] = dev["index"]
-            self.hint_var.set(
+            self._set_hint(
                 "Audio di sistema: viene trascritto tutto ciò che il PC riproduce (WASAPI loopback)."
             )
         elif self.source_mode == "dshow":
             self.cfg["dshow_device"] = dev["index"]
-            self.hint_var.set(
+            self._set_hint(
                 "Audio di sistema via DirectShow (ffmpeg): usa «virtual-audio-capturer» "
                 "per trascrivere tutto ciò che il PC riproduce."
             )
@@ -575,15 +585,92 @@ class App(tk.Tk):
             self.cfg["device_index"] = dev["index"]
             name = dev["name"].lower()
             if any(h in name for h in ("cable", "vb-audio", "voicemeeter", "virtual", "mix")):
-                self.hint_var.set(
+                self._set_hint(
                     "Periferica virtuale selezionata — è la stessa che usa ShareX per registrare l'audio di sistema."
                 )
             else:
-                self.hint_var.set(
+                self._set_hint(
                     "Suggerimento: per l'audio di sistema usa la virtual cable (es. «CABLE Output» di VB-Audio), "
                     "oppure passa a «Audio di sistema (loopback)»."
                 )
         config.save(self.cfg)
+
+    def _offer_dshow_setup(self):
+        if self._closing or self._dshow_setup_open:
+            return
+        if self.source_mode != "dshow" or self.devices or self.state != "idle":
+            return
+        self._dshow_setup_open = True
+        try:
+            if not ffmpeg_mod.is_ready():
+                if messagebox.askyesno(
+                    "DirectShow — ffmpeg",
+                    "La sorgente DirectShow usa ffmpeg per catturare l'audio, "
+                    "ma ffmpeg non è installato.\n\nScaricarlo ora (una tantum, circa 90 MB)?",
+                    parent=self,
+                ):
+                    self._download_ffmpeg()
+                return
+            size = dshow_mod.SCRCAP_SIZE / 1e6
+            if not messagebox.askyesno(
+                "DirectShow — dispositivo mancante",
+                "Nessun dispositivo audio DirectShow rilevato.\n\n"
+                "Per trascrivere l'audio del PC serve il filtro «virtual-audio-capturer» "
+                "del pacchetto open source screen-capture-recorder (v%s, %.0f MB), "
+                "scaricato da github.com/rdp.\n\n"
+                "L'installazione richiede i permessi di amministratore (UAC); "
+                "al termine l'app si riavvia.\n\nScaricare e installare ora?"
+                % (dshow_mod.SCRCAP_VERSION, size),
+                parent=self,
+            ):
+                return
+            self._install_screencap()
+        finally:
+            self._dshow_setup_open = False
+
+    def _install_screencap(self):
+        if self._scrcap_downloading:
+            return
+        self._scrcap_downloading = True
+        self.status_var.set("scarico screen-capture-recorder…")
+        self._insert(None, "Scarico screen-capture-recorder (installazione una tantum)…", "meta")
+        threading.Thread(target=self._install_screencap_worker, daemon=True).start()
+
+    def _install_screencap_worker(self):
+        last = {"t": 0.0}
+
+        def progress(done, total):
+            now = time.time()
+            if now - last["t"] >= 1.0:
+                last["t"] = now
+                self.ui_q.put(("scrcap_progress", done / 1e6))
+
+        try:
+            path = dshow_mod.ensure_installer(progress)
+            self.ui_q.put(("scrcap_install", None))
+            code = dshow_mod.run_installer(path)
+            self.ui_q.put(("scrcap_done", code))
+        except Exception as exc:
+            self.ui_q.put(("scrcap_failed", str(exc)))
+
+    def _restart_app(self):
+        root = config.BASE_DIR
+        exe = os.path.join(root, "noScribeLive.exe")
+        try:
+            if os.path.isfile(exe):
+                subprocess.Popen([exe], cwd=root)
+            else:
+                subprocess.Popen(
+                    [sys.executable, os.path.join(root, "app", "main.py")], cwd=root
+                )
+        except Exception as exc:
+            messagebox.showerror(
+                "Riavvio", "Riavvio automatico non riuscito: %s\nRiapri l'app manualmente." % exc,
+                parent=self,
+            )
+            return
+        log.info("riavvio dell'app richiesto dopo l'installazione")
+        self._quit()
 
     def _init_engine_choices(self):
         labels = [label for label, _ in LANGUAGES]
@@ -2500,6 +2587,53 @@ class App(tk.Tk):
             self.status_var.set("Download ffmpeg fallito")
             self._insert(None, "Download ffmpeg fallito: %s" % msg[1], "err")
             log.error("download ffmpeg fallito: %s", msg[1])
+        elif kind == "scrcap_progress":
+            self.status_var.set("scarico screen-capture-recorder… %.0f MB" % msg[1])
+        elif kind == "scrcap_install":
+            self.status_var.set("installazione screen-capture-recorder… conferma UAC")
+        elif kind == "scrcap_done":
+            self._scrcap_downloading = False
+            code = msg[1]
+            if code in (0, 3010):
+                log.info("screen-capture-recorder installato (codice %s)", code)
+                self._insert(None, "screen-capture-recorder installato (codice %s)." % code, "meta")
+                self._refresh_devices(prompt=False)
+                found = any(
+                    "virtual-audio-capturer" in d["name"].lower() for d in self.devices
+                )
+                if found:
+                    self._insert(None, "Dispositivo «virtual-audio-capturer» rilevato.", "meta")
+                else:
+                    self._insert(
+                        None,
+                        "Dispositivo non ancora visibile: potrebbe servire un riavvio.",
+                        "warn",
+                    )
+                if messagebox.askyesno(
+                    "Riavvio",
+                    "Installazione completata. Riavviare noScribe Live ora per usare "
+                    "«virtual-audio-capturer»?",
+                    parent=self,
+                ):
+                    self._restart_app()
+            else:
+                self.status_var.set("Installazione screen-capture-recorder non riuscita")
+                self._insert(None, "installazione non riuscita (codice %s)" % code, "err")
+                messagebox.showwarning(
+                    "screen-capture-recorder",
+                    "Installazione non completata (codice %s).\n"
+                    "Puoi riprovare da Ricarica." % code,
+                    parent=self,
+                )
+        elif kind == "scrcap_failed":
+            self._scrcap_downloading = False
+            self.status_var.set("Download screen-capture-recorder fallito")
+            self._insert(None, "screen-capture-recorder: %s" % msg[1], "err")
+            log.error("screen-capture-recorder: %s", msg[1])
+            messagebox.showerror(
+                "screen-capture-recorder", "Operazione non riuscita:\n%s" % msg[1],
+                parent=self,
+            )
         elif kind == "file_open":
             self.status_var.set("Trascrivo %s…" % msg[1])
         elif kind == "file_progress":

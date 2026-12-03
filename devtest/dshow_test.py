@@ -138,10 +138,43 @@ def test_stop_is_idempotent():
     print("OK stop() ripetibile senza processi avviati")
 
 
+def test_installer_guard_and_checksum():
+    import hashlib
+    import tempfile
+
+    assert dshow.SCRCAP_URL.startswith("https://github.com/rdp/")
+    assert len(dshow.SCRCAP_SHA256) == 64
+    assert dshow.SCRCAP_SIZE == 58130654
+    assert dshow.installer_path().endswith(".exe")
+
+    tmpdir = tempfile.mkdtemp()
+    fake = os.path.join(tmpdir, "setup.exe")
+    original = dshow.installer_path
+    dshow.installer_path = lambda: fake
+    try:
+        assert not dshow.installer_ready()
+        with open(fake, "wb") as fh:
+            fh.write(b"not the installer")
+        assert not dshow.installer_ready()
+        assert dshow._sha256(fake) == hashlib.sha256(b"not the installer").hexdigest()
+        try:
+            dshow.run_installer()
+        except dshow.DShowError as exc:
+            assert "assente o non valido" in str(exc), exc
+        else:
+            raise AssertionError("run_installer doveva rifiutare un installer non valido")
+    finally:
+        dshow.installer_path = original
+        os.remove(fake)
+        os.rmdir(tmpdir)
+    print("OK installer: URL/sha pinnati e file corrotto rifiutato")
+
+
 test_parse_audio_section_only()
 test_parse_empty_and_video_only()
 test_guess_prefers_system_audio()
 test_capture_delivers_blocks_and_reports_eof()
 test_capture_start_fails_with_ffmpeg_error()
 test_stop_is_idempotent()
+test_installer_guard_and_checksum()
 print("dshow OK")

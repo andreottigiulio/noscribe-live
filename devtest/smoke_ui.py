@@ -45,11 +45,31 @@ app._on_source_mode_selected()
 for _ in range(3):
     app.update()
 print("loopback devices:", len(app.devices), "| hint:", app.hint_var.get())
+dshow_asked = {}
+
+
+def dshow_decline(title, text, **kwargs):
+    if "DirectShow" in title:
+        dshow_asked.update(title=title, text=text)
+        return False
+    return True
+
+
+main.messagebox.askyesno = dshow_decline
 app.mode_combo.current(2)
 app._on_source_mode_selected()
-for _ in range(3):
+deadline = time.time() + 3
+while time.time() < deadline and not app.devices and not dshow_asked:
     app.update()
-print("dshow devices:", len(app.devices), "| hint:", app.hint_var.get())
+    time.sleep(0.02)
+if not app.devices:
+    assert dshow_asked.get("title", "").startswith("DirectShow"), dshow_asked
+    assert str(app.hint_lbl.cget("style")) == "HintWarn.TLabel"
+    if "dispositivo" in dshow_asked.get("title", ""):
+        assert "screen-capture-recorder" in dshow_asked.get("text", "")
+print("dshow devices:", len(app.devices), "| hint:", app.hint_var.get(),
+      "| prompt:", dshow_asked.get("title"))
+main.messagebox.askyesno = lambda *a, **k: True
 app.mode_combo.current(0)
 app._on_source_mode_selected()
 for _ in range(3):

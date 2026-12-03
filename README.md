@@ -79,6 +79,9 @@ build.cmd
      dal dispositivo DirectShow *virtual-audio-capturer* del driver
      **screen-capture-recorder** (lo stesso usato da ShareX), oppure da *Stereo Mix* se presente.
      Serve ffmpeg: se manca, l'app propone di scaricarlo (come per l'esportazione sottotitoli).
+     Se non compare alcun dispositivo, l'app propone di scaricare e installare
+     screen-capture-recorder (installer verificato con SHA-256, richiede la conferma UAC) e poi
+     si riavvia da sola per rendere il filtro disponibile.
      È utile quando il loopback WASAPI perde parole per stalli del thread di cattura: qui la
      cattura avviene nel processo ffmpeg e i blocchi arrivano da una coda più grande.
 2. **Motore**: `CPU` o `GPU`. Se una GPU CUDA è utilizzabile viene scelta automaticamente;
@@ -312,11 +315,13 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   oppure passa a *Audio di sistema (loopback)*.
 - *Loopback senza uscite*: verifica che Windows abbia un dispositivo di riproduzione attivo
   (`diagnostica.cmd` mostra le uscite rilevate).
-- *DirectShow senza dispositivi o con parole perse*: installa il driver
+- *DirectShow senza dispositivi o con parole perse*: premi **Ricarica** (o riseleziona la
+  modalità): l'app propone il download e l'installazione del driver
   **screen-capture-recorder** (registra il filtro audio *virtual-audio-capturer*, è ciò che
-  usa ShareX) e premi **Ricarica**; serve anche ffmpeg (l'app lo propone al primo avvio della
-  modalità). Se il loopback WASAPI salta parole o frasi, questa modalità è l'alternativa:
-  ffmpeg cattura in un processo separato e riempie un buffer più grande.
+  usa ShareX) e al termine si riavvia; l'installer richiede i permessi di amministratore.
+  Serve anche ffmpeg (l'app lo propone al primo uso della modalità). Se il loopback WASAPI
+  salta parole o frasi, questa modalità è l'alternativa: ffmpeg cattura in un processo
+  separato e riempie un buffer più grande.
 - *«Avvio non riuscito» con errore audio* (WDM-KS / `0x800401f0`): la periferica può essere
   esposta da più driver Windows; l'app riprova da sola su WASAPI/MME. Se l'errore resta,
   scegli la voce **Windows WASAPI** nell'elenco, chiudi i programmi che usano il microfono

@@ -8,6 +8,7 @@ dropping words as with a small WASAPI ring.
 """
 
 import collections
+import hashlib
 import logging
 import os
 import re
@@ -17,6 +18,7 @@ import time
 
 import numpy as np
 
+import download as download_mod
 import ffmpeg as ffmpeg_mod
 
 log = logging.getLogger("dshow")
@@ -30,6 +32,18 @@ _DEVICE_LINE = re.compile(r'^\s*"(.+?)"')
 
 # Prefer the capture filter that mirrors system audio.
 PREFERRED = ("virtual-audio-capturer", "stereo mix", "virtual", "mix")
+
+# screen-capture-recorder (open source, Inno Setup) registers the
+# "virtual-audio-capturer" DirectShow filter that mirrors system audio.
+SCRCAP_VERSION = "0.13.3"
+SCRCAP_URL = (
+    "https://github.com/rdp/screen-capture-recorder-to-video-windows-free/"
+    "releases/download/v0.13.3/Setup.Screen.Capturer.Recorder.v0.13.3.exe"
+)
+SCRCAP_SHA256 = "263e1bfdfc057beff5553fe6398ff0c578f95f33469175a924d8395dc03d85ae"
+SCRCAP_SIZE = 58130654
+INSTALL_TIMEOUT = 900.0
+
 
 
 class DShowError(RuntimeError):
@@ -104,6 +118,84 @@ def guess_device(devices):
             if hint in dev["name"].lower():
                 return dev["index"]
     return devices[0]["index"]
+
+
+def installer_path():
+    return os.path.join(ffmpeg_mod.TOOLS_DIR, "screen-capture-recorder-setup.exe")
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def installer_ready():
+    path = installer_path()
+    try:
+        if os.path.getsize(path) != SCRCAP_SIZE:
+            return False
+        return _sha256(path) == SCRCAP_SHA256
+    except OSError:
+        return False
+
+
+def ensure_installer(progress=None):
+    """Download the verified screen-capture-recorder setup, once."""
+    path = installer_path()
+    if installer_ready():
+        return path
+    part = path + ".part"
+    download_mod.download(SCRCAP_URL, part, progress)
+    try:
+        size = os.path.getsize(part)
+        if size != SCRCAP_SIZE:
+            raise DShowError(
+                "installer incompleto: %d byte (attesi %d)" % (size, SCRCAP_SIZE)
+            )
+        digest = _sha256(part)
+        if digest != SCRCAP_SHA256:
+            raise DShowError("checksum dell'installer non valido: %s" % digest)
+        os.replace(part, path)
+    except Exception:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+    log.info("installer screen-capture-recorder scaricato in %s", path)
+    return path
+
+
+def run_installer(path=None, timeout=INSTALL_TIMEOUT):
+    """Run the setup elevated (UAC) and wait; returns the installer exit code."""
+    if os.name != "nt":
+        raise DShowError("L'installazione DirectShow è disponibile solo su Windows")
+    path = path or installer_path()
+    if not installer_ready():
+        raise DShowError("installer screen-capture-recorder assente o non valido")
+    script = (
+        "$p = Start-Process -FilePath $env:NOSCRIBE_SETUP -Verb RunAs "
+        "-ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru; "
+        "exit $p.ExitCode"
+    )
+    env = dict(os.environ, NOSCRIBE_SETUP=path)
+    try:
+        proc = subprocess.run(
+            [
+                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-Command", script,
+            ],
+            env=env,
+            timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise DShowError("installazione non terminata entro %.0f s" % timeout) from exc
+    log.info("installer screen-capture-recorder: codice %s", proc.returncode)
+    return proc.returncode
 
 
 def _boost_thread():
