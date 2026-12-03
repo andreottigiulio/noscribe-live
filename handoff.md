@@ -120,7 +120,8 @@ registrazione 32/64 bit, un UAC) e riporta l'esito (0/3/4); `filter_dlls()` vien
 dopo il setup. `APP_VERSION` = 1.0.18.
 Release **v1.0.18** pubblicata su GitHub (`noscribe-live-20261203-0222.zip`, 734.065 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
-**v1.0.20 (working tree)** — **Isola voce** (MDX-Net via onnxruntime) e via il vecchio
+Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag `v1.0.20`) —
+**Isola voce** (MDX-Net via onnxruntime) e via il vecchio
 "Filtro voce":
 - L'utente chiarisce che per "filtro voce" intende togliere musica/rumori e lasciare solo la
   voce. Il vecchio filtro era Silero VAD con soglia in UI: scarta i pezzi di **sola** musica o
@@ -189,9 +190,27 @@ https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
 - Costo: la rilevazione su 6 s di audio richiede ~2,2 s su questo PC (small int8, CPU) e resta
   **nel worker**, quindi una volta per sessione allunga la coda di ~2 s (nessuna perdita: i
   chunk restano in coda). Non eseguita in trascrizione **File…**.
-- Test: sectione «avviso lingua» in `devtest/smoke_ui.py` con `FakeLangEngine` (soglia 6 s,
+- Test: sezione «avviso lingua» in `devtest/smoke_ui.py` con `FakeLangEngine` (soglia 6 s,
   nessuna ripetizione, stessa lingua e bassa confidenza → nessun avviso, `Auto` → nessuna
   chiamata, lingua non mappata → usa il codice/etichetta); `integration` OK.
+- **Livella voce** (`app/volume_level.py`, `VolumeLeveler`, default spento) in cascata dopo
+  **Isola voce**: compressore/limiter a frame da 20 ms (target −20 dBFS, gain 0,25–12x, attacco
+  0,5 / rilascio 0,08, tetto 0,95, floor −76 dBFS per il solo silenzio digitale). Nasce dalla
+  richiesta di non rischiare che l'audio arrivi troppo basso al motore; motivazione misurata su
+  `jfk.wav` + `small` CPU: a −73 dBFS senza livellamento la trascrizione è **vuota**, con il
+  livellatore esce la frase completa (a −63 dBFS il testo grezzo perde l'attacco «And so»).
+- UI: casella **Livella voce** accanto a **Isola voce** (`auto_level_var`/`auto_level_check`, in
+  `_input_widgets`), `_on_auto_level_changed` salva la chiave e scrive una riga meta. Nel
+  worker: `lvl` creato all'avvio se attivo (con `describe()` nel log), `feed = lvl.process(feed)`
+  dopo l'isolamento e prima di `engine_in`, fallback con avviso se solleva eccezioni, stessa
+  applicazione sulla coda di flush, `| livello Nx` nella diagnostica ogni 15 s e riepilogo
+  finale con gain medio/min/max e frame su limiter.
+- Test: nuovo `devtest/volume_level_test.py` (lunghezza conservata anche su ingressi irregolari,
+  livello raggiunto, silenzio non amplificato, debolissimo −73 dBFS sollevato, segnale forte
+  compresso sotto il tetto, divario dinamico ridotto, streaming identico al blocco su chunk
+  multipli di FRAME, nessun NaN); sezione «livella voce» in `smoke_ui`; `integration` con
+  **quattro** sessioni, l'ultima con cascata isolamento+livella su sorgente attenuata
+  `FakeSource.scale = 0.08` (escono 2 frasi complete contro 1 della sessione senza livellamento).
 
 Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
@@ -332,7 +351,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) configurabile, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) e **Livella voce** (compressore/limiter, default spento) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/media.py` | decodifica file audio/video con PyAV in PCM float32 mono 16 kHz (`decode_media`, cancellabile) e `speech_only` che replica il VAD Silero di faster-whisper (stessi parametri: threshold, min_silence 300 ms, pad 80 ms) per salvare l'audio effettivamente trascritto |
 | `app/session_audio.py` | `OggRecorder`: OGG/Opus mono con i chunk PCM inviati al motore (frame `fltp` 16 kHz, pts cumulativi, flush alla chiusura) |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
@@ -346,6 +365,8 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con resample interno, flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
 | `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" **e** formato piatto `"nome" (audio)` dei ffmpeg recenti; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
+| `app/voice_isolator.py` | separazione voce **MDX-Net** streaming (`UVR-MDX-NET-Voc_FT` via onnxruntime, sessione condivisa): STFT/ISTFT numpy, finestre 261120/passaggio 253440 a 44,1 kHz, cucitura mediata, up/down-sample 16k↔44,1k con FIR antialias, `ensure_model` con SHA256, `rtf()` |
+| `app/volume_level.py` | `VolumeLeveler`: compressore/limiter streaming a frame da 20 ms (target −20 dBFS, gain 0,25–12x, attacco 0,5 / rilascio 0,08, tetto 0,95) senza look-ahead né perdita di campioni; `describe()` e contatori gain/limiter per il log |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
@@ -428,6 +449,18 @@ finale viene scaricata e trascritta alla stop (`flush`). Non si applica alla tra
 **File…**, che usa l'audio del file com'è. Il **VAD interno di faster-whisper** resta sempre
 attivo (`vad_filter=True` di default nel motore) e scarta silenzio/brani puri. Per un brano:
 **Isola voce** + lingua parlata invece di `Auto`, `Pausa` 1,0 s e `Blocchi` 10–15 s.
+
+**Livella voce** (`auto_level` in `config.json`, default **false**) è il compressore/limiter di
+`app/volume_level.py`, applicato **dopo** l'isolamento (cascata: isolamento → livellamento →
+motore/OGG) e solo in tempo reale. Regola il guadagno a frame da 20 ms verso −20 dBFS, con
+attacco rapido (0,5) e rilascio lento (0,08) per evitare l'effetto "pompa", tetto a 0,95 che
+impedisce la saturazione e MAX_GAIN 12x (+21,6 dB); sotto −76 dBFS (silenzio digitale) il
+guadagno resta congelato. Zero look-ahead, zero campioni persi (lunghezza in/out identica,
+verificata) e costo ~0. Perché esiste: **sotto ~−70 dBFS il VAD di faster-whisper scarta tutto e
+non esce testo** — misurato su `jfk.wav` con `small` in CPU, a −73 dBFS l'audio grezzo dà
+risultato vuoto, con il livellatore esce la frase completa (a −63 dBFS il grezzo perde
+l'attacco). Nel log di sessione compaiono `livello voce attivo` all'avvio, `| livello Nx` nella
+diagnostica ogni 15 s e il riepilogo finale (gain medio/min/max, frame su limiter).
 
 La coda non ha più limite e l'audio non viene mai scartato: se il modello è più lento del
 parlato la coda cresce e la barra mostra `coda N · ritardo ~Xs`; oltre 15 s compare un avviso
@@ -786,6 +819,17 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - loopback con id inesistente → `RuntimeError: Uscita audio non disponibile` (percorso di errore OK)
 - **diagnostica campioni** (`segmenter_test.py` + `smoke_ui.py`, dopo la v1.0.11) → ogni scenario del segmenter verifica l'identità dei contatori `AudioDiag` (`seg_samples = seg_out + pre + coda + corti`, `seg_out` = campioni emessi); smoke UI: default `save_audio_diag` false, toggle persistito in `config.json`, `AudioDiag.line` con "catturati 2.00s", file `logs/audio-smoke.txt` scritto con righe e riepilogo `diag audio:`; `integration.py` rilanciato OK con i contatori attivi
 - **blocchi ripetuti** (v1.0.13, `smoke_ui.py`) → con `AudioDiag` isolato, due blocchi identici da 1600 campioni danno `capture_blocks` 2, `capture_repeats` 1 e `capture_repeat_samples` 1600; `AudioDiag.line` contiene `ripetuti`. smoke UI, segmenter e audio fallback tutti OK.
+- **v1.0.21** (`volume_level_test.py` + `smoke_ui.py` + `integration.py`, 2026-12-03) →
+  `devtest/volume_level_test.py` **nuovo e verde**: lunghezza conservata (anche con ingressi da
+  1, 7, FRAME±1, 12345 campioni), rms 0,0141 → 0,1000 con gain 7,07x, silenzio invariato
+  (gain 1,0x), −73 dBFS sollevato 11,3x, segnale forte compresso 0,601 → 0,154 rms con picco
+  0,531, divario dinamico 0,02x → 0,64x, streaming identico al blocco (errore **0**) su chunk da
+  25 frame, nessun NaN/inf. `smoke_ui.py`: sezione «avviso lingua» (FakeLangEngine: soglia 6 s,
+  una sola emissione, stessa lingua/bassa confidenza/Auto → nessun avviso) e sezione «livella
+  voce» (casella + cfg, riga meta, disabilitata durante la trascrizione). `integration.py`:
+  **quattro** sessioni, l'ultima in cascata isolamento+livella con `FakeSource.scale=0,08` →
+  2 frasi complete, `errori dialog: []`. A/B motore su `jfk.wav`/`small` CPU: −63 dBFS grezzo
+  perde l'attacco, livellato completo; −73 dBFS grezzo **vuoto**, livellato completo.
 
 ## Problemi noti / limitazioni
 
@@ -881,6 +925,12 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **v1.0.21 (working tree, non rilasciata)**: avviso di lingua parlata ≠ lingua scelta +
+  **Livella voce**. Da provare su un altro PC: (a) sessione con `Lingua=Italiano` e parlato
+  inglese → deve comparire **una sola volta** la riga «Attenzione: hai scelto italiano ma il
+  parlato rilevato sembra francese/inglese…» e `logs/app.log` deve riportare
+  «lingua parlata rilevata»; (b) sessione con **Livella voce** attivo e volume dell'uscita
+  molto basso → frasi comunque trascritte e riga finale «livello voce: gain medio …x».
 - ~~Rilascio v1.0.19~~ **PUBBLICATO 2026-12-03 13:48** (tag `v1.0.19`, zip
   `noscribe-live-20261203-1346.zip`, 745.072 byte): loopback nativo ctypes, fallback
   soundcard, fix DirectShow per ffmpeg 7.x, fix priorità/emissione thread, stato rosso

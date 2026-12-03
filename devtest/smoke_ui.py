@@ -368,6 +368,19 @@ assert os.path.getsize(rec_path) > 0
 os.remove(rec_path)
 print("session options: OK")
 
+app.auto_level_var.set(True)
+app._on_auto_level_changed()
+assert app.cfg["auto_level"] is True
+assert "Livella voce attivo" in app.text.get("1.0", "end"), app.text.get("1.0", "end")
+app.auto_level_var.set(False)
+app._on_auto_level_changed()
+assert app.cfg["auto_level"] is False
+assert str(app.auto_level_check.cget("state")) == "normal"
+app._set_inputs_enabled(False)
+assert str(app.auto_level_check.cget("state")) == "disabled"
+app._set_inputs_enabled(True)
+print("livella voce: casella + cfg OK")
+
 orig_model = app.model_combo.get()
 real_model_downloaded = main.engine_mod.model_downloaded
 real_model_cache_dir = main.engine_mod.model_cache_dir
@@ -691,6 +704,7 @@ cfg["segment_seconds"] = 4
 cfg["save_session_text"] = False
 cfg["save_session_audio"] = False
 cfg["save_audio_diag"] = False
+cfg["auto_level"] = False
 cfg["model"] = orig_model
 main.config.save(cfg)
 print("UI smoke OK")

@@ -121,7 +121,8 @@ build.cmd
    raggiungimento del limite massimo (**Blocchi**, 2–15 s, default 4). Una pausa più lunga
    raggruppa frasi più complete ma ritarda l'uscita; valori bassi sono più reattivi.
    Il VAD interno di Whisper scarta silenzio e tratti di sola musica; per rimuovere la musica
-   **sovrapposta** alla voce usa **Isola voce** (vedi sotto).
+   **sovrapposta** alla voce usa **Isola voce** (vedi sotto), e se l'audio arriva molto basso
+   attiva **Livella voce** (vedi sotto).
    La barra di stato mostra la coda e, se il PC non tiene il passo, il ritardo stimato
    (`ritardo ~12 s`) con un avviso: in quel caso usa `small` su CPU oppure la GPU.
    `Copia` e `Salva` esportano il testo.
@@ -156,6 +157,31 @@ SHA256. Il separatore lavora a finestre di ~6 s su CPU: nei primi secondi di ses
 non esce ancora nulla e il calcolo costa circa il 60% del tempo reale su un PC recente —
 se la macchina non basta, la coda si allunga e compare l'avviso di ritardo, come per gli
 altri carichi. Disattivala per l'audio già pulito: senza isolamento la latenza è minima.
+
+### Livella voce (opzionale)
+
+La casella **Livella voce** (stessa riga di **Isola voce**, **spenta di default**) regola da
+sola il volume del parlato prima che arrivi al motore: serve quando la sorgente arriva **troppo
+bassa** (microfono debole, volume di Windows al minimo, loopback con l'uscita a pochi decibel).
+Un piccolo compressore/limiter senza dipendenze lavora a frame da 20 ms con target
+−20 dBFS, guadagno tra −12 e +21,6 dB, discesa rapida e risalita lenta (niente effetto "pompa")
+e tetto a −0,4 dBFS che impedisce la saturazione.
+
+- **nessun ritardo e nessuna perdita**: ogni campione viene processato una volta, l'uscita ha la
+  stessa identica lunghezza dell'ingresso (verificato nei test); si può mettere in cascata dopo
+  **Isola voce** (prima l'isolamento, poi il livellamento);
+- il **silenzio digitale** non viene amplificato (il guadagno resta dov'è), mentre un segnale
+  debolissimo viene sollevato fino a +21,6 dB;
+- costa ~0 (pochi µs per frame) e vale solo per la trascrizione **in tempo reale**, come
+  **Isola voce**; l'OGG di sessione registra l'audio già livellato.
+
+Misurato su `jfk.wav` (11 s) con modello `small` in CPU, sorgente attenuata artificialmente:
+
+| livello ingresso | senza Livella | con Livella |
+|---|---|---|
+| −51 dBFS | frase completa | frase completa |
+| −63 dBFS | parte l'attacco («Hey fellow Americans…») | frase completa |
+| −73 dBFS | **nessun testo** (il VAD scarta tutto) | frase completa |
 
 ### Trascrivere un file
 
@@ -387,6 +413,9 @@ Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvi
   con **Traduzione = Nessuna**. Metti `Auto` per il testo originale, o imposta la lingua che
   verrà davvero parlata. L'app lo segnala da sola con una riga di avviso (una per sessione)
   quando il parlato rilevato non è nella lingua scelta.
+- *Parlato molto basso, frasi monche o nessuna trascrizione*: alza il volume della sorgente
+  (mixer di Windows) oppure attiva **Livella voce**, che porta il parlato al livello giusto da
+  solo. Sotto ~−70 dBFS il VAD di Whisper scarta tutto e senza livellamento non esce testo.
 - *«modello mancante»* per la traduzione locale: premi **Scarica** accanto al provider
   (oppure `setup.cmd -TranslateLocal` per installazioni automatizzate).
 - *ffmpeg non trovato*: al primo **Video…** l'app propone il download portatile; in alternativa

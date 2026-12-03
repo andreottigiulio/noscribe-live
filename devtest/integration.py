@@ -25,6 +25,8 @@ main.messagebox.showerror = lambda *a, **k: errors.append(a[1] if len(a) > 1 els
 
 
 class FakeSource:
+    scale = 1.0  # attenuazione applicata ai blocchi (test del livellamento)
+
     def __init__(self):
         w = wave.open(os.path.join(ROOT, "devtest", "samples", "jfk.wav"))
         self.data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
@@ -41,7 +43,7 @@ class FakeSource:
             for i in range(0, len(self.data) - block + 1, block):
                 if not self.running:
                     return
-                callback(self.data[i:i + block])
+                callback(self.data[i:i + block] * FakeSource.scale)
                 target = t0 + (i + block) / 16000.0 / 4.0
                 delay = target - time.time()
                 if delay > 0:
@@ -151,6 +153,18 @@ for ts, text, translated in iso_lines:
 app.cfg["voice_isolation"] = False
 app.voice_iso_var.set(False)
 
+# cascata isolamento -> livellamento con sorgente attenuata (~ -22 dB)
+FakeSource.scale = 0.08
+app.cfg["auto_level"] = True
+app.cfg["voice_isolation"] = True
+level_lines = run_session()
+print("livella+isola sessione:", len(level_lines))
+for ts, text, translated in level_lines:
+    print("  ", ts, "|", text, "|", translated)
+FakeSource.scale = 1.0
+app.cfg["voice_isolation"] = False
+app.cfg["auto_level"] = False
+
 print("state:", app.state)
 print("engine label:", app.engine_lbl.get())
 print("errori dialog:", errors)
@@ -162,4 +176,5 @@ assert any(entry[2].startswith("TRADOTTO") for entry in deepl_lines), "traduzion
 assert local_lines, "nessuna riga trascritta (local)"
 assert any(entry[2].startswith("LOCALE") for entry in local_lines), "traduzione locale assente"
 assert iso_lines, "nessuna riga con isolamento voce attivo"
+assert level_lines, "nessuna riga con sorgente attenuata + livella voce"
 print("integration OK")

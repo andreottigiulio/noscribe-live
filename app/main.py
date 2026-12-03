@@ -28,6 +28,7 @@ import translate as translate_mod
 import tray as tray_mod
 import update as update_mod
 import voice_isolator as voice_isolator_mod
+import volume_level as volume_level_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
 )
@@ -412,6 +413,12 @@ class App(tk.Tk):
             command=self._on_voice_isolation_changed,
         )
         self.voice_iso_check.pack(side="left", padx=(12, 0))
+        self.auto_level_var = tk.BooleanVar(value=bool(self.cfg.get("auto_level", False)))
+        self.auto_level_check = ttk.Checkbutton(
+            row2c, text="Livella voce", variable=self.auto_level_var,
+            command=self._on_auto_level_changed,
+        )
+        self.auto_level_check.pack(side="left", padx=(12, 0))
 
         row3 = ttk.Frame(controls)
         row3.pack(fill="x", pady=(6, 0))
@@ -509,7 +516,7 @@ class App(tk.Tk):
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.seg_combo, self.pause_combo,
             self.save_text_check, self.save_audio_check, self.save_diag_check,
-            self.voice_iso_check,
+            self.voice_iso_check, self.auto_level_check,
             self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
@@ -1570,6 +1577,9 @@ class App(tk.Tk):
             else:
                 self.ui_q.put(("warn", "Isolamento voce: modello non scaricato, "
                                "trascrivo l'audio com'è."))
+        lvl = volume_level_mod.VolumeLeveler() if self.cfg.get("auto_level") else None
+        if lvl is not None:
+            log.info("livello voce attivo: %s", volume_level_mod.describe())
         try:
             while True:
                 try:
@@ -1598,6 +1608,14 @@ class App(tk.Tk):
                         if not len(out):
                             continue  # la finestra di separazione si sta riempiendo
                         feed = out
+                if lvl is not None:
+                    try:
+                        feed = lvl.process(feed)
+                    except Exception:
+                        log.exception("livellamento voce fallito")
+                        self.ui_q.put(("warn", "Livella voce interrotto: "
+                                       "continuo con il volume originale."))
+                        lvl = None
                 diag.add("engine_in", len(feed))
                 if (
                     prev_feed is not None
@@ -1622,11 +1640,12 @@ class App(tk.Tk):
                     eng, translator, feed, end_ts, diag)
                 if time.time() - last_diag_log >= 15:
                     last_diag_log = time.time()
+                    extra = ""
                     if sep is not None:
-                        log.info("%s | voce %.2fx",
-                                 diag.summary(self._diag_lost()), sep.rtf())
-                    else:
-                        log.info(diag.summary(self._diag_lost()))
+                        extra += " | voce %.2fx" % sep.rtf()
+                    if lvl is not None:
+                        extra += " | livello %.2fx" % lvl.gain
+                    log.info(diag.summary(self._diag_lost()) + extra)
         finally:
             if sep is not None:
                 try:
@@ -1637,9 +1656,15 @@ class App(tk.Tk):
                 if tail is not None and len(tail) >= 4000 and last_end_ts is not None:
                     diag.add("engine_in", len(tail))
                     try:
+                        if lvl is not None:
+                            tail = lvl.process(tail)
                         self._transcribe_feed(eng, translator, tail, last_end_ts, diag)
                     except Exception:
                         log.exception("trascrizione coda di flush fallita")
+            if lvl is not None and lvl.samples:
+                log.info("livello voce: gain medio %.2fx (min %.2f, max %.2f), "
+                         "%d frame su limiter", lvl.avg_gain(), lvl.gain_min,
+                         lvl.gain_max, lvl.limited_frames)
             if recorder is not None:
                 try:
                     recorder.close()
@@ -1877,6 +1902,15 @@ class App(tk.Tk):
         self.cfg["save_session_audio"] = bool(self.save_audio_var.get())
         self.cfg["save_audio_diag"] = bool(self.save_diag_var.get())
         config.save(self.cfg)
+
+    def _on_auto_level_changed(self):
+        on = bool(self.auto_level_var.get())
+        self.cfg["auto_level"] = on
+        config.save(self.cfg)
+        if on:
+            self._insert(None, "Livella voce attivo (%s): il volume del parlato viene "
+                         "corretto al volo, senza ritardi ne' audio scartato."
+                         % volume_level_mod.describe(), "meta")
 
     def _on_voice_isolation_changed(self):
         on = bool(self.voice_iso_var.get())
