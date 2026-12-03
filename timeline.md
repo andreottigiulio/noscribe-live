@@ -218,6 +218,8 @@ serve e il modello Whisper adatto alla macchina.
 
 ## v1.0.21 — 2026-12-03
 
+`noscribe-live-20261203-2008.zip` (731.551 byte) · [release](https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.21)
+
 - **Avviso di lingua parlata**: se scegli un `Lingua` fissa e il parlato è un'altra lingua,
   l'app lo dice una volta per sessione (`Engine.detect_language`, confidenza ≥ 0,6, sui primi
   6 s). Il comportamento di `Lingua` non cambia.
