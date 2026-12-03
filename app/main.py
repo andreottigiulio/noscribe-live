@@ -27,6 +27,7 @@ import stats as stats_mod
 import translate as translate_mod
 import tray as tray_mod
 import update as update_mod
+import voice_isolator as voice_isolator_mod
 from audio import (
     AudioSource, default_output_index, guess_device, list_input_devices, list_output_devices,
 )
@@ -206,7 +207,7 @@ class App(tk.Tk):
         self.model_rows = {}
         self._mgr_downloading = None
         self._mgr_last = 0.0
-        self._vad_save_after = None
+        self._voice_dl_running = False
         self.overlay = None
         self.overlay_text = None
         self._overlay_geo_after = None
@@ -379,6 +380,12 @@ class App(tk.Tk):
             command=self._on_session_save_changed,
         )
         self.save_diag_check.pack(side="left")
+        self.voice_iso_var = tk.BooleanVar(value=bool(self.cfg.get("voice_isolation", False)))
+        self.voice_iso_check = ttk.Checkbutton(
+            row2c, text="Isola voce", variable=self.voice_iso_var,
+            command=self._on_voice_isolation_changed,
+        )
+        self.voice_iso_check.pack(side="left", padx=(12, 0))
 
         row3 = ttk.Frame(controls)
         row3.pack(fill="x", pady=(6, 0))
@@ -476,6 +483,7 @@ class App(tk.Tk):
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.seg_combo, self.pause_combo,
             self.save_text_check, self.save_audio_check, self.save_diag_check,
+            self.voice_iso_check,
             self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
@@ -1520,6 +1528,20 @@ class App(tk.Tk):
         diag = self.audio_diag
         last_diag_log = time.time()
         prev_feed = None
+        last_end_ts = None
+        sep = None
+        if self.cfg.get("voice_isolation"):
+            if voice_isolator_mod.model_present():
+                try:
+                    sep = voice_isolator_mod.VoiceIsolator()
+                    self.ui_q.put(("warn", "Isolamento voce attivo (MDX-Net): "
+                                   "la musica e i rumori vengono rimossi."))
+                except Exception as exc:
+                    log.exception("isolamento voce non disponibile")
+                    self.ui_q.put(("warn", "Isolamento voce non disponibile: %s" % exc))
+            else:
+                self.ui_q.put(("warn", "Isolamento voce: modello non scaricato, "
+                               "trascrivo l'audio com'è."))
         try:
             while True:
                 try:
@@ -1536,6 +1558,18 @@ class App(tk.Tk):
                     diag.add("worker_short", len(audio))
                     continue
                 feed = audio
+                if sep is not None:
+                    try:
+                        out = sep.process(feed)
+                    except Exception:
+                        log.exception("isolamento voce fallito")
+                        self.ui_q.put(("warn", "Isolamento voce interrotto: "
+                                       "continuo con l'audio originale."))
+                        sep = None
+                    else:
+                        if not len(out):
+                            continue  # la finestra di separazione si sta riempiendo
+                        feed = out
                 diag.add("engine_in", len(feed))
                 if (
                     prev_feed is not None
@@ -1555,48 +1589,29 @@ class App(tk.Tk):
                         except Exception:
                             log.warning("chiusura audio sessione fallita", exc_info=True)
                         recorder = None
-                started = time.time()
-                detected = "en"
-                prompt = self.prompt_tail if duration >= PROMPT_MIN_DURATION else None
-                diag.add("engine_chunks")
-                try:
-                    text, detected = eng.transcribe(
-                        feed,
-                        language=self.cfg.get("language"),
-                        prompt=prompt,
-                    )
-                except Exception as exc:
-                    log.exception("errore di trascrizione")
-                    self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
-                    continue
-                elapsed = time.time() - started
-                text = self._clean_text(text, duration)
-                log.info(
-                    "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
-                    duration, elapsed, elapsed / duration if duration else 0.0,
-                    self.backlog_s,
-                )
+                last_end_ts = end_ts
+                translator = self._transcribe_feed(
+                    eng, translator, feed, end_ts, diag)
                 if time.time() - last_diag_log >= 15:
                     last_diag_log = time.time()
-                    log.info(diag.summary(self._diag_lost()))
-                if not text:
-                    diag.add("engine_empty")
-                    self.dropped += 1
-                    continue
-                self.prompt_tail = trim_prompt(self.prompt_tail + " " + text)
-                translated = None
-                if translator is not None:
-                    try:
-                        translated = translator.translate(text, src_lang=detected)
-                    except Exception as exc:
-                        log.warning("traduzione fallita: %s", exc)
-                        self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
-                        translator = None
-                self.ui_q.put(
-                    ("line", self._fmt_ts(end_ts), text, elapsed, len(audio) / 16000.0,
-                     translated, max(0.0, end_ts - len(audio) / 16000.0), float(end_ts))
-                )
+                    if sep is not None:
+                        log.info("%s | voce %.2fx",
+                                 diag.summary(self._diag_lost()), sep.rtf())
+                    else:
+                        log.info(diag.summary(self._diag_lost()))
         finally:
+            if sep is not None:
+                try:
+                    tail = sep.flush()
+                except Exception:
+                    log.exception("flush isolamento voce fallito")
+                    tail = None
+                if tail is not None and len(tail) >= 4000 and last_end_ts is not None:
+                    diag.add("engine_in", len(tail))
+                    try:
+                        self._transcribe_feed(eng, translator, tail, last_end_ts, diag)
+                    except Exception:
+                        log.exception("trascrizione coda di flush fallita")
             if recorder is not None:
                 try:
                     recorder.close()
@@ -1606,6 +1621,48 @@ class App(tk.Tk):
                     log.warning("chiusura audio sessione fallita: %s", exc)
             log.info(diag.summary(self._diag_lost()))
             self._end_audio_diag()
+
+    def _transcribe_feed(self, eng, translator, feed, end_ts, diag):
+        """Trascrive un blocco e lo emette; restituisce il traduttore aggiornato."""
+        duration = len(feed) / 16000.0
+        started = time.time()
+        prompt = self.prompt_tail if duration >= PROMPT_MIN_DURATION else None
+        diag.add("engine_chunks")
+        try:
+            text, detected = eng.transcribe(
+                feed,
+                language=self.cfg.get("language"),
+                prompt=prompt,
+            )
+        except Exception as exc:
+            log.exception("errore di trascrizione")
+            self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
+            return translator
+        elapsed = time.time() - started
+        text = self._clean_text(text, duration)
+        log.info(
+            "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
+            duration, elapsed, elapsed / duration if duration else 0.0,
+            self.backlog_s,
+        )
+        if not text:
+            diag.add("engine_empty")
+            self.dropped += 1
+            return translator
+        self.prompt_tail = trim_prompt(self.prompt_tail + " " + text)
+        translated = None
+        if translator is not None:
+            try:
+                translated = translator.translate(text, src_lang=detected)
+            except Exception as exc:
+                log.warning("traduzione fallita: %s", exc)
+                self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
+                translator = None
+        self.ui_q.put(
+            ("line", self._fmt_ts(end_ts), text, elapsed, duration,
+             translated, max(0.0, end_ts - duration), float(end_ts))
+        )
+        return translator
 
     def _stop(self):
         if self.state != "running":
@@ -1762,6 +1819,51 @@ class App(tk.Tk):
         self.cfg["save_session_audio"] = bool(self.save_audio_var.get())
         self.cfg["save_audio_diag"] = bool(self.save_diag_var.get())
         config.save(self.cfg)
+
+    def _on_voice_isolation_changed(self):
+        on = bool(self.voice_iso_var.get())
+        self.cfg["voice_isolation"] = on
+        config.save(self.cfg)
+        if not on:
+            return
+        if voice_isolator_mod.model_present():
+            self._insert(None, "Isolamento voce attivo: al prossimo avvio la "
+                         "trascrizione riceve solo la voce (la musica viene rimossa).",
+                         "meta")
+            return
+        if self._voice_dl_running:
+            return
+        if not messagebox.askyesno(
+            "Isola voce",
+            "Per isolare la voce serve il modello di separazione MDX-Net "
+            "(%.0f MB, una volta sola).\nScaricare adesso?" % (
+                voice_isolator_mod.MODEL_BYTES / 1024.0 ** 2),
+            parent=self,
+        ):
+            self.voice_iso_var.set(False)
+            self.cfg["voice_isolation"] = False
+            config.save(self.cfg)
+            return
+        self._voice_dl_running = True
+        self.status_var.set("Scarico modello voce…")
+        self._insert(None, "Scarico il modello di isolamento voce (MDX-Net)…", "meta")
+        threading.Thread(
+            target=self._download_voice_model_worker, daemon=True
+        ).start()
+
+    def _download_voice_model_worker(self):
+        last = 0.0
+        try:
+            def progress(done, total):
+                nonlocal last
+                if total and time.time() - last >= 0.3:
+                    last = time.time()
+                    self.ui_q.put(("voice_model_progress", done, total))
+            voice_isolator_mod.ensure_model(progress=progress)
+            self.ui_q.put(("voice_model_done", None))
+        except Exception as exc:
+            log.exception("download modello voce fallito")
+            self.ui_q.put(("voice_model_done", str(exc)))
 
     def _open_overlay(self):
         if self.overlay is not None and self.overlay.winfo_exists():
@@ -2511,6 +2613,27 @@ class App(tk.Tk):
                 self._insert(None, "Modello %s scaricato (%s)." % (name, _size_text(size)),
                              "meta")
             self._refresh_model_rows()
+            return
+        if kind == "voice_model_progress":
+            done, total = msg[1], msg[2]
+            self.status_var.set(
+                "Scarico modello voce… %d%%" % min(100, round(100.0 * done / total)))
+            return
+        if kind == "voice_model_done":
+            self._voice_dl_running = False
+            if msg[1]:
+                log.error("download modello voce fallito: %s", msg[1])
+                self.status_var.set("Download modello voce non riuscito")
+                self._insert(None, "Download modello voce non riuscito: %s" % msg[1], "err")
+                if not self._closing:
+                    messagebox.showerror(
+                        "Download non riuscito",
+                        "Modello di isolamento voce:\n%s" % msg[1], parent=self,
+                    )
+            else:
+                self.status_var.set("Modello voce scaricato")
+                self._insert(None, "Modello di isolamento voce scaricato (%.0f MB)." % (
+                    voice_isolator_mod.MODEL_BYTES / 1024.0 ** 2), "meta")
             return
         if kind == "started":
             self._model_dl_dir = None

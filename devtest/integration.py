@@ -142,6 +142,15 @@ assert "-->" in srt and "And so my fellow Americans" in srt, srt
 print("srt preview:")
 print(srt)
 
+app.cfg["voice_isolation"] = True
+app.voice_iso_var.set(True)
+iso_lines = run_session()
+print("isolamento sessione:", len(iso_lines))
+for ts, text, translated in iso_lines:
+    print("  ", ts, "|", text, "|", translated)
+app.cfg["voice_isolation"] = False
+app.voice_iso_var.set(False)
+
 print("state:", app.state)
 print("engine label:", app.engine_lbl.get())
 print("errori dialog:", errors)
@@ -152,4 +161,5 @@ assert any("country" in entry[1].lower() for entry in deepl_lines), "testo inatt
 assert any(entry[2].startswith("TRADOTTO") for entry in deepl_lines), "traduzione DeepL assente"
 assert local_lines, "nessuna riga trascritta (local)"
 assert any(entry[2].startswith("LOCALE") for entry in local_lines), "traduzione locale assente"
+assert iso_lines, "nessuna riga con isolamento voce attivo"
 print("integration OK")

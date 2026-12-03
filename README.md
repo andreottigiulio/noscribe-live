@@ -135,6 +135,17 @@ build.cmd
    `logs/app.log` (righe `diag audio:`), così si vede subito se l'audio si perde nella
    cattura o nella trascrizione.
 
+### Isola voce (opzionale)
+
+La casella **Isola voce** (riga *Opacità testo*, **spenta di default**) applica la
+separazione MDX-Net (modello `UVR-MDX-NET-Voc_FT` via ONNX, come UVR): alla
+trascrizione e all'eventuale OGG arriva **solo la voce** — musica e rumori di sottofondo
+vengono rimossi. Al primo uso scarica il modello (~64 MB, una volta sola) con verifica
+SHA256. Il separatore lavora a finestre di ~6 s su CPU: nei primi secondi di sessione
+non esce ancora nulla e il calcolo costa circa il 60% del tempo reale su un PC recente —
+se la macchina non basta, la coda si allunga e compare l'avviso di ritardo, come per gli
+altri carichi. Disattivala per l'audio già pulito: senza isolamento la latenza è minima.
+
 ### Trascrivere un file
 
 Il pulsante **File…** trascrive un file audio o video già esistente invece di ascoltare

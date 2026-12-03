@@ -120,18 +120,43 @@ registrazione 32/64 bit, un UAC) e riporta l'esito (0/3/4); `filter_dlls()` vien
 dopo il setup. `APP_VERSION` = 1.0.18.
 Release **v1.0.18** pubblicata su GitHub (`noscribe-live-20261203-0222.zip`, 734.065 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
-**v1.0.20 (non rilasciata, working tree)** — opzione **Filtro voce** rimossa:
+**v1.0.20 (working tree)** — **Isola voce** (MDX-Net via onnxruntime) e via il vecchio
+"Filtro voce":
 - L'utente chiarisce che per "filtro voce" intende togliere musica/rumori e lasciare solo la
   voce. Il vecchio filtro era Silero VAD con soglia in UI: scarta i pezzi di **sola** musica o
-  rumore, ma non può rimuovere la musica **sovrapposta** alla voce — servirebbe un modello di
-  separazione sorgenti (Demucs/simili), non fattibile in realtime sui PC target → l'opzione
-  esce dalla UI (casella + slider Soglia, chiavi `vad_filter`/`vad_threshold` in `config.json`,
-  `speech_only` in `app/media.py`). Rimane il **VAD interno di faster-whisper** (`vad_filter=True`
-  di default sia in realtime sia nei file) che pulisce silenzio/musica pura a costo trascrizione.
-- Diagnostica: contatori `vad_in/vad_out/vad_removed/vad_silent` sostituiti da `engine_in`
-  (identità `seg_out = worker_short + engine_in`); testata e riepilogo aggiornati.
-- Test: `media_test` senza sezione VAD, `smoke_ui` senza controlli soglia, `integration` OK;
-  `engine_flags_test` resta (l'API del motore accetta ancora `vad_filter`/`vad_threshold`).
+  rumore, ma non può rimuovere la musica **sovrapposta** alla voce → rimosso (casella + slider
+  Soglia, chiavi `vad_filter`/`vad_threshold`, `speech_only` in `app/media.py`). Resta il
+  **VAD interno di faster-whisper** (`vad_filter=True` di default) che pulisce silenzio/musica
+  pura. Diagnostica: contatori `vad_*` sostituiti da `engine_in` (identità
+  `seg_out = worker_short + engine_in`).
+- Al posto dell'opzione arriva la casella **Isola voce** (riga *Opacità testo*, **spenta di
+  default**, chiave `voice_isolation`): separazione sorgenti **MDX-Net** con
+  `UVR-MDX-NET-Voc_FT` via onnxruntime — alla trascrizione e all'eventuale OGG arriva solo la
+  voce. Implementazione in `app/voice_isolator.py`: STFT/ISTFT numpy equivalenti a torch
+  (hann periodico, center=True), algoritmo di UVR (`demix` overlap 0) ricalcato esattamente:
+  finestre da 261120 campioni a 44,1 kHz, passo 253440, media della cucitura tra finestre,
+  primi 3 bin azzerati, compensazione 1.021; ingresso/uscita 16 kHz mono con antialias FIR
+  (511 campioni) prima del decampamento; sessione ONNX condivisa tra istanze; flushing della
+  coda alla stop (l'ultima finestra parziale viene comunque trascritta).
+- Modello: `models/mdx/UVR-MDX-NET-Voc_FT.onnx` (~64 MB), download lazy alla spunta della
+  casella (dialogo di conferma + percentuale in status bar) con verifica SHA256
+  (`534b2070…ce111`, 66.762.490 byte), da
+  https://huggingface.co/aaatmy/uvr-mdx-net-onnx/resolve/main/UVR-MDX-NET-Voc_FT.onnx
+  (licenza MIT; crediti: kuielab/Woosung Choi per l'architettura MDX-Net, Anjok07/aufr33 per
+  UVR). Se il modello manca all'avvio sessione si trascrive senza isolamento con avviso.
+- Prestazioni misurate su questo PC (i7-5820K, solo CPU): **RTF ≈ 0,62x** (tempo reale con
+  margine), soppressione musica sintetica **60,6 dB**, retention voce (correlazione) **0,997**,
+  uscita streaming **identica al blocco unico** (errore 0). Su GPU (onnxruntime-gpu) andrebbe
+  ancora più veloce ma il runtime portabile è CPU-only: si usa CUDA solo se il provider è
+  disponibile. I primi ~6 s di sessione non producono output (riempimento finestra) e il
+  ritardo compare in coda come gli altri carichi.
+- Test: nuovo `devtest/voice_isolator_test.py` (roundtrip STFT/ISTFT, streaming vs blocco,
+  qualità, RTF); `integration` aggiunto di una **sessione con isolamento attivo** (riga
+  trascritta dal flush di coda); smoke_ui/media/engine_flags/file_mode/stats/export/
+  download/segmenter tutti OK; rimossi gli scratch `devtest/uvr_*_ref.py`.
+- UI: casella **Isola voce** in `row2c`, download dedicato con messaggi
+  `voice_model_progress`/`voice_model_done` nella pompa UI; `_transcribe_feed` estratto da
+  `_worker` (stesso comportamento, riusato anche per il flush).
 
 Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
