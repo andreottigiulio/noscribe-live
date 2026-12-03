@@ -27,7 +27,6 @@ import media as media_mod
 import meters as meters_mod
 import perf as perf_mod
 import session_audio as session_audio_mod
-import stats as stats_mod
 import translate as translate_mod
 import tray as tray_mod
 import update as update_mod
@@ -255,10 +254,6 @@ class App(tk.Tk):
         self._overlay_drag = None
         self._overlay_edge = 7
         self.overlay_var = tk.BooleanVar(value=bool(self.cfg.get("overlay_enabled")))
-        self.stats_win = None
-        self.stats_vars = {}
-        self._stats_after = None
-        self.stats_var = tk.BooleanVar(value=bool(self.cfg.get("stats_enabled")))
         self.perf_win = None
         self.perf_vars = {}
         self.perf = None
@@ -270,6 +265,7 @@ class App(tk.Tk):
         self._perf_lock = threading.Lock()
         self.wave = None
         self.wave_lanes = {}
+        self.perf_session = {}
         self.perf_var = tk.BooleanVar(value=bool(self.cfg.get("perf_panel")))
         self.last_perf = {"elapsed": None, "duration": None}
         self.tray = None
@@ -299,8 +295,6 @@ class App(tk.Tk):
         self.after(1500, self._check_updates_async)
         if self.overlay_var.get():
             self.after(400, self._open_overlay)
-        if self.stats_var.get():
-            self.after(500, self._open_stats)
         if self.perf_var.get():
             self.after(600, self._open_perf)
 
@@ -333,8 +327,6 @@ class App(tk.Tk):
                         command=self._toggle_topmost).pack(side="right")
         ttk.Checkbutton(header, text="Testo sovrapposto", variable=self.overlay_var,
                         command=self._toggle_overlay).pack(side="right", padx=(0, 10))
-        ttk.Checkbutton(header, text="Statistiche", variable=self.stats_var,
-                        command=self._toggle_stats).pack(side="right", padx=(0, 10))
         ttk.Checkbutton(header, text="Prestazioni", variable=self.perf_var,
                         command=self._toggle_perf).pack(side="right", padx=(0, 10))
         if self.on_top_var.get():
@@ -2263,120 +2255,6 @@ class App(tk.Tk):
         widget.see("end")
         widget.configure(state="disabled")
 
-    # ---------- statistiche ----------
-
-    STATS_INTERVAL_MS = 1000
-
-    def _toggle_stats(self):
-        if self.stats_var.get():
-            self.cfg["stats_enabled"] = True
-            config.save(self.cfg)
-            self._open_stats()
-        else:
-            self._close_stats()
-
-    def _stats_row(self, parent, row, label):
-        tk.Label(parent, text=label, anchor="w", fg="#6b7280", bg="#f7f8fa",
-                 font=("Segoe UI", 9)).grid(row=row, column=0, sticky="w",
-                                            padx=(14, 10), pady=3)
-        var = tk.StringVar(value="—")
-        tk.Label(parent, textvariable=var, anchor="w", fg="#111827", bg="#f7f8fa",
-                 font=("Consolas", 9)).grid(row=row, column=1, sticky="w",
-                                            padx=(0, 14), pady=3)
-        return var
-
-    def _open_stats(self):
-        if self.stats_win is not None and self.stats_win.winfo_exists():
-            self.stats_win.lift()
-            return
-        win = tk.Toplevel(self)
-        win.title("noScribe Live — statistiche")
-        win.configure(bg="#f7f8fa")
-        win.attributes("-topmost", True)
-        win.resizable(False, False)
-        win.geometry("430x290+40+80")
-        win.protocol("WM_DELETE_WINDOW", self._close_stats)
-        self.stats_vars = {
-            "cpu": self._stats_row(win, 0, "CPU"),
-            "ram": self._stats_row(win, 1, "RAM"),
-            "app": self._stats_row(win, 2, "App · CPU · RAM"),
-            "gpu": self._stats_row(win, 3, "GPU"),
-            "state": self._stats_row(win, 4, "Sessione"),
-            "last": self._stats_row(win, 5, "Ultima frase"),
-            "avg": self._stats_row(win, 6, "Media latenza"),
-            "lines": self._stats_row(win, 7, "Frasi · scartati"),
-        }
-        self.stats_win = win
-        log.info("finestra statistiche aperta")
-        self._update_stats()
-
-    def _close_stats(self):
-        if self._stats_after is not None:
-            try:
-                self.after_cancel(self._stats_after)
-            except tk.TclError:
-                pass
-            self._stats_after = None
-        if self.stats_win is not None and self.stats_win.winfo_exists():
-            self.stats_win.destroy()
-        self.stats_win = None
-        self.stats_var.set(False)
-        self.cfg["stats_enabled"] = False
-        config.save(self.cfg)
-
-    def _update_stats(self):
-        if self.stats_win is None or not self.stats_win.winfo_exists():
-            self.stats_win = None
-            return
-        try:
-            sysst = stats_mod.system_stats()
-            proc = stats_mod.process_stats()
-            gpus = stats_mod.gpu_stats()
-        except Exception:
-            log.exception("lettura statistiche fallita")
-            sysst, proc, gpus = None, None, []
-        if sysst:
-            self.stats_vars["cpu"].set("%.0f%% · %d thread" % (
-                sysst["cpu_percent"], sysst["threads"]))
-            self.stats_vars["ram"].set("%.1f / %.1f GB (%.0f%%)" % (
-                sysst["ram_used_gb"], sysst["ram_total_gb"], sysst["ram_percent"]))
-        if proc:
-            self.stats_vars["app"].set("%.0f%% · %.0f MB" % (
-                proc["cpu_percent"], proc["rss_mb"]))
-        if gpus:
-            gpu = gpus[0]
-            text = "%s · %.0f%% · %.1f/%.1f GB" % (
-                gpu["name"], gpu["util"],
-                gpu["vram_used_mb"] / 1024.0, gpu["vram_total_mb"] / 1024.0)
-            if len(gpus) > 1:
-                text += " (+%d)" % (len(gpus) - 1)
-        else:
-            text = "nessuna GPU NVIDIA"
-        self.stats_vars["gpu"].set(text)
-        if self.state == "running":
-            self.stats_vars["state"].set(
-                "attiva · %s" % self._fmt_ts(time.time() - self.session_start))
-        elif self.state == "loading":
-            self.stats_vars["state"].set("caricamento…")
-        elif self.state == "file":
-            self.stats_vars["state"].set("trascrizione file…")
-        else:
-            self.stats_vars["state"].set("ferma")
-        elapsed = self.last_perf["elapsed"]
-        duration = self.last_perf["duration"]
-        if elapsed is not None and duration:
-            self.stats_vars["last"].set("%.1f s per %.1f s audio (%.1fx realtime)" % (
-                elapsed, duration, duration / max(elapsed, 1e-6)))
-        else:
-            self.stats_vars["last"].set("—")
-        if self.latencies:
-            self.stats_vars["avg"].set("%.2f s (ultime %d)" % (
-                sum(self.latencies) / len(self.latencies), len(self.latencies)))
-        else:
-            self.stats_vars["avg"].set("—")
-        self.stats_vars["lines"].set("%d · %d" % (len(self.transcript), self.dropped))
-        self._stats_after = self.after(self.STATS_INTERVAL_MS, self._update_stats)
-
     # ---------- pannello prestazioni ----------
 
     PERF_INTERVAL_MS = 1000
@@ -2402,6 +2280,17 @@ class App(tk.Tk):
                  font=("Consolas", 9)).grid(row=row, column=2, sticky="w",
                                             padx=(10, 14), pady=2)
         return meter, var
+
+    def _perf_text_row(self, parent, row, label):
+        """Riga sola di testo: i numeri della sessione non hanno una barra."""
+        tk.Label(parent, text=label, anchor="w", fg="#6b7280", bg="#f7f8fa",
+                 font=("Segoe UI", 9)).grid(row=row, column=0, sticky="w",
+                                            padx=(14, 8), pady=2)
+        var = tk.StringVar(value="—")
+        tk.Label(parent, textvariable=var, anchor="w", fg="#111827", bg="#f7f8fa",
+                 font=("Consolas", 9)).grid(row=row, column=2, sticky="w",
+                                            padx=(10, 14), pady=2)
+        return var
 
     def _open_perf(self):
         if self.perf_win is not None and self.perf_win.winfo_exists():
@@ -2434,6 +2323,17 @@ class App(tk.Tk):
         for stage in perf_mod.STAGES:
             rows["stage_" + stage] = self._perf_row(win, r, perf_mod.LABELS[stage])
             r += 1
+        tk.Label(win, text="Sessione", anchor="w", fg="#111827", bg="#f7f8fa",
+                 font=("Segoe UI", 10, "bold")).grid(row=r, column=0, columnspan=3,
+                                                     sticky="w", padx=14, pady=(12, 0))
+        r += 1
+        # contatori di sessione senza barra: il raggruppamento per fase e' gia' grafico
+        session = {}
+        for key, label in (("state", "Sessione"), ("last", "Ultima frase"),
+                           ("avg", "Media latenza"), ("lines", "Frasi · scartati")):
+            session[key] = self._perf_text_row(win, r, label)
+            r += 1
+        self.perf_session = session
         self.perf_models = tk.StringVar(value=self._model_sizes_text())
         tk.Label(win, textvariable=self.perf_models, anchor="w", fg="#6b7280",
                  bg="#f7f8fa", font=("Consolas", 8)).grid(row=r, column=0,
@@ -2488,6 +2388,7 @@ class App(tk.Tk):
         self.perf = None          # gli stage tornano a costo zero
         self.wave = None          # e la forma d'onda smette di essere calcolata
         self.wave_lanes = {}
+        self.perf_session = {}
         self.perf_var.set(False)
         self.cfg["perf_panel"] = False
         config.save(self.cfg)
@@ -2611,7 +2512,35 @@ class App(tk.Tk):
             shot = self.wave.snapshot()
             for lane, canvas in self.wave_lanes.items():
                 canvas.draw(shot.get(lane))
+        self._update_perf_session()
         self._perf_after = self.after(self.PERF_INTERVAL_MS, self._update_perf)
+
+    def _update_perf_session(self):
+        """Righe di sessione del pannello: durata, latenza dell'ultima frase, media."""
+        s = self.perf_session
+        if not s:
+            return
+        if self.state == "running":
+            s["state"].set("attiva · %s" % self._fmt_ts(time.time() - self.session_start))
+        elif self.state == "loading":
+            s["state"].set("caricamento…")
+        elif self.state == "file":
+            s["state"].set("trascrizione file…")
+        else:
+            s["state"].set("ferma")
+        elapsed = self.last_perf["elapsed"]
+        duration = self.last_perf["duration"]
+        if elapsed is not None and duration:
+            s["last"].set("%.1f s per %.1f s audio (%.1fx realtime)" % (
+                elapsed, duration, duration / max(elapsed, 1e-6)))
+        else:
+            s["last"].set("—")
+        if self.latencies:
+            s["avg"].set("%.2f s (ultime %d)" % (
+                sum(self.latencies) / len(self.latencies), len(self.latencies)))
+        else:
+            s["avg"].set("—")
+        s["lines"].set("%d · %d" % (len(self.transcript), self.dropped))
 
     def _write_session_header(self, eng, provider_label=None, target_label=None,
                               source=None, audio_name=None):

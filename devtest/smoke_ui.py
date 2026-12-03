@@ -246,23 +246,6 @@ assert app.cfg["overlay_geometry"]
 app._close_overlay()
 assert app.overlay is None and app.cfg["overlay_enabled"] is False
 
-app.stats_var.set(True)
-app._toggle_stats()
-for _ in range(3):
-    app.update()
-assert app.stats_win is not None and app.stats_win.winfo_exists()
-assert app.cfg["stats_enabled"] is True
-check_deadline = time.time() + 2
-while time.time() < check_deadline and app.stats_vars["cpu"].get() == "—":
-    app.update()
-    time.sleep(0.02)
-print("stats:", {k: v.get() for k, v in app.stats_vars.items()})
-assert app.stats_vars["cpu"].get() != "—"
-assert "GB" in app.stats_vars["ram"].get()
-assert app.stats_vars["gpu"].get()
-app._close_stats()
-assert app.stats_win is None and app.cfg["stats_enabled"] is False
-
 # pannello prestazioni: apre, campiona, chiude e persiste
 app.perf_var.set(True)
 app._toggle_perf()
@@ -281,6 +264,21 @@ print("perf:", {k: v[1].get() for k, v in app.perf_vars.items()
 assert app.perf_vars["cpu_sys"][1].get().endswith("core"), app.perf_vars["cpu_sys"][1].get()
 assert "MB" in app.perf_vars["ram_app"][1].get()
 assert app.perf_vars["stage_motore"][1].get() == "inattivo"
+# righe di sessione (testo, senza barra)
+assert set(app.perf_session) == {"state", "last", "avg", "lines"}, app.perf_session
+assert app.perf_session["state"].get() == "ferma", app.perf_session["state"].get()
+assert app.perf_session["last"].get() == "—"
+app.last_perf = {"elapsed": 1.0, "duration": 4.0}
+app.latencies.append(1.0)
+app.transcript.append(("00:01", "Una frase", ""))
+app.dropped = 2
+app._update_perf()
+assert "4.0x realtime" in app.perf_session["last"].get(), app.perf_session["last"].get()
+assert app.perf_session["avg"].get().startswith("1.00 s"), app.perf_session["avg"].get()
+assert app.perf_session["lines"].get() == "1 · 2", app.perf_session["lines"].get()
+app.transcript = []
+app.latencies.clear()
+app.last_perf = {"elapsed": None, "duration": None}
 # un cronometraggio di fase deve arrivare allo snapshot e alla riga
 app.perf.add("motore", 0.25, 1.0)
 snap = app.perf.snapshot()
@@ -302,6 +300,7 @@ app._toggle_perf()
 assert app.perf_win is None and app.perf is None and app.cfg["perf_panel"] is False
 assert app._perf_after is None
 assert app.wave is None and app.wave_lanes == {}    # a pannello chiuso niente costi
+assert app.perf_session == {}
 
 app._insert("00:01", "Da cancellare")
 app.transcript.append(("00:01", "Da cancellare", ""))

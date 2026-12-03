@@ -42,9 +42,9 @@ Le chiavi API restano in `config.json` (o nella variabile `DEEPL_API_KEY`).
   portatile (~170 MB, si può anche scaricare dalla UI col pulsante **Video…**), `-Cuda`
   per le librerie CUDA. Con `-Plan` elenca soltanto i download previsti (usato dal
   launcher), senza scaricare nulla.
-- Diagnostica senza file di script: **Statistiche** (CPU/RAM/GPU e stato sessione) e
-  **Prestazioni** (carico di ogni modulo + forma d'onda) sono pannelli dell'app, e
-  `logs/app.log` raccoglie quello che è successo.
+- Diagnostica senza file di script: il pannello **Prestazioni** (CPU/RAM/GPU, carico di ogni
+  modulo, forma d'onda e contatori di sessione) e `logs/app.log`, che raccoglie quello che è
+  successo.
 
 ## Installazione rapida (release)
 
@@ -252,32 +252,12 @@ primo piano, **senza bordo**, con la trascrizione che scorre (traduzione inclusa
 Utile per proiettare i sottotitoli sopra altre applicazioni (presentazioni, videochiamate)
 senza toccare l'app principale.
 
-### Finestra statistiche (opzionale)
-
-La casella **Statistiche** nella barra in alto apre una finestra sempre in primo piano
-con i valori aggiornati ogni secondo:
-
-- **CPU** — carico del sistema e numero di thread;
-- **RAM** — memoria usata / totale (percentuale);
-- **App · CPU · RAM** — carico e memoria del solo processo noScribe Live;
-- **GPU** — nome, carico e VRAM usata/totale via `nvidia-smi` (se nessuna GPU NVIDIA
-  è presente lo indica);
-- **Sessione** — ferma, in caricamento o attiva con il tempo trascorso;
-- **Ultima frase** — tempo di elaborazione, durata audio e fattore realtime (es. `0.4 s
-  per 3.0 s audio (7.5x realtime)`);
-- **Media latenza** — tempo medio di elaborazione delle frasi più recenti;
-- **Frasi · scartati** — frasi prodotte e segmenti scartati nella sessione.
-
-Lo stato aperto/chiuso è salvato in `config.json` (`stats_enabled`): alla riapertura
-dell'app la finestra riappare se era aperta. Nessuna dipendenza aggiuntiva: usa `psutil`
-(già presente) e `nvidia-smi` se disponibile.
-
 ### Pannello prestazioni (opzionale)
 
 ![Pannello prestazioni con gli indicatori a segmenti](devtest/perf_panel.png)
 
 La casella **Prestazioni** nella barra in alto apre una finestra con **indicatori a
-segmenti LED** (verde → ambra → rosso) aggiornati ogni secondo, divisa in tre gruppi.
+segmenti LED** (verde → ambra → rosso) aggiornati ogni secondo, divisa in quattro gruppi.
 
 *Sistema*:
 
@@ -300,6 +280,12 @@ ogni pochi secondi) e senza media la barra andrebbe a zero nei secondi vuoti. Qu
 ha elaborato audio compare anche il fattore realtime `x rt`, calcolato sui totali reali della
 sessione: è l'indicatore decisivo, **sopra 1,0x la coda cresce** e il testo arriva in ritardo. In basso ci sono i
 **pesi dei modelli caricati** e la fonte dei contatori GPU.
+
+*Sessione* — quattro righe di testo (sono le uniche cifre che non hanno una barra):
+**Sessione** (ferma, in caricamento o attiva con il tempo trascorso), **Ultima frase** (tempo
+di elaborazione, durata audio e fattore realtime, es. `0.4 s per 3.0 s audio (7.5x realtime)`),
+**Media latenza** (media delle frasi più recenti) e **Frasi · scartati** (frasi prodotte e
+segmenti scartati nella sessione).
 
 *Forma d'onda · ultimi 8 secondi* — tre corsie a inviluppo con **destra = adesso**:
 **Ingresso** (l'audio della sorgente), **Isola voce** (l'uscita del separatore) e **Al motore**
@@ -412,7 +398,7 @@ La traduzione avviene frase per frase, usando la **lingua rilevata** da Whisper.
 
 L'intera cartella funziona su altri PC Windows 10/11 64-bit (anche senza AVX).
 Su ogni nuova macchina: avvia `noScribeLive.exe` (setup automatico al primo avvio),
-poi apri **Statistiche** e **Prestazioni** per verificare GPU, carico e audio.
+poi apri **Prestazioni** per verificare GPU, carico e audio.
 
 ## Build e clean
 

@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 20:15
+Ultimo aggiornamento: 2026-12-03 22:40
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -153,7 +153,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   ritardo compare in coda come gli altri carichi.
 - Test: nuovo `devtest/voice_isolator_test.py` (roundtrip STFT/ISTFT, streaming vs blocco,
   qualità, RTF); `integration` aggiunto di una **sessione con isolamento attivo** (riga
-  trascritta dal flush di coda); smoke_ui/media/engine_flags/file_mode/stats/export/
+  trascritta dal flush di coda); smoke_ui/media/engine_flags/file_mode/perf/export/
   download/segmenter tutti OK; rimossi gli scratch `devtest/uvr_*_ref.py`.
 - UI: casella **Isola voce** in `row2c`, download dedicato con messaggi
   `voice_model_progress`/`voice_model_done` nella pompa UI; `_transcribe_feed` estratto da
@@ -481,8 +481,9 @@ effettivamente inviati al motore — cioè dopo il filtro voce quando attivo; il
 è riportato nell'header del `.txt`. Errori di registrazione non fermano la trascrizione.
 Build da clone pulito e primo avvio del launcher verificati in v1.0.1; da v1.0.2 `setup.cmd`
 installa anche `pystray`/`pillow`.
-Finestre opzionali: **testo sovrapposto** senza bordo (opacità/dimensione), **statistiche**
-(CPU/RAM/GPU/VRAM/prestazioni) e **chiusura nella tray** (l'app resta in ascolto con
+Finestre opzionali: **testo sovrapposto** senza bordo (opacità/dimensione), **pannello
+Prestazioni** (CPU/RAM/GPU/VRAM, contatori per fase, forma d'onda, numeri di sessione) e
+**chiusura nella tray** (l'app resta in ascolto con
 l'icona di Windows), stato salvato in `config.json`.
 
 ## Struttura
@@ -490,11 +491,10 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) e **Livella voce** (compressore/limiter, default spento) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, finestra statistiche opzionale, chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) e **Livella voce** (compressore/limiter, default spento) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, pannello Prestazioni opzionale (contatori per fase + forma d'onda), chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/media.py` | decodifica file audio/video con PyAV in PCM float32 mono 16 kHz (`decode_media`, cancellabile) e `speech_only` che replica il VAD Silero di faster-whisper (stessi parametri: threshold, min_silence 300 ms, pad 80 ms) per salvare l'audio effettivamente trascritto |
 | `app/session_audio.py` | `OggRecorder`: OGG/Opus mono con i chunk PCM inviati al motore (frame `fltp` 16 kHz, pts cumulativi, flush alla chiusura) |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
-| `app/stats.py` | metriche per la finestra statistiche: CPU/RAM di sistema e processo (psutil), GPU/VRAM via `nvidia-smi` (timeout 3 s, senza console) |
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
 | `app/update.py` | `APP_VERSION`, controllo `releases/latest` (asset `noscribe-live-*.zip`), confronto versioni, validazione/estrazione zip in `updates\staging-X`, script `apply_update.cmd` (attende il PID, robocopy con esclusioni, riavvio), pulizia zip/staging |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
@@ -524,7 +524,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, wave_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, wave_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -752,23 +752,27 @@ scorre (traduzione in blu corsivo). Non compare nella barra delle applicazioni/A
 - Chiusura solo dal menu destro (*Chiudi finestra*) o deselezionando la casella (niente X,
   il bordo non c'è) → `overlay_enabled=False` salvato.
 
-## Finestra statistiche (opzionale)
+## Pannello prestazioni (opzionale)
 
-Casella **Statistiche** nella barra in alto (`stats_var`): `Toplevel` topmost non
-ridimensionabile (430x290+40+80) aggiornato ogni secondo (`STATS_INTERVAL_MS = 1000`).
+Casella **Prestazioni** nella barra in alto (`perf_var`, chiave `perf_panel`, default
+`false`): `Toplevel` con indicatori a segmenti LED (`app/meters.py`) aggiornati ogni secondo
+(`PERF_INTERVAL_MS = 1000`), diviso in quattro gruppi.
 
-- Righe: **CPU** (carico sistema + thread), **RAM** (usata/totale + %), **App · CPU · RAM**
-  (processo), **GPU** (nome, carico, VRAM usata/totale; più GPU → `(+n)`; nessuna
-  NVIDIA → "nessuna GPU NVIDIA"), **Sessione** (ferma/caricamento/attiva con MM:SS),
-  **Ultima frase** (elapsed, durata audio, fattore realtime), **Media latenza** (ultime N),
-  **Frasi · scartati**.
-- Dati da `app/stats.py`: `system_stats`/`process_stats` (psutil), `gpu_stats`
-  (`nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total`, timeout 3 s,
-  `CREATE_NO_WINDOW`, lista vuota se assente o in errore). Nessuna nuova dipendenza.
-- Prestazioni per frase registrate nel handler `line` (`elapsed`, `duration`) in
-  `self.last_perf` e `self.latencies` (mostrata la media delle ultime 10).
-- Stato in `config.json` (`stats_enabled`), riapertura ritardata di 500 ms all'avvio;
-  chiusura con la X → deseleziona e salva `stats_enabled=False`.
+- **Sistema**: CPU/RAM di sistema e del solo processo, GPU/VRAM con l'etichetta della fonte
+  (`NVML` / `contatori Windows` / `nvidia-smi`) — sampler in `app/gpu.py`, thread separato,
+  riga vuota con il motivo se la GPU non è rilevabile (mai zeri inventati).
+- **Moduli**: un indicatore per fase `app/perf.py` (`cattura`/`segmenter`/`isola`/`livella`/
+  `motore`/`traduci`/`ogg`) in `s/s` con media mobile ~4 s (`PERF_EMA_ALPHA = 0.25`) e fattore
+  realtime `x rt` sui totali di sessione; sotto, i pesi dei modelli caricati.
+- **Sessione**: le quattro righe di solo testo (`_perf_text_row`) che stavano nella vecchia
+  finestra Statistiche — stato (`ferma`/`caricamento`/`attiva · MM:SS`), ultima frase
+  (`elapsed`/`durata`/`x realtime` da `self.last_perf`), media latenza (ultime N di
+  `self.latencies`), frasi · scartati (`len(self.transcript)` · `self.dropped`).
+- **Forma d'onda**: `app/waveview.py` (3 corsie, 8 s, bucket da 100 ms), tap inseriti solo con
+  il pannello aperto.
+- Stato in `config.json` (`perf_panel`); la finestra Statistiche e `stats_enabled` non esistono
+  più (rimosse il 2026-12-03: duplicavano il gruppo Sistema). Le prestazioni per frase continue
+  a essere registrate nel handler `line` (`elapsed`, `duration`).
 
 ## Chiusura in tray (opzionale)
 
@@ -924,7 +928,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
 - `devtest/smoke_ui.py` → UI OK; **pannello Modelli…**: 6 righe, stato "in uso · 2 MB" e "non installato · ~1.5 GB", passaggio a `tiny`, pulsanti disabilitati durante `loading`, chiusura; **consenso modello mancante**: con modello non installato e risposta «No» lo stato resta `idle` e il messaggio contiene "non è ancora"
 - **launcher WinForms** → compilato con `csc` (`/r:System.Windows.Forms.dll /r:System.Drawing.dll`) senza errori; `setup.ps1 -Plan -Gui` → `@@PLAN|Dipendenze Python|230686720` (runtime e modello `small` già presenti su questa macchina); con `-Model large-v3-turbo` aggiunge `@@PLAN|Modello Whisper large-v3-turbo|1730150400` (nuovo `Test-RepoReady`: considera non pronti i modelli con `*.incomplete` o senza `refs\main`/`snapshots`); `setup.ps1 -Gui -NoGpu` → `@@COUNT|2`, due `@@STEP` (deps/model) e `@@DONE`; corretto il `NativeCommandError` vuoto di PowerShell 5.1 usando `Start-Process` con log separati per pip e download
-- `devtest/smoke_ui.py` (dettaglio) → switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, `overrideredirect()` attivo, riga+traduzione presenti, alpha 0,65 applicata, **slider Opacità** sincronizzato (var 0,65, label "65%"), set 0,55 via slider → alpha 0,55 e cfg aggiornato, ritorno a 0,65, drag simulato (+30,+20) e resize dall'angolo `se` (+20,+15) con `_overlay_press/_overlay_drag_move/_overlay_release`, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **opzioni sessione**: `collapse_repeats`/`trim_prompt` verificati, default `save_session_text`/`save_session_audio` = false, toggle on/off persistito, `OggRecorder` con bitrate 128 kbps e file OGG non vuoto; **statistiche**: toggle on → Toplevel creato e `stats_enabled=True`, valori CPU/RAM/GPU popolati (CPU ≠ "—", RAM con GB), chiusura → widget distrutto e flag False; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato; **coda**: 16 blocchi da 1 s accodati → `backlog_s=16`, nessuno scartato e avviso "ritardo" emesso una volta; **Blocchi/Filtro voce/Soglia/Pausa**: combo popolata (default 4 s), cambio a 10 s persistito, checkbox VAD salvato in `config.json`, slider abilitato solo col filtro attivo e soglia 0,30 persistita (label `0,30`), combo **Pausa** con default da `pause_seconds` e cambio a 1,0 s persistito (poi ripristinato a 0,4)
+- `devtest/smoke_ui.py` (dettaglio) → switch provider (Nessuna/Locale), label "modello pronto (647 MB)", btn chiave disabilitato; flusso Rimuovi→Scarica con funzioni simulate (stato, label e pulsante corretti); Esporta con 0 cue → "Niente da esportare", con 2 cue fake e offset 10 s (simpledialog mock) → VTT con tempi spostati, `export_offset` salvato, status con offset; Video… con render mockato (soft, offset 5 s) → SRT spostato passato a ffmpeg, output creato, status e pulsante ripristinati; **overlay**: toggle on → Toplevel creato e `overlay_enabled=True`, `overrideredirect()` attivo, riga+traduzione presenti, alpha 0,65 applicata, **slider Opacità** sincronizzato (var 0,65, label "65%"), set 0,55 via slider → alpha 0,55 e cfg aggiornato, ritorno a 0,65, drag simulato (+30,+20) e resize dall'angolo `se` (+20,+15) con `_overlay_press/_overlay_drag_move/_overlay_release`, geometria `500x150+200+300` salvata dopo il debounce, chiusura → widget distrutto e flag False; **opzioni sessione**: `collapse_repeats`/`trim_prompt` verificati, default `save_session_text`/`save_session_audio` = false, toggle on/off persistito, `OggRecorder` con bitrate 128 kbps e file OGG non vuoto; **tray** (Tray finto): toggle on → icona creata e `close_to_tray=True`, chiusura → finestra `withdrawn` e app viva, `tray_show` → `normal`, `tray_quit` → app distrutta e icona fermata; **Pulisci**: con testo+cue+overlay presenti → tutto svuotato (testo, `transcript`, cue, overlay) e status "Finestra pulita", secondo click → "Niente da pulire"; **download modello**: `model_dl` → status "Scarico modello medium…" e `_pump_ui` con dimensione reale (MB), `model_ready` → "Carico modello medium…" e `_model_dl_dir` azzerato; **coda**: 16 blocchi da 1 s accodati → `backlog_s=16`, nessuno scartato e avviso "ritardo" emesso una volta; **Blocchi/Filtro voce/Soglia/Pausa**: combo popolata (default 4 s), cambio a 10 s persistito, checkbox VAD salvato in `config.json`, slider abilitato solo col filtro attivo e soglia 0,30 persistita (label `0,30`), combo **Pausa** con default da `pause_seconds` e cambio a 1,0 s persistito (poi ripristinato a 0,4)
 - `devtest/segmenter_test.py` → tono continuo 10 s → blocchi da 4,0/4,0/2,3 s (tetto `Blocchi` rispettato, somma ≥ 9,5 s); pause → blocchi separati (1,7 s e 1,1 s); pausa breve 0,2 s con soglia 0,4 → nessun taglio (un solo blocco ≥ 4,3 s); `pause_s=1,0` → stessa resa ma emissione ≥ 0,5 s più tardi; cali di energia → taglio solo al massimo (4,0 s); solo rumore → nessun blocco; max 3 s → blocchi da 3,0/3,0/2,3 s; **regressione issue #4**: rumore continuo 10 s → nessun blocco da 100 ms duplicato all'interno dei chunk e nessuna sovrapposizione con la coda del chunk precedente
 - `devtest/engine_flags_test.py` → `Engine.transcribe` inoltra `vad_filter=False/True`, `vad_threshold` (default 0,5 e valore 0,3) e `language` solo se richiesta; `transcribe_file` restituisce segmenti con timestamp, salta i testi vuoti, imposta `without_timestamps=False`, `condition_on_previous_text=True`, avanza il progresso fino a 1,0 e rispetta lo stop; `remove_model` cancella la cartella del modello (con `model_cache_dir` monkeypatchato su temp)
 - `devtest/media_test.py` → `OggRecorder` produce Opus mono con durata corretta (3,0 s, 144000 campioni @48k); `decode_media` riporta l'OGG a 16 kHz/3,00 s e ricampiona un WAV 48 kHz a 0,5 s; stop → `MediaCancelled`; `speech_only` su jfk.wav tiene 128.512/176.000 campioni e scarta 2 s di silenzio
@@ -936,7 +940,6 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/smoke_ui.py` (aggiornamenti) → `update_checked` mostra il pulsante "Aggiorna a v9.9.9" (packed) e la status; con `state=running` il click mostra "Ferma la trascrizione"; `update_error` ripristina il pulsante e lo stato "non riuscito"; `update_ready` avvia `cmd.exe /c <script> <BASE_DIR> <stage> <pid>` (Popen simulato) e la status dice "Riavvio"
 - `devtest/model_download_test.py` → `model_cache_dir` per tiny/turbo (repo HF corretti) e `None` per nome ignoto; `model_downloaded` usa `local_files_only=True` con `cache_dir=MODELS_DIR`; `ensure_model` scarica senza `local_files_only`
 - `devtest/model_fetch_test.py` → download reale di un modello non pre-scaricato (`base`, 147,9 MB) in cache flat, `model_downloaded` True e `Engine("base","cpu")` carica (`base · int8 · CPU ×4`)
-- `devtest/stats_test.py` → parsing `nvidia-smi` (singola/multipla GPU, righe invalide, output vuoto), `system_stats` (chiavi, RAM coerente), `process_stats` (RSS > 0), `gpu_stats` (lista; vuota senza nvidia-smi)
 - `devtest/tray_test.py` → icona 64×64 RGBA generata, icona reale pystray visibile dopo `start()` e rimossa dopo `stop()` (idempotente); aggiunto il `sys.path` per `app/` che mancava (il test falliva da repo root)
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
 - `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: con nativo funzionante `soundcard` **non** viene invocato e `on_lost()` incrementa `capture_losses()`; senza nativo, `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
@@ -992,7 +995,9 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   toggle on → Toplevel + `perf` attivo + 6 righe di sistema a `—` finché il sampler non risponde,
   7 righe di fase, `cpu_sys` che finisce con `core`, `ram_app` in MB, fase mai eseguita →
   `inattivo`, `perf.add("motore", 0.25, 1.0)` → snapshot e riga `s/s` + `x rt`, toggle off →
-  finestra distrutta, `perf=None`, `_perf_after=None`, cfg False.
+  finestra distrutta, `perf=None`, `_perf_after=None`, `perf_session={}`, cfg False; gruppo **Sessione**
+  con le 4 righe di testo (`state`="ferma" da vuoto, dopo `last_perf`/`latencies`/`transcript`/`dropped`
+  → `4.0x realtime`, `1.00 s (ultime 1)`, `1 · 2`).
   `devtest/wave_test.py`: **nuovo e verde** — 10 barre per 1 s di sinusoide con min/max/RMS corretti, durata totale = audio reale su blocchi disparati (400/700/1600/4800/8500 campioni), finestra da 5 s distribuita sull'asse, anello a 84 barre, scadenza con orologio finto, corsia sconosciuta/None/vuoto/int16, 800 aggiunte da 4 thread letti mentre si ridisegna, 16-21 µs per blocco, `WaveLane` con 1 solo poligono + tacche di clipping + readout e barre scadute.
   `devtest/integration.py`: **quattro** sessioni OK anche con le chiamate di cronometraggio
   inserite nel worker (nessuna variazione del percorso audio).
@@ -1131,9 +1136,11 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   `UVR-MDX-NET-Inst_HQ_4` toglie ~14 dB di musica in più rispetto a L1 allo stesso costo
   (~1,28x RTF) ma **non è realtime su CPU** → ha senso solo come opzione esplicita per PC con
   GPU, e va prima riverificata con `language="it"` (qui ha restituito testo vuoto).
-- **Finestra Statistiche**: legge ancora la GPU solo da `nvidia-smi`; si può uniformare al
-  sampler multi-vendor `app/gpu.py` del pannello Prestazioni (stesso identico codice, nessuna
-  dipendenza nuova).
+- ~~**Finestra Statistiche**: legge ancora la GPU solo da `nvidia-smi`; si può uniformare al
+  sampler multi-vendor `app/gpu.py`~~ **RISOLTO TOLLERANDO L'OPZIONE**: la finestra è stata tolta
+  (2026-12-03 22:40): duplicava CPU/RAM/GPU del pannello Prestazioni, che usa già il sampler
+  multi-vendor `app/gpu.py`. Le quattro righe di sola testo (stato sessione, ultima frase, media
+  latenza, frasi·scartati) sono passate nel gruppo **Sessione** del pannello.
 - ~~Rilascio v1.0.19~~ **PUBBLICATO 2026-12-03 13:48** (tag `v1.0.19`, zip
   `noscribe-live-20261203-1346.zip`, 745.072 byte): loopback nativo ctypes, fallback
   soundcard, fix DirectShow per ffmpeg 7.x, fix priorità/emissione thread, stato rosso
@@ -1258,6 +1265,16 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
+- 2026-12-03 22:40: **rimossa la finestra Statistiche** (richiesta: «puoi togliere la casella e
+  il pannello statistiche allora»). `app/stats.py` e `devtest/stats_test.py` eliminati; via
+  la casella **Statistiche** (`stats_var`), i metodi `STATS_INTERVAL_MS`/`_toggle_stats`/
+  `_stats_row`/`_open_stats`/`_close_stats`/`_update_stats` (112 righe) e la chiave
+  `stats_enabled` da `app/config.py`. Ciò che la finestra mostrava e il pannello no — i quattro
+  contatori di sessione — è passato nel nuovo gruppo **Sessione**
+  (`_perf_text_row`, `self.perf_session`, `_update_perf_session()` chiamato da `_update_perf`).
+  smoke_ui verificato anche lì; suite verdi (smoke_ui, perf_test, wave_test, integration,
+  segmenter, volume_level). Non ancora rilasciata. Lo screenshot `devtest/perf_panel.png` del
+  README precede il gruppo **Sessione**: da rigenerare in una sessione reale.
 - 2026-12-03 22:13: ripubblicato l'asset di **v1.0.21** come
   `noscribe-live-20261203-2213.zip` (731.610 byte): stesso codice, `timeline.md` dentro il
   pacchetto che cita la tag invece del proprio nome di file (così resta vera). Sostituito via
@@ -1268,8 +1285,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   Livella voce, avviso lingua parlata, avviso buffer/silenzio e zip alleggerito;
   pubblicazione via REST API (gh CLI assente su questo PC), `releases/latest` verificato.
 - 2026-12-03 20:07: **distribuzione più pulita + `timeline.md`** (richiesta dell'utente,
-  guardando il contenuto di `D:
-oscribe-live-20261203-1539`): `build.ps1` non include più
+  guardando il contenuto di `D:\noscribe-live-20261203-1539`): `build.ps1` non include più
   `setup.cmd`, `start-debug.cmd`, `diagnostica.cmd` e `handoff.md` nello zip; restano
   `setup.ps1` (lo esegue il launcher al primo avvio) e `start.cmd` (fallback dell'updater e
   avvio senza exe). Messaggi UI/diag e README riscritti di conseguenza; nuova

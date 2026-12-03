@@ -50,7 +50,6 @@ DEFAULTS = {
     "save_audio_diag": False,
     "voice_isolation": False,
     "auto_level": False,
-    "stats_enabled": False,
     "perf_panel": False,
     "close_to_tray": False,
     "translate_provider": "none",  # none | local | deepl
