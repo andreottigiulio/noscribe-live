@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 12:00
+Ultimo aggiornamento: 2026-12-03 13:50
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -120,7 +120,9 @@ registrazione 32/64 bit, un UAC) e riporta l'esito (0/3/4); `filter_dlls()` vien
 dopo il setup. `APP_VERSION` = 1.0.18.
 Release **v1.0.18** pubblicata su GitHub (`noscribe-live-20261203-0222.zip`, 734.065 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.18).
-**v1.0.19 (non rilasciata, working tree)** — loopback WASAPI **nativo** + validazione su
+Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
+https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
+**nativo** + validazione su
 macchina **con scheda audio**:
 - Nuovo `app/wasapi.py`: cattura loopback in **ctypes puro** (zero dipendenze esterne) —
   IMMDeviceEnumerator/IAudioClient/IAudioCaptureClient via slot di vtable verificati
@@ -805,10 +807,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- **Rilascio v1.0.19 in sospeso (working tree, non committato)**: loopback nativo ctypes,
-  fallback soundcard, fix DirectShow per ffmpeg 7.x (elenco piatto + niente virgolette in
-  `audio=`), validati su macchina con scheda audio. Da fare su richiesta: bump di
-  `APP_VERSION` in `app/update.py`, commit/push, release zip come da sezione Git.
+- ~~Rilascio v1.0.19~~ **PUBBLICATO 2026-12-03 13:48** (tag `v1.0.19`, zip
+  `noscribe-live-20261203-1346.zip`, 745.072 byte): loopback nativo ctypes, fallback
+  soundcard, fix DirectShow per ffmpeg 7.x, fix priorità/emissione thread, stato rosso
+  ritardo. Da verificare **su un altro PC** (obiettivo della pubblicazione).
 - **Verifica v1.0.18 con l'utente** (esito installazione + riparazione): dopo il setup
   leggere in `logs/app.log` «DLL audio_sniffer installate: [...]» e il codice dello script
   (3 = DLL non trovate, 4 = regsvr32 fallito, 0 = ok). Se le DLL mancano è probabile un
