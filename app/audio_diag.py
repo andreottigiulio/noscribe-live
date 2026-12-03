@@ -34,7 +34,6 @@ FIELDS = (
     "engine_in",
     "engine_chunks",
     "engine_empty",
-    "ogg_samples",
 )
 
 
@@ -61,14 +60,14 @@ class AudioDiag:
         data["elapsed"] = time.time() - self.t0
         return data
 
-    def summary(self, lost=0):
+    def summary(self, lost=0, recorded=0.0):
         c = self.snapshot()
         return (
             "diag audio: %.1fs catturati %.1fs (%d blocchi) · buchi %d (%.1fs) · "
             "persi dal driver %d · ripetuti %d (%.1fs) · segmenter out %.1fs "
             "(pre %.1fs, coda %.1fs, corti %.1fs, %d chunk) · al motore %.1fs "
             "· motore %d chunk (%d senza testo, %d ripetuti) "
-            "· ogg %.1fs"
+            "· audio file %.1fs"
             % (
                 c["elapsed"], _s(c["capture_samples"]), c["capture_blocks"],
                 c["capture_gaps"], _s(c["capture_gap_samples"]), lost,
@@ -77,12 +76,12 @@ class AudioDiag:
                 _s(c["seg_drop_short"]), c["seg_chunks"],
                 _s(c["engine_in"]),
                 c["engine_chunks"], c["engine_empty"], c["feed_repeats"],
-                _s(c["ogg_samples"]),
+                recorded,
             )
         )
 
     @staticmethod
-    def line(snap, prev=None, lost=0):
+    def line(snap, prev=None, lost=0, recorded=0.0):
         rate = ""
         if prev is not None:
             dt = max(1e-6, snap["elapsed"] - prev["elapsed"])
@@ -92,7 +91,7 @@ class AudioDiag:
         return (
             "t=%6.1fs | catturati %9.2fs%s | buchi %d (%.2fs) persi_driver %d "
             "ripetuti %d (%.2fs) | seg_out %8.2fs pre %.2f coda %.2f corti %.2f | "
-            "motore %.2fs | %d chunk %d vuoti %d ripetuti | ogg %.2fs"
+            "motore %.2fs | %d chunk %d vuoti %d ripetuti | audio file %.2fs"
             % (
                 snap["elapsed"], _s(snap["capture_samples"]), rate,
                 snap["capture_gaps"], _s(snap["capture_gap_samples"]), lost,
@@ -100,6 +99,6 @@ class AudioDiag:
                 _s(snap["seg_out"]), _s(snap["seg_drop_pre"]),
                 _s(snap["seg_drop_tail"]), _s(snap["seg_drop_short"]),
                 _s(snap["engine_in"]), snap["engine_chunks"], snap["engine_empty"],
-                snap["feed_repeats"], _s(snap["ogg_samples"]),
+                snap["feed_repeats"], recorded,
             )
         )

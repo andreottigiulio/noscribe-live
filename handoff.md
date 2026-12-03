@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 13:50
+Ultimo aggiornamento: 2026-12-03 17:30
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -212,6 +212,91 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   **quattro** sessioni, l'ultima con cascata isolamento+livella su sorgente attenuata
   `FakeSource.scale = 0.08` (escono 2 frasi complete contro 1 della sessione senza livellamento).
 
+- **Pannello Prestazioni (opzionale, default spento)** — richiesta: «un viewport per rendermi
+  conto del carico CPU/GPU/RAM di tutti i moduli (rimozione musica, trascrizione, isola voce,
+  compressore, traduttore…)», indicatori «con questo stile» (foto di VU-meter a segmenti LED),
+  vincolo ribadito: **l'app è pubblica**, deve andare su qualunque PC.
+  - `app/perf.py` — contabilità per fase: `Perf.add(stage, secondi, audio_secondi)`,
+    `snapshot()`, e il context manager `perf.stage(perf, nome)`. 7 fasi fisse
+    `STAGES = ("cattura","segmenter","isola","livella","motore","traduci","ogg")` con etichette
+    italiane `LABELS`. `perf.stage()` è il contesto usato nel worker e in
+    `_transcribe_feed` (isola/livella/ogg/motore/traduci); in `_on_audio` restano due `add()`
+    espliciti perché lì lo span della cattura finisce prima di `seg.push`. Con pannello chiuso
+    (`perf is None`) `__exit__` non cronometra nulla: **1,0 µs** per chiamata (2,7 µs quando il
+    pannello è aperto).
+  - `app/meters.py` — `SegmentMeter(tk.Canvas)`: parallelogrammi inclati (20 segmenti),
+    verde <62%, ambra <85%, rosso oltre; ridisegna solo i segmenti che cambiano; il testo **non**
+    va nel canvas (sovrapponeva i segmenti accesi) ma nella colonna a destra della riga.
+  - `app/gpu.py` — sampler GPU/VRAM **multi-vendor senza nuove dipendenze** (solo ctypes):
+    `Nvml` (`nvml.dll`/`libnvidia-ml.so.1`) → `Pdh` (contatori Windows **per-PID**, percorsi in
+    inglese quindi indipendenti dalla lingua di Windows) → `NvidiaSmi` (`shutil.which` +
+    subprocess senza finestra). `RETRY_AFTER = 60 s`, tiene le `notes` e restituisce **None**
+    quando non rileva niente: mai zeri inventati in UI.
+    - PDH: `restype = c_uint32` su tutte le funzioni (altrimenti 0x800007D2/0x800007D5 vengono
+      confrontati come negativi); l'array di `PdhGetFormattedCounterArrayW` va letto con le
+      **strutture ctypes** (`_PdhItem` = 40 byte, `_PdhValue` = 32 su x64) e mai con offset a
+      mano: la prima versione sommarva `CStatus`/`DoubleValue` a 16/24 byte, che sulla x64 cadono
+      dentro il `DoubleValue` e il `LongValue` → numeri falsi **non visibili su questa macchina**,
+      che non ha GPU e riceve sempre `PDH_NO_DATA`. Copertura con buffer sintetico in
+      `perf_test.py`. Dimensione chiesta due volte (buffer nullo) e istanze limitate a
+      `PDH_MAX_ITEMS = 256`. I percorsi con wildcard `(*)` **non sono usabili** (dichiara items
+      58986 / size 386, non si popola e può mandare in AV il processo) → si usano solo i path
+      `pid_<pid>_luid_*eng_*`.
+  - `app/main.py` — checkbox **Prestazioni** nell'header (`perf_var`, chiave `perf_panel`),
+    ripristino all'avvio, Toplevel sempre in primo piano con righe *Sistema* (CPU, CPU app,
+    RAM app, RAM, GPU, VRAM) + una riga per fase + footer «modelli caricati» (pesi whisper +
+    mdx da disco) e fonte dei contatori GPU. Campionamento in thread separato
+    (`_perf_sampler`, intervallo 1 s), UI aggiornata con `after`; `_perf_set` formatta anche
+    `s/s` e `x rt` per fase (media mobile α=0,25 ≈ 4 s: senza, le barre degli stage a raffiche
+    resterebbero a zero tra un blocco e l'altro). Fasi cronometrate: `_on_audio` (cattura/segmenter), `_worker`
+    (isola/livella/ogg), `_transcribe_feed` (motore/traduci).
+  - **Fix duplicazione log**: `ogg_samples` era `len(feed)` = stesso numero di `engine_in`, quindi
+    «log audio» e «log ogg» sembravano la stessa cosa. Rimosso da `FIELDS`;
+    `AudioDiag.summary/line` prendono `recorded` (secondi reali dell'`OggRecorder`) e stampano la
+    colonna **audio file** → ora è l'audio scritto nel `.ogg` (0 se *Salva audio* è spento),
+    distinta da `motore`. Legenda aggiornata di conseguenza. README: paragrafo *Log audio*
+    riscritto + nuova sezione **Pannello prestazioni (opzionale)**.
+  - Test: nuovo `devtest/perf_test.py` (fasi, conteggi, audio per fase, stage sconosciuti/negativi
+    ignorati, 7 etichette, costo 1,0 µs a pannello chiuso, 8000 `add` concorrenti esatti,
+    `SegmentMeter` colori/clamp, ordine e failover dei sampler GPU con `RETRY_AFTER`, chiamata
+    reale che non deve mai sollevare). `devtest/perf_live.py` = sessione reale 45 s con isolamento
+    + livella + traduzione e screenshot del pannello (`devtest/perf_panel.png`).
+    - **Bug del clock nella sorgente finta del probe** (non dell'app): `perf_live.py` poneva
+      `t0` una volta sola *fuori* dal loop, quindi dal secondo giro del campione il «target» era
+      già nel passato e consegnava **~8200 blocchi/s invece di 100** (8x realtime). Le prime
+      letture del pannello (`cattura 0,31 s/s`, `rilevatore di pausa 0,62 s/s`, `x rt` a 0,00)
+      erano il costo di un flusso saturo, non di uno realtime: l'hanno dimostrato i contatori
+      cumulati (`n=328394`, `audio=32839 s` in 40 s). Corretto riportando `t0` dentro il `while`.
+
+- **Livelli di rimozione musica: misurati, non aggiunti** (domanda: «si possono mettere diversi
+  livelli?» + file reale `GRISELDA - DR BIRDS.mp3`). Judge = `UVR-MDX-NET-Inst_HQ_4` (nota: il suo
+  `dim_f` è **2560**, gli altri MDX 3072 → tagliare dalle dimensioni lette nell'ONNX e passare
+  `np.ascontiguousarray`). Musica residua sotto la voce, dB sotto il mix:
+  L1 attuale **−35,6** · Wiener-gate α=1 **−38,7** · α=2 **−40,5** · α=4 **−43,7** ·
+  Voc_FT×2 in cascata −35,7 (1,52x RTF) · Kim solo −34,8 · min(Voc,Kim) −36,5 (1,44x) ·
+  **mask crociata contro il modello strumenti α=1 −49,5 (1,28x RTF)**, α=2 −52,4 (1,29x).
+  Trascrizione (`small`, stesse condizioni con `VolumeLeveler` applicato a tutte le varianti,
+  altrimenti il confronto è falsato dal gating che abbassa il livello): nessun isolamento → vuoto
+  o allucinazione; L1 → riga parziale; **α=1 → miglior testo**; **α=2 e α=4 → loop di ripetizione**
+  («ho un'altra cosa» ×40, «stato» ×200). Conclusa onestà: più gating = più musica tolta ma **meno
+  parole utili**; α≥2 e i raddoppi di modello/cascata **non** valgono una modalità «livello 2/3»
+  (costo 1,3–1,5x RTF per ~1–5 dB e ASR peggiore). L'unica variante con senso reale è la
+  **mask crociata α=1** (−14 dB di musica in più, stesso RTF ~1,28x) ma **non è realtime su CPU**
+  (i test di isolamento erano a 1,28–1,52x, sopra 1x = la coda cresce) e con `language="it"` forzato
+  ha restituito testo vuoto → **non integrata** nell'app di default; da valutare solo come opzione
+  esplicita per PC con GPU. Verifiche in `devtest/_song_asr.py`, `_song_asr2.py`, `_song_mask.py`
+  (log `_song_asr.log`, `_song_asr2.log`, `_song_mask.log`) — **probe temporanei, non commitati**.
+
+### Probe temporanei: rimossi il 2026-12-03
+
+Erano `devtest/_real_probe.py` + `.log`, `_gpu_probe.py`, `_song_asr*.py` + `.log`,
+`_song_mask.py` + `.log`, `_levels_probe.py`, `_perf_shot.py` + `.png`, `_integ_base.log`:
+strumenti di misura di questa sessione, **già eliminati** (i numeri restano qui sopra, che è
+il posto giusto: contenevano il percorso del mp3 sul Desktop, quindi non committabili in un
+repo pubblico). Promosso invece `devtest/perf_live.py` + `perf_panel.png`.
+Regola che resta: **non** committire mai `models/mdx/*.onnx` extra, file audio dell'utente o
+percorsi assoluti del PC di sviluppo (utenza inclusa) nei test.
+
 Release **v1.0.19** pubblicata su GitHub (`noscribe-live-20261203-1346.zip`, 745.072 byte,
 https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.19) — loopback WASAPI
 **nativo** + validazione su
@@ -367,6 +452,9 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/voice_isolator.py` | separazione voce **MDX-Net** streaming (`UVR-MDX-NET-Voc_FT` via onnxruntime, sessione condivisa): STFT/ISTFT numpy, finestre 261120/passaggio 253440 a 44,1 kHz, cucitura mediata, up/down-sample 16k↔44,1k con FIR antialias, `ensure_model` con SHA256, `rtf()` |
 | `app/volume_level.py` | `VolumeLeveler`: compressore/limiter streaming a frame da 20 ms (target −20 dBFS, gain 0,25–12x, attacco 0,5 / rilascio 0,08, tetto 0,95) senza look-ahead né perdita di campioni; `describe()` e contatori gain/limiter per il log |
+| `app/perf.py` | contabilità del tempo per fase (`cattura`/`segmenter`/`isola`/`livella`/`motore`/`traduci`/`ogg`) con l'audio elaborato per fase, snapshot thread-safe e context manager `stage()` che non cronometra quando il pannello è chiuso |
+| `app/meters.py` | `SegmentMeter`: indicatore Canvas a segmenti LED inclinati (verde/ambra/rosso), ridisegna solo i segmenti che cambiano, nessuna dipendenza |
+| `app/gpu.py` | sampler GPU/VRAM multi-vendor in ctypes puro: NVML (`nvml.dll`/`libnvidia-ml.so.1`) → contatori PDH per-PID (percorsi inglesi, indipendenti dalla lingua di Windows) → `nvidia-smi`; retry dopo 60 s, note diagnostiche e `None` quando non rileva nulla (mai zeri inventati) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
@@ -380,7 +468,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -830,6 +918,29 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   **quattro** sessioni, l'ultima in cascata isolamento+livella con `FakeSource.scale=0,08` →
   2 frasi complete, `errori dialog: []`. A/B motore su `jfk.wav`/`small` CPU: −63 dBFS grezzo
   perde l'attacco, livellato completo; −73 dBFS grezzo **vuoto**, livellato completo.
+- **v1.0.21 (pannello prestazioni)** → `devtest/perf_test.py` **nuovo e verde**: `Perf.add`/`snapshot`
+  con audio per fase, stage sconosciuti e durate negative ignorati, 7 etichette italiane,
+  **1,5 µs** per chiamata a pannello chiuso, 8000 `add` concorrenti contati tutti, `SegmentMeter`
+  (20 segmenti, 0,5 → 10 accesi, clamp, colori verde/ambra/rosso), `GpuSampler` (salta le vie
+  assenti, retry dopo 60 s, failover, `None` senza nessuna via), **parsing dell'array PDH su
+  buffer sintetico** (item da 40 byte, `CStatus` non valido escluso, `sizeof` verificato) e
+  chiamata reale che non deve
+  mai sollevare (su questa macchina: contatori Windows, ~1,2 s il primo colpo).
+  `devtest/smoke_ui.py`: nuova sezione **pannello prestazioni** — default `perf_panel=false`,
+  toggle on → Toplevel + `perf` attivo + 6 righe di sistema a `—` finché il sampler non risponde,
+  7 righe di fase, `cpu_sys` che finisce con `core`, `ram_app` in MB, fase mai eseguita →
+  `inattivo`, `perf.add("motore", 0.25, 1.0)` → snapshot e riga `s/s` + `x rt`, toggle off →
+  finestra distrutta, `perf=None`, `_perf_after=None`, cfg False.
+  `devtest/integration.py`: **quattro** sessioni OK anche con le chiamate di cronometraggio
+  inserite nel worker (nessuna variazione del percorso audio).
+  - **Asserzione resa stabile in `integration.py`**: falliva da prima di queste modifiche
+    (verificato rieseguendo l'integration con `app/main.py`, `audio_diag.py` e `config.py`
+    riportati a HEAD → stesso identico esito). La sorgente finta gira a **4x** e il segmenter
+    timestampa in **tempo reale**, quindi il primo blocco taglia una parola a metà
+    («fellow America, ask not…») a seconda di quanto è carica la macchina: l'assert
+    `«And so my fellow Americans» in srt` dipendeva dal modello, non dal codice. Ora verifica
+    l'**esportazione** (ogni `cue["text"]` presente nell'SRT + `-->` + la parola stabile
+    `country`).
 
 ## Problemi noti / limitazioni
 
@@ -894,6 +1005,17 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   sintetica −60 dB nei test) prima della trascrizione; senza, il VAD di Whisper scarta solo il
   silenzio e i passaggi di sola musica. Un servizio online con `large-v3` su GPU e file intero
   può restare superiore: qui il vincolo è il tempo reale e i PC senza GPU.
+  **Su musica reale** (`GRISELDA - DR BIRDS`, 30 s, judge Inst_HQ_4) L1 lascia ~−35 dB di
+  strumentale: è il limite del modello a singolo passaggio su CPU, non un'opzione mal calibrata.
+  **Non esistono «livelli» intermedi onesti**: il gating più aggressivo (α≥2) toglie 3–8 dB in
+  più ma distrugge la trascrizione (loop di ripetizioni), e le cascate di modelli costano
+  1,4–1,5x RTF per ~1 dB. Vedi i numeri completi nella sezione Stato (v1.0.21).
+- Pannello Prestazioni: i contatori GPU sono **per-processo** (PDH `pid_<pid>_luid_*eng_*`),
+  quindi su AMD/Intel senza NVML il valore è corretto solo se il processo usa davvero la GPU;
+  `0%` con contatore presente significa «la GPU c'è ma questo processo non la sta usando».
+  I percorsi con wildcard `(*)`, che sommerebbero tutte le GPU, **non sono usabili** da ctypes
+  (dichiarano un array enorme che non si popola e possono terminare il processo) → su PC con più
+  GPU il pannello mostra il carico del processo, non quello globale della scheda.
 - Dipendenza aggiuntiva `soundcard==0.4.6` (solo come fallback del loopback, non serve più
   per il percorso primario; importata in modo lazy).
 - Dipendenze `pystray==0.19.5` + `pillow==13.0.0` per la chiusura in tray (import lazy in
@@ -926,11 +1048,23 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 ## Prossimi passi suggeriti
 
 - **v1.0.21 (working tree, non rilasciata)**: avviso di lingua parlata ≠ lingua scelta +
-  **Livella voce**. Da provare su un altro PC: (a) sessione con `Lingua=Italiano` e parlato
+  **Livella voce** + **pannello Prestazioni** + fix colonna `audio file` nei log. Da provare su
+  un altro PC: (a) sessione con `Lingua=Italiano` e parlato
   inglese → deve comparire **una sola volta** la riga «Attenzione: hai scelto italiano ma il
   parlato rilevato sembra francese/inglese…» e `logs/app.log` deve riportare
   «lingua parlata rilevata»; (b) sessione con **Livella voce** attivo e volume dell'uscita
-  molto basso → frasi comunque trascritte e riga finale «livello voce: gain medio …x».
+  molto basso → frasi comunque trascritte e riga finale «livello voce: gain medio …x»;
+  (c) **Prestazioni** spuntata su un PC **con GPU** (NVIDIA e, se possibile, AMD/Intel): le righe
+  GPU/VRAM devono popolarsi e l'etichetta in basso deve dire da quale via arrivano i valori
+  (`NVML` / `contatori Windows` / `nvidia-smi`); su PC senza GPU devono restare `n/d`, mai `0`
+  inventati.
+- **Isolamento più forte (solo se serve, non ora)**: la **mask crociata α=1** contro
+  `UVR-MDX-NET-Inst_HQ_4` toglie ~14 dB di musica in più rispetto a L1 allo stesso costo
+  (~1,28x RTF) ma **non è realtime su CPU** → ha senso solo come opzione esplicita per PC con
+  GPU, e va prima riverificata con `language="it"` (qui ha restituito testo vuoto).
+- **Finestra Statistiche**: legge ancora la GPU solo da `nvidia-smi`; si può uniformare al
+  sampler multi-vendor `app/gpu.py` del pannello Prestazioni (stesso identico codice, nessuna
+  dipendenza nuova).
 - ~~Rilascio v1.0.19~~ **PUBBLICATO 2026-12-03 13:48** (tag `v1.0.19`, zip
   `noscribe-live-20261203-1346.zip`, 745.072 byte): loopback nativo ctypes, fallback
   soundcard, fix DirectShow per ffmpeg 7.x, fix priorità/emissione thread, stato rosso
@@ -1050,6 +1184,19 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
+- 2026-12-03: **working tree (non rilasciato)** — **pannello Prestazioni opzionale**
+  (`app/perf.py`, `app/meters.py`, `app/gpu.py`, checkbox **Prestazioni** / `perf_panel`, default
+  spento): indicatori a segmenti LED per CPU/CPU app/RAM app/RAM/GPU/VRAM e per i 7 moduli della
+  filiera (cattura, segmenter, isola, livella, motore, traduttore, ogg) con `s/s` in media mobile
+  e `x rt`; GPU via NVML → contatori PDH per-PID → `nvidia-smi`, `None` (mai zeri inventati) se
+  nessuna via funziona; campionamento in thread separato, costo ≈0 a pannello chiuso. Fix
+  duplicazione nei log: tolto `ogg_samples` (= `len(feed)`, identico a `motore`), la colonna
+  **audio file** ora viene dal contatore reale dell'`OggRecorder`. Misurati i **livelli di
+  rimozione musica** sul brano reale dell'utente: nessun livello aggiuntivo integrato (α≥2 e
+  cascate peggiorano la trascrizione e costano 1,3–1,5x RTF); numeri completi in Stato/limitazioni.
+  Nuovi `devtest/perf_test.py` e `perf_live.py`, sezione prestazioni in `smoke_ui.py`,
+  asserzione SRT di `integration.py` resa stabile (dipendeva dal carico della macchina, non dal
+  codice). README: sezione **Pannello prestazioni** e paragrafo *Log audio* riscritto.
 - 2026-12-02: **diagnostica campioni** (dopo la v1.0.11, non pubblicata): nuovo `app/audio_diag.py` (contatori per stadio + riga/riepilogo), `_on_audio` conta i campioni catturati e stima gli stalli >0,5 s, `audio.py` intercetta i `data discontinuity` di soundcard, `Segmenter` conta pre-roll/coda/blocchi corti, il worker conta VAD in/out, chunk vuoti e campioni OGG; casella **Log audio** (`save_audio_diag`, default off) → `logs/audio-<data>.txt`, riepilogo ogni 15 s in `logs/app.log`; `chunk … vad -Xs` nel log; test segmenter/smoke aggiornati.
 - 2026-12-02: pubblicata release **v1.0.11** (`noscribe-live-20261202-2329.zip`, 694 KB, commit `056e180`): fix issue #4, slider Opacità testo, log/OGG di sessione opzionali (default off), updater senza console residua; `APP_VERSION` = 1.0.11.
 - 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.

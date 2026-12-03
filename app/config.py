@@ -51,6 +51,7 @@ DEFAULTS = {
     "voice_isolation": False,
     "auto_level": False,
     "stats_enabled": False,
+    "perf_panel": False,
     "close_to_tray": False,
     "translate_provider": "none",  # none | local | deepl
     "translate_target": "IT",

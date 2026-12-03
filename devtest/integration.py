@@ -140,7 +140,13 @@ for cue in app.cues:
     assert 0.0 <= cue["start"] <= cue["end"], cue
     assert cue["text"], cue
 srt = main.export_mod.build_srt(app.cues)
-assert "-->" in srt and "And so my fellow Americans" in srt, srt
+# il testo esatto di Whisper dipende da dove il segmenter taglia il primo blocco,
+# e i blocchi dipendono dal tempo reale (la sorgente finta gira a 4x): qui si
+# verifica l'esportazione, non la formulazione del modello
+assert "-->" in srt, srt
+for cue in app.cues:
+    assert cue["text"] in srt, (cue, srt)
+assert "country" in srt, srt
 print("srt preview:")
 print(srt)
 

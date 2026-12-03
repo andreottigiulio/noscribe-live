@@ -8,6 +8,7 @@ os.environ.setdefault("HF_HOME", os.path.abspath(os.path.join(os.path.dirname(__
 import numpy as np
 
 import main
+import perf as perf_mod
 
 main.update_mod.check = lambda current=None: None  # nessuna rete durante lo smoke test
 
@@ -260,6 +261,36 @@ assert "GB" in app.stats_vars["ram"].get()
 assert app.stats_vars["gpu"].get()
 app._close_stats()
 assert app.stats_win is None and app.cfg["stats_enabled"] is False
+
+# pannello prestazioni: apre, campiona, chiude e persiste
+app.perf_var.set(True)
+app._toggle_perf()
+assert app.perf_win is not None and app.perf_win.winfo_exists()
+assert app.cfg["perf_panel"] is True and app.perf is not None
+for key in ("cpu_sys", "cpu_app", "ram_app", "ram_sys", "gpu", "vram"):
+    assert app.perf_vars[key][1].get() == "—", key
+for stage in perf_mod.STAGES:
+    assert "stage_" + stage in app.perf_vars, stage
+deadline = time.time() + 8
+while time.time() < deadline and app.perf_vars["cpu_sys"][1].get() == "—":
+    app.update()
+    time.sleep(0.02)
+print("perf:", {k: v[1].get() for k, v in app.perf_vars.items()
+                if not k.startswith("stage_")})
+assert app.perf_vars["cpu_sys"][1].get().endswith("core"), app.perf_vars["cpu_sys"][1].get()
+assert "MB" in app.perf_vars["ram_app"][1].get()
+assert app.perf_vars["stage_motore"][1].get() == "inattivo"
+# un cronometraggio di fase deve arrivare allo snapshot e alla riga
+app.perf.add("motore", 0.25, 1.0)
+snap = app.perf.snapshot()
+assert abs(snap["sec"]["motore"] - 0.25) < 1e-6 and snap["n"]["motore"] == 1
+app._update_perf()
+assert "s/s" in app.perf_vars["stage_motore"][1].get(), app.perf_vars["stage_motore"][1].get()
+assert "0.25x rt" in app.perf_vars["stage_motore"][1].get()
+app.perf_var.set(False)
+app._toggle_perf()
+assert app.perf_win is None and app.perf is None and app.cfg["perf_panel"] is False
+assert app._perf_after is None
 
 app._insert("00:01", "Da cancellare")
 app.transcript.append(("00:01", "Da cancellare", ""))

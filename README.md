@@ -139,12 +139,17 @@ build.cmd
    gli stalli della cattura (`buchi`), le perdite segnalate dal driver WASAPI
    (`persi_driver`), i blocchi **identici consecutivi** consegnati dal dispositivo
    (`ripetuti`, con i campioni coinvolti), i campioni scartati dal segmentatore (pre-roll,
-   coda di silenzio, blocchi troppo corti) e quelli
-   arrivati al motore, oltre all'audio effettivamente registrato. Se `ripetuti` cresce, il
-   dispositivo sta consegnando a loop lo stesso buffer e anche il testo si ripeterà. Lo
+   coda di silenzio, blocchi troppo corti), quelli arrivati al motore (`motore`) e gli
+   **audio file**, cioè i secondi scritti nel `.ogg` della sessione: sono due conteggi
+   diversi — `motore` è l'audio passato alla trascrizione, `audio file` quello salvato su
+   disco (è `0` con **Salva audio** spento). Se `ripetuti` cresce, il dispositivo sta
+   consegnando a loop lo stesso buffer e anche il testo si ripeterà. Lo
    stesso riepilogo compare ogni 15 s in
    `logs/app.log` (righe `diag audio:`), così si vede subito se l'audio si perde nella
    cattura o nella trascrizione.
+7. **Prestazioni** (opzionale, spenta di default): barra in alto che apre un pannello con
+   CPU/RAM/GPU/VRAM e il carico di ogni singolo modulo della filiera (isolamento, livellamento,
+   motore, traduttore…). Vedi **Pannello prestazioni**.
 
 ### Isola voce (opzionale)
 
@@ -157,6 +162,16 @@ SHA256. Il separatore lavora a finestre di ~6 s su CPU: nei primi secondi di ses
 non esce ancora nulla e il calcolo costa circa il 60% del tempo reale su un PC recente —
 se la macchina non basta, la coda si allunga e compare l'avviso di ritardo, come per gli
 altri carichi. Disattivala per l'audio già pulito: senza isolamento la latenza è minima.
+
+**Perché non ci sono «livelli» di rimozione.** Misurato su un brano reale (30 s, musica sotto la
+voce): l'isolamento attuale lascia circa **−35 dB** di strumentale. Rendere più aggressiva la
+maschera (i «livelli» che ci si aspetterebbe) toglie davvero qualche dB in più, ma **peggiora il
+testo**: con le impostazioni più forti la trascrizione esce a pezzi o si blocca a ripetere la
+stessa frase, perché la maschera mangia anche le consonanti della voce. Raddoppiare il modello o
+metterne due in cascata costa **il doppio della CPU** per circa 1 dB. Per questo esiste una sola
+**Isola voce**: non ci sono compromessi migliori da nascondere in un menu. Se serve isolare la
+voce da un brano musicale, lo strumento giusto è un separatore offline (UVR), non la trascrizione
+in tempo reale.
 
 ### Livella voce (opzionale)
 
@@ -250,6 +265,41 @@ con i valori aggiornati ogni secondo:
 Lo stato aperto/chiuso è salvato in `config.json` (`stats_enabled`): alla riapertura
 dell'app la finestra riappare se era aperta. Nessuna dipendenza aggiuntiva: usa `psutil`
 (già presente) e `nvidia-smi` se disponibile.
+
+### Pannello prestazioni (opzionale)
+
+![Pannello prestazioni con gli indicatori a segmenti](devtest/perf_panel.png)
+
+La casella **Prestazioni** nella barra in alto apre una finestra con **indicatori a
+segmenti LED** (verde → ambra → rosso) aggiornati ogni secondo, divisa in due gruppi.
+
+*Sistema*:
+
+- **CPU** — carico del sistema; a destra i core equivalenti (es. `62%  2.5 core`);
+- **App · CPU** e **App · RAM** — quanto usa **solo** noScribe Live;
+- **RAM** — occupazione del sistema;
+- **GPU** e **VRAM** — nome e carico della GPU, con l'etichetta che dice da dove arrivano i
+  valori: `NVML` (driver NVIDIA), `contatori Windows` (funziona anche su AMD/Intel) o
+  `nvidia-smi`. Se la GPU non è rilevabile la riga resta vuota con il motivo: **non vengono
+  mai mostrati zeri inventati**.
+
+*Moduli (secondi occupati per secondo reale)* — un indicatore per ogni fase della filiera:
+**Cattura audio**, **Rilevatore di pausa**, **Isola voce (MDX-Net)**, **Livella voce**,
+**Motore di trascrizione**, **Traduttore**, **Registrazione audio**. Il valore `s/s` è il
+tempo CPU/GPU che quella fase occupa in un secondo reale (`0.80 s/s` = 80% di un core,
+`1.28 s/s` = due core mezzi pieni — Whisper e ONNX usano sempre più thread, e la barra si
+ferma al 100%);
+il numero è una **media mobile di ~4 s**, perché i moduli lavorano a raffiche (un blocco
+ogni pochi secondi) e senza media la barra andrebbe a zero nei secondi vuoti. Quando la fase
+ha elaborato audio compare anche il fattore realtime `x rt`, calcolato sui totali reali della
+sessione: è l'indicatore decisivo, **sopra 1,0x la coda cresce** e il testo arriva in ritardo. In basso ci sono i
+**pesi dei modelli caricati** e la fonte dei contatori GPU.
+
+Il pannello è **spento di default** e la scelta resta in `config.json` (`perf_panel`).
+A pannello chiuso l'app non paga nulla: i cronometri di fase restano disattivati (≈1 µs per
+chiamata, senza registrazione; ≈2,7 µs con il pannello aperto) e nessun thread di
+campionamento gira. Le letture di sistema
+vengono raccolte in un thread separato, quindi l'interfaccia non rallenta.
 
 ### Chiusura nella tray (opzionale)
 

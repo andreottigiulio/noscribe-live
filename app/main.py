@@ -12,6 +12,7 @@ from collections import deque
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import numpy as np
+import psutil
 
 import config
 import audio as audio_mod
@@ -21,7 +22,10 @@ import download as download_mod
 import engine as engine_mod
 import export as export_mod
 import ffmpeg as ffmpeg_mod
+import gpu as gpu_mod
 import media as media_mod
+import meters as meters_mod
+import perf as perf_mod
 import session_audio as session_audio_mod
 import stats as stats_mod
 import translate as translate_mod
@@ -205,6 +209,7 @@ class App(tk.Tk):
         self.cues = []
         self.session_path = None
         self.session_audio_path = None
+        self.session_recorder = None
         self.session_start = 0.0
         self.file_stop = None
         self.prompt_tail = ""
@@ -247,6 +252,16 @@ class App(tk.Tk):
         self.stats_vars = {}
         self._stats_after = None
         self.stats_var = tk.BooleanVar(value=bool(self.cfg.get("stats_enabled")))
+        self.perf_win = None
+        self.perf_vars = {}
+        self.perf = None
+        self._perf_after = None
+        self._perf_stop = None
+        self._perf_sys = None
+        self._perf_prev = None
+        self._perf_ema = {}
+        self._perf_lock = threading.Lock()
+        self.perf_var = tk.BooleanVar(value=bool(self.cfg.get("perf_panel")))
         self.last_perf = {"elapsed": None, "duration": None}
         self.tray = None
         self._in_tray = False
@@ -277,6 +292,8 @@ class App(tk.Tk):
             self.after(400, self._open_overlay)
         if self.stats_var.get():
             self.after(500, self._open_stats)
+        if self.perf_var.get():
+            self.after(600, self._open_perf)
 
     # ---------- UI ----------
 
@@ -309,6 +326,8 @@ class App(tk.Tk):
                         command=self._toggle_overlay).pack(side="right", padx=(0, 10))
         ttk.Checkbutton(header, text="Statistiche", variable=self.stats_var,
                         command=self._toggle_stats).pack(side="right", padx=(0, 10))
+        ttk.Checkbutton(header, text="Prestazioni", variable=self.perf_var,
+                        command=self._toggle_perf).pack(side="right", padx=(0, 10))
         if self.on_top_var.get():
             self.attributes("-topmost", True)
 
@@ -1452,6 +1471,7 @@ class App(tk.Tk):
             (base + ".txt") if self.cfg.get("save_session_text", False) else None
         )
         self.session_audio_path = None
+        self.session_recorder = None
         recorder = None
         audio_name = None
         if self.cfg.get("save_session_audio", False):
@@ -1459,6 +1479,7 @@ class App(tk.Tk):
                 audio_path = base + ".ogg"
                 recorder = session_audio_mod.OggRecorder(audio_path)
                 self.session_audio_path = audio_path
+                self.session_recorder = recorder
                 audio_name = os.path.basename(audio_path)
             except Exception as exc:
                 log.warning("registrazione audio sessione non disponibile: %s", exc)
@@ -1535,9 +1556,19 @@ class App(tk.Tk):
     def _diag_lost(self):
         return audio_mod.capture_losses() - self._diag_lost0
 
+    def _diag_recorded(self):
+        """Durata realmente scritta nel file audio della sessione (0 se spento).
+
+        Non e' il duplicato di "al motore": e' il contatore del registratore,
+        quindi resta indietro se la scrittura in OGG si interrompe.
+        """
+        rec = self.session_recorder
+        return rec.duration_s if rec is not None else 0.0
+
     def _diag_writer(self, diag, path, stop, lost0):
         prev = None
         lost = lambda: audio_mod.capture_losses() - lost0
+        recorded = self._diag_recorded
         try:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write("noScribe Live — diagnostica audio %s\n"
@@ -1546,15 +1577,17 @@ class App(tk.Tk):
                          "stimati sull'orologio; persi_driver = data discontinuity WASAPI "
                          "o overflow dell'ingresso (non usato da DirectShow); "
                          "pre/coda/corti = campioni scartati dal segmenter; "
-                         "ogg = campioni registrati\n")
+                         "audio file = secondi scritti nel .ogg della sessione "
+                         "(0 se Salva audio e' spento)\n")
                 while not stop.wait(1.0):
                     snap = diag.snapshot()
-                    fh.write(audio_diag_mod.AudioDiag.line(snap, prev, lost()) + "\n")
+                    fh.write(audio_diag_mod.AudioDiag.line(
+                        snap, prev, lost(), recorded()) + "\n")
                     fh.flush()
                     prev = snap
                 fh.write(audio_diag_mod.AudioDiag.line(
-                    diag.snapshot(), prev, lost()) + "\n")
-                fh.write(diag.summary(lost()) + "\n")
+                    diag.snapshot(), prev, lost(), recorded()) + "\n")
+                fh.write(diag.summary(lost(), recorded()) + "\n")
             log.info("diagnostica audio salvata: %s", path)
         except Exception:
             log.exception("scrittura diagnostica audio fallita")
@@ -1597,25 +1630,27 @@ class App(tk.Tk):
                     continue
                 feed = audio
                 if sep is not None:
-                    try:
-                        out = sep.process(feed)
-                    except Exception:
-                        log.exception("isolamento voce fallito")
-                        self.ui_q.put(("warn", "Isolamento voce interrotto: "
-                                       "continuo con l'audio originale."))
-                        sep = None
-                    else:
-                        if not len(out):
-                            continue  # la finestra di separazione si sta riempiendo
-                        feed = out
+                    with perf_mod.stage(self.perf, "isola", duration):
+                        try:
+                            out = sep.process(feed)
+                        except Exception:
+                            log.exception("isolamento voce fallito")
+                            self.ui_q.put(("warn", "Isolamento voce interrotto: "
+                                           "continuo con l'audio originale."))
+                            sep = None
+                        else:
+                            if not len(out):
+                                continue  # la finestra di separazione si sta riempiendo
+                            feed = out
                 if lvl is not None:
-                    try:
-                        feed = lvl.process(feed)
-                    except Exception:
-                        log.exception("livellamento voce fallito")
-                        self.ui_q.put(("warn", "Livella voce interrotto: "
-                                       "continuo con il volume originale."))
-                        lvl = None
+                    with perf_mod.stage(self.perf, "livella", duration):
+                        try:
+                            feed = lvl.process(feed)
+                        except Exception:
+                            log.exception("livellamento voce fallito")
+                            self.ui_q.put(("warn", "Livella voce interrotto: "
+                                           "continuo con il volume originale."))
+                            lvl = None
                 diag.add("engine_in", len(feed))
                 if (
                     prev_feed is not None
@@ -1625,16 +1660,17 @@ class App(tk.Tk):
                     diag.add("feed_repeats")
                 prev_feed = feed
                 if recorder is not None:
-                    try:
-                        recorder.write(feed)
-                        diag.add("ogg_samples", len(feed))
-                    except Exception as exc:
-                        log.warning("scrittura audio sessione fallita: %s", exc)
+                    with perf_mod.stage(self.perf, "ogg", duration):
                         try:
-                            recorder.close()
-                        except Exception:
-                            log.warning("chiusura audio sessione fallita", exc_info=True)
-                        recorder = None
+                            recorder.write(feed)
+                        except Exception as exc:
+                            log.warning("scrittura audio sessione fallita: %s", exc)
+                            try:
+                                recorder.close()
+                            except Exception:
+                                log.warning("chiusura audio sessione fallita",
+                                            exc_info=True)
+                            recorder = None
                 last_end_ts = end_ts
                 translator = self._transcribe_feed(
                     eng, translator, feed, end_ts, diag)
@@ -1645,7 +1681,8 @@ class App(tk.Tk):
                         extra += " | voce %.2fx" % sep.rtf()
                     if lvl is not None:
                         extra += " | livello %.2fx" % lvl.gain
-                    log.info(diag.summary(self._diag_lost()) + extra)
+                    log.info(diag.summary(self._diag_lost(),
+                                            self._diag_recorded()) + extra)
         finally:
             if sep is not None:
                 try:
@@ -1672,7 +1709,7 @@ class App(tk.Tk):
                              recorder.path, recorder.duration_s)
                 except Exception as exc:
                     log.warning("chiusura audio sessione fallita: %s", exc)
-            log.info(diag.summary(self._diag_lost()))
+            log.info(diag.summary(self._diag_lost(), self._diag_recorded()))
             self._end_audio_diag()
 
     def _transcribe_feed(self, eng, translator, feed, end_ts, diag):
@@ -1683,11 +1720,12 @@ class App(tk.Tk):
         diag.add("engine_chunks")
         self._check_spoken_language(eng, feed)
         try:
-            text, detected = eng.transcribe(
-                feed,
-                language=self.cfg.get("language"),
-                prompt=prompt,
-            )
+            with perf_mod.stage(self.perf, "motore", duration):
+                text, detected = eng.transcribe(
+                    feed,
+                    language=self.cfg.get("language"),
+                    prompt=prompt,
+                )
         except Exception as exc:
             log.exception("errore di trascrizione")
             self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
@@ -1707,7 +1745,8 @@ class App(tk.Tk):
         translated = None
         if translator is not None:
             try:
-                translated = translator.translate(text, src_lang=detected)
+                with perf_mod.stage(self.perf, "traduci", duration):
+                    translated = translator.translate(text, src_lang=detected)
             except Exception as exc:
                 log.warning("traduzione fallita: %s", exc)
                 self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
@@ -1784,6 +1823,8 @@ class App(tk.Tk):
         self.ui_q.put(("audio_error" if fatal else "audio_warn", message))
 
     def _on_audio(self, block):
+        perf = self.perf
+        t_perf = time.perf_counter()
         self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
         diag = self.audio_diag
         if diag is not None:
@@ -1823,8 +1864,14 @@ class App(tk.Tk):
                 self._cap_mark_t = now
                 self._cap_mark_n = self._cap_n
         seg = self.segmenter
+        audio_s = len(block) / 16000.0
+        if perf is not None:
+            perf.add("cattura", time.perf_counter() - t_perf, audio_s)
         if seg is not None:
+            t_perf = time.perf_counter()
             seg.push(block, time.time() - self.session_start)
+            if perf is not None:
+                perf.add("segmenter", time.perf_counter() - t_perf, audio_s)
 
     def _clean_text(self, text, duration):
         text = collapse_repeats(re.sub(r"\s+", " ", text or "").strip())
@@ -2287,6 +2334,219 @@ class App(tk.Tk):
             self.stats_vars["avg"].set("—")
         self.stats_vars["lines"].set("%d · %d" % (len(self.transcript), self.dropped))
         self._stats_after = self.after(self.STATS_INTERVAL_MS, self._update_stats)
+
+    # ---------- pannello prestazioni ----------
+
+    PERF_INTERVAL_MS = 1000
+    # peso della media mobile dei singoli moduli: ~4 s per stabilizzarsi, ~10 s a svanire
+    PERF_EMA_ALPHA = 0.25
+
+    def _toggle_perf(self):
+        if self.perf_var.get():
+            self.cfg["perf_panel"] = True
+            config.save(self.cfg)
+            self._open_perf()
+        else:
+            self._close_perf()
+
+    def _perf_row(self, parent, row, label, segments=20):
+        tk.Label(parent, text=label, anchor="w", fg="#6b7280", bg="#f7f8fa",
+                 font=("Segoe UI", 9)).grid(row=row, column=0, sticky="w",
+                                            padx=(14, 8), pady=2)
+        meter = meters_mod.SegmentMeter(parent, segments=segments, width=196, height=15)
+        meter.grid(row=row, column=1, sticky="w", pady=2)
+        var = tk.StringVar(value="—")
+        tk.Label(parent, textvariable=var, anchor="w", fg="#111827", bg="#f7f8fa",
+                 font=("Consolas", 9)).grid(row=row, column=2, sticky="w",
+                                            padx=(10, 14), pady=2)
+        return meter, var
+
+    def _open_perf(self):
+        if self.perf_win is not None and self.perf_win.winfo_exists():
+            self.perf_win.lift()
+            return
+        self.perf = perf_mod.Perf()
+        self._perf_prev = self.perf.snapshot()
+        self._perf_ema = {}
+        win = tk.Toplevel(self)
+        win.title("noScribe Live — prestazioni")
+        win.configure(bg="#f7f8fa")
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        win.protocol("WM_DELETE_WINDOW", self._close_perf)
+        tk.Label(win, text="Sistema", anchor="w", fg="#111827", bg="#f7f8fa",
+                 font=("Segoe UI", 10, "bold")).grid(row=0, column=0, columnspan=3,
+                                                     sticky="w", padx=14, pady=(10, 0))
+        rows = {}
+        r = 1
+        for key, label in (("cpu_sys", "CPU"), ("cpu_app", "CPU app"),
+                           ("ram_app", "RAM app"), ("ram_sys", "RAM"),
+                           ("gpu", "GPU"), ("vram", "VRAM")):
+            rows[key] = self._perf_row(win, r, label)
+            r += 1
+        tk.Label(win, text="Moduli (secondi occupati per secondo reale)", anchor="w",
+                 fg="#111827", bg="#f7f8fa",
+                 font=("Segoe UI", 10, "bold")).grid(row=r, column=0, columnspan=3,
+                                                     sticky="w", padx=14, pady=(12, 0))
+        r += 1
+        for stage in perf_mod.STAGES:
+            rows["stage_" + stage] = self._perf_row(win, r, perf_mod.LABELS[stage])
+            r += 1
+        self.perf_models = tk.StringVar(value=self._model_sizes_text())
+        tk.Label(win, textvariable=self.perf_models, anchor="w", fg="#6b7280",
+                 bg="#f7f8fa", font=("Consolas", 8)).grid(row=r, column=0,
+                                                           columnspan=3, sticky="w",
+                                                           padx=14, pady=(8, 4))
+        r += 1
+        self.perf_note = tk.StringVar(value="")
+        tk.Label(win, textvariable=self.perf_note, anchor="w", fg="#6b7280",
+                 bg="#f7f8fa", font=("Consolas", 8)).grid(row=r, column=0,
+                                                           columnspan=3, sticky="w",
+                                                           padx=14, pady=(0, 10))
+        win.geometry("+%d+%d" % (self.winfo_rootx() + 40, self.winfo_rooty() + 80))
+        self.perf_win = win
+        self.perf_vars = rows
+        self._perf_sys = None
+        self._perf_stop = threading.Event()
+        self._perf_thread = threading.Thread(target=self._perf_sampler, daemon=True,
+                                             args=(self._perf_stop,))
+        self._perf_thread.start()
+        log.info("pannello prestazioni aperto")
+        self._update_perf()
+
+    def _close_perf(self):
+        if self._perf_stop is not None:
+            self._perf_stop.set()
+            self._perf_stop = None
+        if self._perf_after is not None:
+            try:
+                self.after_cancel(self._perf_after)
+            except tk.TclError:
+                pass
+            self._perf_after = None
+        if self.perf_win is not None and self.perf_win.winfo_exists():
+            self.perf_win.destroy()
+        self.perf_win = None
+        self.perf_vars = {}
+        self.perf = None          # gli stage tornano a costo zero
+        self.perf_var.set(False)
+        self.cfg["perf_panel"] = False
+        config.save(self.cfg)
+
+    def _model_sizes_text(self):
+        """Quanto occupano i modelli caricati (RAM; su GPU anche la VRAM)."""
+        parts = []
+        try:
+            name = self.cfg.get("model") or "small"
+            d = engine_mod.model_cache_dir(name)
+            if os.path.isdir(d):
+                mb = sum(os.path.getsize(os.path.join(r, f))
+                         for r, _dirs, fs in os.walk(d) for f in fs) / 1024.0 ** 2
+                parts.append("whisper %s %.0f MB" % (name, mb))
+        except Exception:
+            log.debug("dimensione modello whisper non leggibile", exc_info=True)
+        try:
+            if voice_isolator_mod.model_present():
+                parts.append("mdx %.0f MB" % (
+                    os.path.getsize(voice_isolator_mod.MODEL_PATH) / 1024.0 ** 2))
+        except Exception:
+            pass
+        return "modelli caricati: " + " · ".join(parts) if parts else "modelli: nessuno"
+
+    def _perf_sampler(self, stop):
+        """Legge CPU/RAM/GPU fuori dal thread della grafica: NVML e i contatori
+        Windows possono metterci centinaia di millisecondi al primo colpo."""
+        sampler = gpu_mod.GpuSampler()
+        proc = psutil.Process()
+        proc.cpu_percent(None)
+        psutil.cpu_percent(None)
+        while not stop.wait(self.PERF_INTERVAL_MS / 1000.0):
+            try:
+                vm = psutil.virtual_memory()
+                data = {
+                    "cpu_sys": psutil.cpu_percent(None),
+                    "cpu_app": proc.cpu_percent(None),
+                    "ram_app": proc.memory_info().rss / 1024.0 ** 2,
+                    "ram_used": (vm.total - vm.available) / 1024.0 ** 3,
+                    "ram_total": vm.total / 1024.0 ** 3,
+                    "cores": psutil.cpu_count(logical=True) or 1,
+                    "gpu": sampler.sample(),
+                    "notes": list(sampler.notes),
+                }
+            except Exception as exc:
+                log.debug("campionamento risorse fallito: %s", exc)
+                continue
+            with self._perf_lock:
+                self._perf_sys = data
+
+    def _perf_get(self):
+        with self._perf_lock:
+            return self._perf_sys
+
+    @staticmethod
+    def _perf_set(rows, key, value, text):
+        meter, var = rows[key]
+        meter.set(value)
+        var.set(text)
+
+    def _update_perf(self):
+        if self.perf_win is None or not self.perf_win.winfo_exists():
+            self.perf_win = None
+            return
+        data = self._perf_get()
+        rows = self.perf_vars
+        if data is not None:
+            self._perf_set(rows, "cpu_sys", data["cpu_sys"] / 100.0,
+                           "%3.0f%%  %d core" % (data["cpu_sys"], data["cores"]))
+            self._perf_set(rows, "cpu_app", data["cpu_app"] / (100.0 * data["cores"]),
+                           "%4.0f%%  %.1f core" % (data["cpu_app"],
+                                                   data["cpu_app"] / 100.0))
+            self._perf_set(rows, "ram_app", data["ram_app"] / (1024.0 * data["ram_total"]),
+                           "%5.0f MB" % data["ram_app"])
+            self._perf_set(rows, "ram_sys", data["ram_used"] / data["ram_total"],
+                           "%4.1f/%.1f GB" % (data["ram_used"], data["ram_total"]))
+            gpu = data["gpu"]
+            if gpu:
+                self._perf_set(rows, "gpu", gpu["util"] / 100.0, "%3.0f%%" % gpu["util"])
+                app_mb = gpu.get("vram_app_mb")
+                used = app_mb if app_mb is not None else (gpu.get("vram_used_mb") or 0.0)
+                tot = gpu.get("vram_total_mb")
+                if tot is None and used <= 0:
+                    # nessun contatore VRAM: meglio "n/d" di un 0 che sembra reale
+                    self._perf_set(rows, "vram", 0.0, "n/d")
+                else:
+                    text = "%5.0f MB" % used
+                    if app_mb is not None and used != app_mb:
+                        text += " (app %d)" % app_mb
+                    text += " / %.1f GB" % (tot / 1024.0) if tot else " (totale n/d)"
+                    self._perf_set(rows, "vram", used / 4096.0, text)
+                self.perf_note.set("%s · %s" % (gpu["name"], gpu["source"]))
+            else:
+                self._perf_set(rows, "gpu", 0.0, "n/d")
+                self._perf_set(rows, "vram", 0.0, "n/d")
+                self.perf_note.set("GPU non rilevata: "
+                                   + ("; ".join(data["notes"][-2:])
+                                      or "nessuna via disponibile"))
+        snap = self.perf.snapshot() if self.perf is not None else None
+        if snap is not None:
+            dt = max(1e-6, snap["elapsed"] - self._perf_prev["elapsed"])
+            ema = self._perf_ema
+            for stage in perf_mod.STAGES:
+                sec = snap["sec"][stage] - self._perf_prev["sec"][stage]
+                key = "stage_" + stage
+                if snap["n"][stage] == 0:
+                    self._perf_set(rows, key, 0.0, "inattivo")
+                    continue
+                # gli stage lavorano a raffiche (una frase ogni pochi secondi): senza
+                # media mobile la barra andrebbe a zero nei secondi tra un blocco e l'altro
+                ema[stage] = (1.0 - self.PERF_EMA_ALPHA) * ema.get(stage, 0.0) \
+                    + self.PERF_EMA_ALPHA * (sec / dt)
+                text = "%.2f s/s" % ema[stage]
+                if snap["audio"][stage] > 0:
+                    text += "  %.2fx rt" % (snap["sec"][stage] / snap["audio"][stage])
+                self._perf_set(rows, key, min(1.0, ema[stage]), text)
+            self._perf_prev = snap
+        self._perf_after = self.after(self.PERF_INTERVAL_MS, self._update_perf)
 
     def _write_session_header(self, eng, provider_label=None, target_label=None,
                               source=None, audio_name=None):
