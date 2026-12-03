@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 17:30
+Ultimo aggiornamento: 2026-12-03 18:10
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -268,6 +268,40 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
       erano il costo di un flusso saturo, non di uno realtime: l'hanno dimostrato i contatori
       cumulati (`n=328394`, `audio=32839 s` in 40 s). Corretto riportando `t0` dentro il `while`.
 
+- **Forma d'onda nel pannello Prestazioni** (richiesta: «sempre nel pannello dove sono gli
+  indicatori si potrebbe avere un viewport con la waveform?»).
+  - `app/waveview.py` (nuovo) — `WaveTap` + `WaveLane(tk.Canvas)`. Il tap riduce ogni blocco
+    audio a barre da 100 ms (min/max/RMS): blocchi più corti vengono **uniti** (min/max esatti,
+    RMS media pesata delle potenze), più lunghi **spezzati**, quindi la somma delle durate a
+    schermo è il tempo di audio reale (l'avanzo < 100 ms resta nella barra in riempimento).
+    Anello limitato (`window/bucket + 4` barre) e **scadenza per tempo**, non per numero: se un
+    modulo si ferma la sua corsia si svuota invece di restare ferma al vecchio burst.
+    Tre corsie: **Ingresso** (cattura), **Isola voce** (uscita separatore), **Al motore**
+    (feed finale, già livellato). La corsia *Livella voce* è stata tolta di proposito: il suo
+    output è esattamente ciò che vede il motore, una quarta riga sarebbe una copia.
+  - `WaveLane`: asse orizzontale = **tempo reale** (destra = adesso), inviluppo disegnato come
+    **un solo poligono** per ridisegno (10 item/s per corsia), tacche rosse sopra e sotto quando
+    il campione tocca il fondo scala, griglia dei secondi, nome corsia + `rms dB · picco` +
+    `CLIPPING` dentro il canvas su riquadri scuro (`_labels_on_top`, altrimenti l'onda li copre).
+    Larghezza 460 in `columnspan=3`: il pannello non si allarga.
+  - L'ultimo blocco di un `add()` grande (la finestra da ~5 s dell'isolamento) viene spalmato
+    **all'indietro** sull'asse (`end = now - (n-head)/rate`): senza questo i 50 bucket di una
+    finestra intera arriverebbero tutti con lo stesso timestamp e si accartoccerebbero in 1 px
+    sul bordo destro.
+  - `app/main.py` — `self.wave` creato in `_open_perf` e azzerato in `_close_perf`; i tap sono
+    `if wave is not None:` in `_on_audio` (cattura) e in `_worker` (isola, motore). **16-21 µs**
+    per blocco da 100 ms a pannello aperto, zero chiamate da chiuso. Disegno in `_update_perf`.
+  - `_update_perf` ora, se la finestra è stata distrutta dall'esterno, chiama `_close_perf`
+    invece di fermarsi: prima i cronometri (e sarebbe valso anche per la forma d'onda)
+    continuavano a accumulare senza più nessuno a leggere.
+  - Test: nuovo `devtest/wave_test.py` (10 barre per 1 s con min/max/RMS giusti, nessuna perdita
+    di audio su blocchi disparati, finestra da 5 s distribuita sull'asse, anello limitato,
+    scadenza con orologio finto, corsia sconosciuta/audio vuoto/int16, 800 aggiunte da 4 thread,
+    costo, `WaveLane` poligono unico + tacche + readout e barre scadute). Sezione forma d'onda in
+    `smoke_ui` (corsie create, `—` finché non c'è audio, `rms` dopo un `add`, smontate alla
+    chiusura). `perf_live.py` rigenera `devtest/perf_panel.png` con le tre corsie.
+  - README: terzo gruppo **Forma d'onda · ultimi 8 secondi** nella sezione *Pannello prestazioni*.
+
 - **Livelli di rimozione musica: misurati, non aggiunti** (domanda: «si possono mettere diversi
   livelli?» + file reale `GRISELDA - DR BIRDS.mp3`). Judge = `UVR-MDX-NET-Inst_HQ_4` (nota: il suo
   `dim_f` è **2560**, gli altri MDX 3072 → tagliare dalle dimensioni lette nell'ONNX e passare
@@ -455,6 +489,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/perf.py` | contabilità del tempo per fase (`cattura`/`segmenter`/`isola`/`livella`/`motore`/`traduci`/`ogg`) con l'audio elaborato per fase, snapshot thread-safe e context manager `stage()` che non cronometra quando il pannello è chiuso |
 | `app/meters.py` | `SegmentMeter`: indicatore Canvas a segmenti LED inclinati (verde/ambra/rosso), ridisegna solo i segmenti che cambiano, nessuna dipendenza |
 | `app/gpu.py` | sampler GPU/VRAM multi-vendor in ctypes puro: NVML (`nvml.dll`/`libnvidia-ml.so.1`) → contatori PDH per-PID (percorsi inglesi, indipendenti dalla lingua di Windows) → `nvidia-smi`; retry dopo 60 s, note diagnostiche e `None` quando non rileva nulla (mai zeri inventati) |
+| `app/waveview.py` | `WaveTap` (barre min/max/RMS da 100 ms su anello limitato, unione/spezzamento dei blocchi, scadenza per tempo) e `WaveLane` (inviluppo Canvas a asse temporale reale, un poligono per ridisegno, tacche di clipping e readout rms/picco) |
 | `app/config.py` | path, HF_HOME, config.json (impostazioni salvate); ricostruisce `sys.stdout/stderr` quando mancano (pythonw) e disattiva le progress bar HF nell'app |
 | `app/translate.py` | `DeepLTranslator`, `LocalTranslator` (NLLB CT2 int8 offline), mappe lingua, download/rimozione/dimensione modello locale |
 | `app/hf_download.py` | patch di `huggingface_hub`: se il sistema non consente symlink (WinError 1314) il download della cache usa copia/spostamento dei blob |
@@ -468,7 +503,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, stats_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, wave_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -931,6 +966,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   7 righe di fase, `cpu_sys` che finisce con `core`, `ram_app` in MB, fase mai eseguita →
   `inattivo`, `perf.add("motore", 0.25, 1.0)` → snapshot e riga `s/s` + `x rt`, toggle off →
   finestra distrutta, `perf=None`, `_perf_after=None`, cfg False.
+  `devtest/wave_test.py`: **nuovo e verde** — 10 barre per 1 s di sinusoide con min/max/RMS corretti, durata totale = audio reale su blocchi disparati (400/700/1600/4800/8500 campioni), finestra da 5 s distribuita sull'asse, anello a 84 barre, scadenza con orologio finto, corsia sconosciuta/None/vuoto/int16, 800 aggiunte da 4 thread letti mentre si ridisegna, 16-21 µs per blocco, `WaveLane` con 1 solo poligono + tacche di clipping + readout e barre scadute.
   `devtest/integration.py`: **quattro** sessioni OK anche con le chiamate di cronometraggio
   inserite nel worker (nessuna variazione del percorso audio).
   - **Asserzione resa stabile in `integration.py`**: falliva da prima di queste modifiche
@@ -1184,7 +1220,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
-- 2026-12-03: **working tree (non rilasciato)** — **pannello Prestazioni opzionale**
+- 2026-12-03: **working tree (non rilasciato)** — **pannello Prestazioni opzionale** + **forma d'onda a 3 corsie**
   (`app/perf.py`, `app/meters.py`, `app/gpu.py`, checkbox **Prestazioni** / `perf_panel`, default
   spento): indicatori a segmenti LED per CPU/CPU app/RAM app/RAM/GPU/VRAM e per i 7 moduli della
   filiera (cattura, segmenter, isola, livella, motore, traduttore, ogg) con `s/s` in media mobile
@@ -1197,6 +1233,8 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   Nuovi `devtest/perf_test.py` e `perf_live.py`, sezione prestazioni in `smoke_ui.py`,
   asserzione SRT di `integration.py` resa stabile (dipendeva dal carico della macchina, non dal
   codice). README: sezione **Pannello prestazioni** e paragrafo *Log audio* riscritto.
+  Nel pannello anche il viewport della forma d'onda (`app/waveview.py` + `devtest/wave_test.py`):
+  Ingresso / Isola voce / Al motore, asse a tempo reale, ~16 µs per blocco solo a pannello aperto.
 - 2026-12-02: **diagnostica campioni** (dopo la v1.0.11, non pubblicata): nuovo `app/audio_diag.py` (contatori per stadio + riga/riepilogo), `_on_audio` conta i campioni catturati e stima gli stalli >0,5 s, `audio.py` intercetta i `data discontinuity` di soundcard, `Segmenter` conta pre-roll/coda/blocchi corti, il worker conta VAD in/out, chunk vuoti e campioni OGG; casella **Log audio** (`save_audio_diag`, default off) → `logs/audio-<data>.txt`, riepilogo ogni 15 s in `logs/app.log`; `chunk … vad -Xs` nel log; test segmenter/smoke aggiornati.
 - 2026-12-02: pubblicata release **v1.0.11** (`noscribe-live-20261202-2329.zip`, 694 KB, commit `056e180`): fix issue #4, slider Opacità testo, log/OGG di sessione opzionali (default off), updater senza console residua; `APP_VERSION` = 1.0.11.
 - 2026-12-03: pubblicata release **v1.0.12** (`noscribe-live-20261203-0009.zip`, 700 KB): diagnostica dei campioni per stadio (`app/audio_diag.py`, casella **Log audio**, `logs/audio-<data>.txt`, riepiloghi `diag audio:` in `logs/app.log`, conteggio `persi_driver` delle interruzioni WASAPI, stalli di cattura, contatori VAD/motore/OGG); test del segmenter con identità dei contatori, smoke UI e integration aggiornati; `APP_VERSION` = 1.0.12.

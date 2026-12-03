@@ -31,6 +31,7 @@ import stats as stats_mod
 import translate as translate_mod
 import tray as tray_mod
 import update as update_mod
+import waveview as wave_mod
 import voice_isolator as voice_isolator_mod
 import volume_level as volume_level_mod
 from audio import (
@@ -261,6 +262,8 @@ class App(tk.Tk):
         self._perf_prev = None
         self._perf_ema = {}
         self._perf_lock = threading.Lock()
+        self.wave = None
+        self.wave_lanes = {}
         self.perf_var = tk.BooleanVar(value=bool(self.cfg.get("perf_panel")))
         self.last_perf = {"elapsed": None, "duration": None}
         self.tray = None
@@ -1629,6 +1632,7 @@ class App(tk.Tk):
                     diag.add("worker_short", len(audio))
                     continue
                 feed = audio
+                wave = self.wave
                 if sep is not None:
                     with perf_mod.stage(self.perf, "isola", duration):
                         try:
@@ -1642,6 +1646,8 @@ class App(tk.Tk):
                             if not len(out):
                                 continue  # la finestra di separazione si sta riempiendo
                             feed = out
+                            if wave is not None:
+                                wave.add("isola", feed)
                 if lvl is not None:
                     with perf_mod.stage(self.perf, "livella", duration):
                         try:
@@ -1651,6 +1657,8 @@ class App(tk.Tk):
                             self.ui_q.put(("warn", "Livella voce interrotto: "
                                            "continuo con il volume originale."))
                             lvl = None
+                if wave is not None:
+                    wave.add("motore", feed)
                 diag.add("engine_in", len(feed))
                 if (
                     prev_feed is not None
@@ -1824,8 +1832,11 @@ class App(tk.Tk):
 
     def _on_audio(self, block):
         perf = self.perf
+        wave = self.wave
         t_perf = time.perf_counter()
         self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
+        if wave is not None:
+            wave.add("cattura", block)
         diag = self.audio_diag
         if diag is not None:
             n = len(block)
@@ -2398,6 +2409,21 @@ class App(tk.Tk):
                                                            columnspan=3, sticky="w",
                                                            padx=14, pady=(8, 4))
         r += 1
+        lanes = {}
+        tk.Label(win, text="Forma d'onda · ultimi %d secondi (a destra = adesso)"
+                 % int(wave_mod.WINDOW_S), anchor="w", fg="#111827",
+                 bg="#f7f8fa",
+                 font=("Segoe UI", 10, "bold")).grid(row=r, column=0,
+                                                     columnspan=3, sticky="w",
+                                                     padx=14, pady=(12, 2))
+        r += 1
+        self.wave = wave_mod.WaveTap()
+        for lane in wave_mod.LANES:
+            cv = wave_mod.WaveLane(win, lane=lane, width=460, height=44)
+            cv.grid(row=r, column=0, columnspan=3, sticky="w", padx=14, pady=2)
+            lanes[lane] = cv
+            r += 1
+        self.wave_lanes = lanes
         self.perf_note = tk.StringVar(value="")
         tk.Label(win, textvariable=self.perf_note, anchor="w", fg="#6b7280",
                  bg="#f7f8fa", font=("Consolas", 8)).grid(row=r, column=0,
@@ -2429,6 +2455,8 @@ class App(tk.Tk):
         self.perf_win = None
         self.perf_vars = {}
         self.perf = None          # gli stage tornano a costo zero
+        self.wave = None          # e la forma d'onda smette di essere calcolata
+        self.wave_lanes = {}
         self.perf_var.set(False)
         self.cfg["perf_panel"] = False
         config.save(self.cfg)
@@ -2490,8 +2518,10 @@ class App(tk.Tk):
         var.set(text)
 
     def _update_perf(self):
+        self._perf_after = None
         if self.perf_win is None or not self.perf_win.winfo_exists():
             self.perf_win = None
+            self._close_perf()      # finestra chiusa dall'esterno: costo zero
             return
         data = self._perf_get()
         rows = self.perf_vars
@@ -2546,6 +2576,10 @@ class App(tk.Tk):
                     text += "  %.2fx rt" % (snap["sec"][stage] / snap["audio"][stage])
                 self._perf_set(rows, key, min(1.0, ema[stage]), text)
             self._perf_prev = snap
+        if self.wave is not None:
+            shot = self.wave.snapshot()
+            for lane, canvas in self.wave_lanes.items():
+                canvas.draw(shot.get(lane))
         self._perf_after = self.after(self.PERF_INTERVAL_MS, self._update_perf)
 
     def _write_session_header(self, eng, provider_label=None, target_label=None,

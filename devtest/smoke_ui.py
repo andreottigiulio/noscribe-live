@@ -9,6 +9,7 @@ import numpy as np
 
 import main
 import perf as perf_mod
+import waveview as wave_mod
 
 main.update_mod.check = lambda current=None: None  # nessuna rete durante lo smoke test
 
@@ -287,10 +288,20 @@ assert abs(snap["sec"]["motore"] - 0.25) < 1e-6 and snap["n"]["motore"] == 1
 app._update_perf()
 assert "s/s" in app.perf_vars["stage_motore"][1].get(), app.perf_vars["stage_motore"][1].get()
 assert "0.25x rt" in app.perf_vars["stage_motore"][1].get()
+# forma d'onda: una corsia per punto della filiera, disegna solo se ha audio
+assert set(app.wave_lanes) == set(wave_mod.LANES), app.wave_lanes
+assert app.wave_lanes["cattura"].readout() == "—"
+app.wave.add("cattura", (0.5 * np.ones(16000, dtype="float32")))
+app.wave.add("motore", (0.9 * np.ones(16000, dtype="float32")))
+app._update_perf()
+assert "rms" in app.wave_lanes["cattura"].readout(), app.wave_lanes["cattura"].readout()
+assert len(app.wave_lanes["cattura"].find_withtag("trace")) == 1
+assert app.wave_lanes["isola"].readout() == "—"     # isolamento mai partito
 app.perf_var.set(False)
 app._toggle_perf()
 assert app.perf_win is None and app.perf is None and app.cfg["perf_panel"] is False
 assert app._perf_after is None
+assert app.wave is None and app.wave_lanes == {}    # a pannello chiuso niente costi
 
 app._insert("00:01", "Da cancellare")
 app.transcript.append(("00:01", "Da cancellare", ""))

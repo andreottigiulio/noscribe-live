@@ -271,7 +271,7 @@ dell'app la finestra riappare se era aperta. Nessuna dipendenza aggiuntiva: usa 
 ![Pannello prestazioni con gli indicatori a segmenti](devtest/perf_panel.png)
 
 La casella **Prestazioni** nella barra in alto apre una finestra con **indicatori a
-segmenti LED** (verde → ambra → rosso) aggiornati ogni secondo, divisa in due gruppi.
+segmenti LED** (verde → ambra → rosso) aggiornati ogni secondo, divisa in tre gruppi.
 
 *Sistema*:
 
@@ -294,6 +294,18 @@ ogni pochi secondi) e senza media la barra andrebbe a zero nei secondi vuoti. Qu
 ha elaborato audio compare anche il fattore realtime `x rt`, calcolato sui totali reali della
 sessione: è l'indicatore decisivo, **sopra 1,0x la coda cresce** e il testo arriva in ritardo. In basso ci sono i
 **pesi dei modelli caricati** e la fonte dei contatori GPU.
+
+*Forma d'onda · ultimi 8 secondi* — tre corsie a inviluppo con **destra = adesso**:
+**Ingresso** (l'audio della sorgente), **Isola voce** (l'uscita del separatore) e **Al motore**
+(il segnale che Whisper riceve davvero, già livellato). Serve a vedere quello che i numeri non
+dicono: se sotto la voce resta strumentale si nota come un fondo continuo nella corsia
+**Isola voce** anche tra una parola e l'altra, e il confronto con **Ingresso** mostra quanta
+energia è stata tolta. Ogni corsia riporta **rms** in dB, il **picco** e **CLIPPING** (tacche
+rosse) quando il segnale tocca il fondo della scala. L'asse è **tempo reale**: le pause restano
+vuote e le barre scorrono verso sinistra. La corsia **Isola voce** esce a raffiche, perché il
+separatore lavora a finestre di ~6 s, quindi si vede il blocco e poi il vuoto — è il
+funzionamento normale, non un inceppamento. Costa ~16 µs per blocco da 100 ms e **solo con il
+pannello aperto**: chiuso, la filiera non calcola nessuna forma d'onda.
 
 Il pannello è **spento di default** e la scelta resta in `config.json` (`perf_panel`).
 A pannello chiuso l'app non paga nulla: i cronometri di fase restano disattivati (≈1 µs per
