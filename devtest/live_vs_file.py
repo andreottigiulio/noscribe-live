@@ -16,7 +16,8 @@ Il testo "file" fa da riferimento, quindi la sovrapposizione misura quanto live
 si discosta dal file, non quale dei due sia corretto.
 
 Uso: ./runtime/python/python.exe devtest/live_vs_file.py <file> [modello] [start] [dur]
-       [--isolatore] [--lingua=en] [--sweep=4,6,8,12,15] [--map]
+       [--isolatore] [--lingua=en] [--sweep=4,6,8] [--var=nivad:vad=0] [--iso=6] [--map=4]
+       [--cuts]            solo il Segmenter: come chiudono i blocchi
 """
 import difflib
 import os
@@ -68,7 +69,7 @@ LAST_BLOCKS = []
 
 
 def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=True,
-                file_kw=False, sep=None):
+                file_kw=False, sep=None, vad=True, pad=80, no_speech=0.6):
     """Ricalca _worker: Segmenter a blocchi, un transcribe per blocco."""
     blocks = []          # blocchi emessi dal Segmenter, in ordine
     LAST_BLOCKS.clear()  # per blocco: durata, rms, testo pulito ("" = scartato)
@@ -80,6 +81,8 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
     seg = streaming_mod.Segmenter(on_segment, sample_rate=16000, pause_s=pause_s,
                                  max_segment_s=max_segment_s)
     kw = dict(FILE_KW if file_kw else LIVE_KW)
+    kw.update(vad_filter=vad, no_speech_threshold=no_speech)
+    kw["vad_parameters"] = dict(kw["vad_parameters"], speech_pad_ms=pad)
     step = 1600
     t0 = time.time()
     for i in range(0, len(audio), step):
@@ -144,30 +147,71 @@ if __name__ == "__main__":
     print("  testo file: " + " | ".join(ref[:6]) + (" ..." if len(ref) > 6 else ""))
 
     sweep = None
+    variants = [("", {})]
     for arg in sys.argv[1:]:
         if arg.startswith("--sweep="):
             sweep = [float(v) for v in arg.split("=", 1)[1].split(",")]
+        if arg.startswith("--var="):
+            # varianti nominate: nome:vad=0,pad=250,pause=0.6,no_speech=0.8
+            name, _, rest = arg.split("=", 1)[1].partition(":")
+            opts = {}
+            for kv in rest.split(","):
+                k, _, v = kv.partition("=")
+                opts[k.strip()] = (v.strip() == "1") if k.strip() == "vad" else (
+                    float(v) if "." in v else int(v))
+            variants.append((name, opts))
+
+    if "--cuts" in sys.argv:
+        # senza motore: quanti blocchi chiudono sul tetto (taglio duro) e con
+        # che energia residua, per capire se la frase viene interrotta
+        print("== chiusure per tetto, da 4 a 15 s ==")
+        for cap in (4.0, 6.0, 8.0, 12.0, 15.0):
+            got = []
+
+            def on_cut(chunk, end_time, got=got):
+                a = np.asarray(chunk, dtype=np.float32)
+                med = float(np.median([np.sqrt(np.mean(np.square(a[i:i + 1600], dtype=np.float64)))
+                                       for i in range(0, len(a) - 1600, 1600)] or [0]))
+                tail = float(np.sqrt(np.mean(np.square(a[-1920:], dtype=np.float64)))) if len(a) > 1920 else 0.0
+                got.append((len(a) / 16000.0, tail, med))
+
+            seg = streaming_mod.Segmenter(on_cut, sample_rate=16000, pause_s=0.4,
+                                          max_segment_s=cap)
+            for i in range(0, len(x), 1600):
+                seg.push(x[i:i + 1600], i / 16000.0)
+            seg.flush()
+            hard = [g for g in got if g[0] >= cap - 0.05]
+            loud = [g for g in hard if g[1] >= 0.6 * max(g[2], 1e-9)]
+            print("  cap %2gs: %d blocchi, %d chiusi dal tetto (%d con voce in coda), "
+                  "dur media %.2fs" % (cap, len(got), len(hard), len(loud),
+                                       sum(g[0] for g in got) / max(1, len(got))))
+        sys.exit(0)
 
     res = {}
     if sweep is not None:
-        # solo la curva lunghezza-blocco: serve a scegliere il default, non a
-        # confrontare i set di keyword
+        # ogni tetto viene provato con le varianti date con --var
         for secs in sweep:
-            for tag_lingua, lab in ((lingua, "pin"), (None, "auto")):
-                key = "s%g_%s" % (secs, lab)
-                lines, nblocks, nempty, dt = run_blocked(eng, x, tag_lingua,
-                                                         max_segment_s=secs)
-                res[key] = (lines, nblocks, nempty, dt)
+            for tag, opts in variants:
+                key = "cap%g_%s" % (secs, tag or "duro")
+                lines, nblocks, nempty, dt = run_blocked(
+                    eng, x, lingua, max_segment_s=secs,
+                    pause_s=float(opts.get("pause", 0.4)),
+                    vad=bool(opts.get("vad", True)), pad=int(opts.get("pad", 80)),
+                    no_speech=float(opts.get("no_speech", 0.6)))
                 report(ref, key, lines)
                 print("     blocchi %d, vuoti %d, %.1f s di CPU" % (nblocks, nempty, dt))
         sys.exit(0)
 
     if "--map" in sys.argv:
-        # mappa dei blocchi da 4 s: serve a capire se i blocchi vuoti sono
-        # silenzio reale o parlato che il motore ha rifiutato
-        lines, nblocks, nempty, dt = run_blocked(eng, x, lingua, max_segment_s=4.0)
+        # mappa dei blocchi: serve a capire se i blocchi vuoti sono silenzio
+        # reale o parlato che il motore ha rifiutato
+        map_secs = 4.0
+        for arg in sys.argv[1:]:
+            if arg.startswith("--map="):
+                map_secs = float(arg.split("=", 1)[1])
+        lines, nblocks, nempty, dt = run_blocked(eng, x, lingua, max_segment_s=map_secs)
         report(ref, "live", lines)
-        print("== blocchi consegnati al motore (4 s, lingua %s) ==" % (lingua or "auto"))
+        print("== blocchi consegnati al motore (%g s, lingua %s) ==" % (map_secs, lingua or "auto"))
         t = 0.0
         for b in LAST_BLOCKS:
             print("  %6.1f  %.2fs  rms %.4f  %s  %s"
@@ -187,6 +231,29 @@ if __name__ == "__main__":
         print("  rms blocchi vuoti: mediana %.4f, max %.4f" % (q(loud_e, 0.5), max(loud_e or [0])))
         print("  rms blocchi con testo: mediana %.4f, min %.4f" % (q(loud_f, 0.5), min(loud_f or [0])))
         sys.exit(0)
+
+    iso_at = None
+    for arg in sys.argv[1:]:
+        if arg.startswith("--iso="):
+            iso_at = float(arg.split("=", 1)[1])
+    if iso_at is not None:
+        # l'isolatore MDX lavora sulla voce ma viene applicato anche quando il
+        # sottofondo E' la voce (canzoni): qui si misura quanto costa
+        import voice_isolator as vi_mod
+        if not vi_mod.model_present():
+            print("  modello MDX non presente")
+            sys.exit(0)
+        sep = vi_mod.VoiceIsolator()
+        for clean_key, isolated in (("pulito", False), ("isolato", True)):
+            key = "iso%g_%s" % (iso_at, clean_key)
+            lines, nblocks, nempty, dt = run_blocked(
+                eng, x, lingua, max_segment_s=iso_at, sep=sep if isolated else None)
+            report(ref, key, lines)
+            print("     blocchi %d, vuoti %d, isolatore RTF %.2f, %.1f s di CPU"
+                  % (nblocks, nempty, sep.rtf(), dt))
+            print("     testo: " + " | ".join(lines[:4]) + (" ..." if len(lines) > 4 else ""))
+        sys.exit(0)
+
     res["live"] = run_blocked(eng, x, lingua)
     res["live_10s"] = run_blocked(eng, x, lingua, max_segment_s=10.0)
     res["live_noprompt"] = run_blocked(eng, x, lingua, prompt_on=False)
