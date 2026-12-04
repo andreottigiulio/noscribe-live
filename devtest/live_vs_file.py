@@ -121,6 +121,16 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
     return out, len(blocks), n_empty, time.time() - t0
 
 
+def cut_stream(audio, cap, pause_s=0.4):
+    blocks = []
+    seg = streaming_mod.Segmenter(lambda a, t: blocks.append(np.asarray(a, np.float32)),
+                                  sample_rate=16000, pause_s=pause_s, max_segment_s=cap)
+    for i in range(0, len(audio), 1600):
+        seg.push(audio[i:i + 1600], (i + 1600) / 16000.0)
+    seg.flush()
+    return blocks
+
+
 def report(ref, name, lines):
     ref_words = " ".join(ref).lower().split()
     words = " ".join(lines).lower().split()
@@ -237,6 +247,37 @@ if __name__ == "__main__":
               % (t, empty_s, nempty, nblocks))
         print("  rms blocchi vuoti: mediana %.4f, max %.4f" % (q(loud_e, 0.5), max(loud_e or [0])))
         print("  rms blocchi con testo: mediana %.4f, min %.4f" % (q(loud_f, 0.5), min(loud_f or [0])))
+        sys.exit(0)
+
+    if "--auto" in sys.argv:
+        # ricalca il filo di lavoro: Probe sui primi 24 s, verdetto acustico a 12 s,
+        # prova col motore alla fine del buffer, e poi la sessione intera coi tagli scelti
+        import preanalysis as pre_mod
+        probe = pre_mod.Probe()
+        applied = False
+        for b_ in cut_stream(x, 4.0):
+            probe.push(b_)
+            if probe.done and not applied:
+                applied = True
+                base, n0, e0, d0 = run_blocked(eng, x, lingua)
+                report(ref, "default", base)
+                print("     blocchi %d, vuoti %d, %.1f s di CPU" % (n0, e0, d0))
+                v = probe.verdict()
+                print("  profilo: %s · cap %s pausa %s (%s)"
+                      % (v["profile"], v["segment_seconds"], v["pause_seconds"], v["reason"]))
+                cap, pause = v["segment_seconds"], v["pause_seconds"]
+                if v["profile"] == "parlato":
+                    break
+            if probe.trial_ready:
+                best = pre_mod.trial(eng, probe.audio, lingua, pause_s=pause)
+                print("  prova motore: %s" % best)
+                if best and best["cap"] != cap:
+                    cap = best["cap"]
+                break
+        lines, nblocks, nempty, dt = run_blocked(eng, x, lingua,
+                                        max_segment_s=cap, pause_s=pause)
+        report(ref, "auto", lines)
+        print("     blocchi %d, vuoti %d, %.1f s di CPU" % (nblocks, nempty, dt))
         sys.exit(0)
 
     iso_at = None

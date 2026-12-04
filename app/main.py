@@ -26,6 +26,7 @@ import gpu as gpu_mod
 import media as media_mod
 import meters as meters_mod
 import perf as perf_mod
+import preanalysis as preanalysis_mod
 import session_audio as session_audio_mod
 import translate as translate_mod
 import tray as tray_mod
@@ -197,6 +198,9 @@ class App(tk.Tk):
         self.engine_desc = "Pronto"
         self.audio = AudioSource()
         self.segmenter = None
+        self.auto_lang = None
+        self.auto_cuts = None
+        self.auto_verdict = None
         self.audio_diag = None
         self.diag_path = None
         self.diag_stop = None
@@ -395,6 +399,12 @@ class App(tk.Tk):
         )
         self.pause_combo.pack(side="left", padx=(6, 14))
         self.pause_combo.bind("<<ComboboxSelected>>", self._on_pause_selected)
+        self.auto_profile_var = tk.BooleanVar(value=bool(self.cfg.get("auto_profile", False)))
+        self.auto_profile_check = ttk.Checkbutton(
+            row2b, text="Profilo auto", variable=self.auto_profile_var,
+            command=self._on_auto_profile_changed,
+        )
+        self.auto_profile_check.pack(side="left", padx=(0, 10))
 
         row2c = ttk.Frame(controls)
         row2c.pack(fill="x", pady=(6, 0))
@@ -536,7 +546,7 @@ class App(tk.Tk):
             self.mode_combo, self.dev_combo, self.btn_refresh, self.model_combo,
             self.lang_combo, self.seg_combo, self.pause_combo,
             self.save_text_check, self.save_audio_check, self.save_diag_check,
-            self.voice_iso_check, self.auto_level_check,
+            self.voice_iso_check, self.auto_level_check, self.auto_profile_check,
             self.btn_models, self.btn_file,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
@@ -1457,6 +1467,9 @@ class App(tk.Tk):
         session_queue = queue.Queue()
         self.engine = eng
         self.queue = session_queue
+        self.auto_lang = None
+        self.auto_cuts = None
+        self.auto_verdict = None
         secs = self._segment_seconds()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self._begin_audio_diag(stamp)
@@ -1615,6 +1628,11 @@ class App(tk.Tk):
             else:
                 self.ui_q.put(("warn", "Isolamento voce: modello non scaricato, "
                                "trascrivo l'audio com'è."))
+        probe = preanalysis_mod.Probe() if self.cfg.get("auto_profile") else None
+        auto_state = 0
+        if probe is not None:
+            log.info("profilo auto attivo: finestra %.0fs, prova %.0fs",
+                     probe.window_s, probe.trial_s)
         lvl = volume_level_mod.VolumeLeveler() if self.cfg.get("auto_level") else None
         if lvl is not None:
             log.info("livello voce attivo: %s", volume_level_mod.describe())
@@ -1630,6 +1648,14 @@ class App(tk.Tk):
                 with self._backlog_lock:
                     self.backlog_s = max(0.0, self.backlog_s - duration)
                 diag.add("worker_chunks")
+                if probe is not None:
+                    probe.push(audio)
+                    if not auto_state and probe.done:
+                        auto_state = 1
+                        self._apply_profile(probe)
+                    elif auto_state == 1 and probe.trial_ready:
+                        auto_state = 2
+                        self._start_trial(probe, eng)
                 if len(audio) < 4000:
                     diag.add("worker_short", len(audio))
                     continue
@@ -1733,7 +1759,7 @@ class App(tk.Tk):
             with perf_mod.stage(self.perf, "motore", duration):
                 text, detected = eng.transcribe(
                     feed,
-                    language=self.cfg.get("language"),
+                    language=self._feed_language(),
                     prompt=prompt,
                 )
         except Exception as exc:
@@ -1766,6 +1792,64 @@ class App(tk.Tk):
              translated, max(0.0, end_ts - duration), float(end_ts))
         )
         return translator
+
+    def _feed_language(self):
+        cfg = self.cfg.get("language") or "auto"
+        if cfg != "auto" or not self.auto_lang:
+            return cfg
+        return self.auto_lang
+
+    def _apply_profile(self, probe):
+        """Imposta i tagli dedotti dai primi secondi, senza toccare il config."""
+        v = probe.verdict()
+        log.info("profilo auto: %s (%s)", v["profile"], v["reason"])
+        if v["profile"] == "silenzio":
+            self.ui_q.put(("audio_warn", "Profilo auto: nessuna voce nei primi %d s, "
+                           "uso le tue impostazioni." % int(probe.window_s)))
+            return
+        if v["music"] and self.cfg.get("voice_isolation"):
+            self.ui_q.put(("audio_warn", "Profilo auto: sembra musica e non parlato; "
+                           "su un brano l'Isolatore voce peggiora la trascrizione."))
+        self.auto_verdict = v
+        self._set_cuts(v["segment_seconds"], v["pause_seconds"], v["profile"])
+
+    def _start_trial(self, probe, eng):
+        """La prova col motore parte dal buffer del Probe, non blocca il filo."""
+        v = self.auto_verdict
+        if v is None or v["profile"] == "parlato":
+            return  # sul parlato chiude la pausa, il tetto non viene mai usato
+        threading.Thread(target=self._profile_trial, args=(probe, eng, v),
+                         daemon=True).start()
+
+    def _set_cuts(self, secs, pause, profile):
+        seg = self.segmenter
+        if seg is None or not secs:
+            return
+        if self.auto_cuts == (secs, pause):
+            return
+        self.auto_cuts = (secs, pause)
+        seg.max_segment = int(secs * seg.sr)
+        seg.pause_limit = int(pause * seg.sr)
+        log.info("profilo auto: blocco %gs, pausa %gs", secs, pause)
+        self.ui_q.put(("audio_info", "Profilo auto: %s · blocco %gs · pausa %gs"
+                       % (profile, secs, pause)))
+
+    def _profile_trial(self, probe, eng, v):
+        try:
+            best = preanalysis_mod.trial(eng, probe.audio, self._feed_language(),
+                                         pause_s=v["pause_seconds"])
+        except Exception:
+            log.exception("prova del profilo fallita")
+            return
+        if best is None or self.state != "running":
+            return
+        self._set_cuts(best["cap"], v["pause_seconds"], "%s (prova)" % v["profile"])
+        if (self.cfg.get("language") or "auto") == "auto":
+            lang, conf = eng.detect_language(probe.audio)
+            if lang and conf >= LANG_CHECK_CONFIDENCE:
+                self.auto_lang = lang
+                self.ui_q.put(("audio_info", "Profilo auto: lingua %s (%.0f%%)"
+                               % (lang_label(lang), conf * 100)))
 
     def _check_spoken_language(self, eng, feed):
         """Avvisa una volta per sessione se il parlato non e' nella lingua scelta.
@@ -1983,6 +2067,16 @@ class App(tk.Tk):
         self.cfg["save_session_audio"] = bool(self.save_audio_var.get())
         self.cfg["save_audio_diag"] = bool(self.save_diag_var.get())
         config.save(self.cfg)
+
+    def _on_auto_profile_changed(self):
+        on = bool(self.auto_profile_var.get())
+        self.cfg["auto_profile"] = on
+        config.save(self.cfg)
+        if on:
+            self._insert(None, "Profilo auto: nei primi %d secondi capisce se arriva "
+                         "parlato o un flusso continuo e sistema Blocchi e Pausa di "
+                         "conseguenza. Le tue scelte restano salvate."
+                         % int(preanalysis_mod.WINDOW_S), "meta")
 
     def _on_auto_level_changed(self):
         on = bool(self.auto_level_var.get())

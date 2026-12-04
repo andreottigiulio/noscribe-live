@@ -12,3 +12,4 @@ __pycache__/
 devtest/tone440.wav
 !devtest/samples/
 devtest/tone_intermittent.wav
+devtest/out/

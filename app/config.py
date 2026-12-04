@@ -48,6 +48,7 @@ DEFAULTS = {
     "save_session_text": False,
     "save_session_audio": False,
     "save_audio_diag": False,
+    "auto_profile": False,
     "voice_isolation": False,
     "auto_level": False,
     "perf_panel": False,

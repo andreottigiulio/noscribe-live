@@ -92,6 +92,21 @@ assert app.pause_combo.get() == "1.0 s"
 app.pause_combo.current(main.PAUSE_CHOICES.index(0.4))
 app._on_pause_selected()
 assert app.cfg["pause_seconds"] == 0.4, app.cfg["pause_seconds"]
+# Profilo auto: spento di default, in fila con gli altri toggle, e la casella
+# parla all'utente quando lo accende
+assert app.auto_profile_check in app._input_widgets
+assert app.auto_profile_check.cget("text") == "Profilo auto"
+app.auto_profile_var.set(False)
+app._on_auto_profile_changed()
+assert app.cfg["auto_profile"] is False, app.cfg["auto_profile"]
+app.auto_profile_check.invoke()
+for _ in range(3):
+    app.update()
+assert app.cfg["auto_profile"] is True, app.cfg["auto_profile"]
+assert "Profilo auto: nei primi 12 secondi" in app.text.get("1.0", "end"), app.text.get("1.0", "end")[-400:]
+app.auto_profile_check.invoke()
+assert app.cfg["auto_profile"] is False, app.cfg["auto_profile"]
+print("profilo auto: casella e avviso OK")
 print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
 
 app.trans_provider_combo.current(1)
@@ -779,6 +794,7 @@ cfg["save_session_text"] = False
 cfg["save_session_audio"] = False
 cfg["save_audio_diag"] = False
 cfg["auto_level"] = False
+cfg["auto_profile"] = False
 cfg["model"] = orig_model
 main.config.save(cfg)
 print("UI smoke OK")
