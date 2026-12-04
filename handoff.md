@@ -165,6 +165,14 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
+**v1.0.22 (RILASCIATA 2026-12-04 00:40)** — FIR passa-basso nel decimatore di fallback, finestra Statistiche tolta:
+- `app/resample.py` è l'unico implemento di `_resample` per `app/audio.py` e `app/wasapi.py`;
+  cutoff 0,45*dst, 96 tap, filtraggio prima dell'interpolazione («citofono» diagnosticato e
+  misurato con `devtest/band_audit.py`). Numeri nella Cronologia 2026-12-04.
+- Casella **Statistiche**, finestra e `app/stats.py` rimossi; i quattro contatori di sessione
+  vivono nel gruppo **Sessione** del pannello Prestazioni (commit `2c89fa2`).
+- `APP_VERSION` = **1.0.22**; README con la sezione *Novità v1.0.22*; `timeline.md` aggiornato.
+
 **v1.0.21 (RILASCIATA 2026-12-03 20:12)** — avviso di lingua parlata, **Livella voce**, **pannello Prestazioni** con forma d'onda, avviso buffer distinto dal silenzio, zip di release alleggerito:
 - L'utente chiede un avviso del tipo «hai scelto italiano ma sto rilevando francese». Il
   comportamento di `Lingua` **non cambia** (decisione presa per v1.0.20): si aggiunge solo la

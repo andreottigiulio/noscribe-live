@@ -73,6 +73,24 @@ build.cmd
 `build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
 (`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
 
+## Novità v1.0.22
+
+- **Banda più fedele al motore**: quando la periferica non accetta i 16 kHz e la cattura ripiega
+  sul formato nativo 44,1/48 kHz, la riduzione a 16 kHz passa ora da un filtro passa-basso
+  applicato **prima** del ricampionamento. Prima si interpolava e poi si filtrava con una media
+  mobile da 3 tap, il cui primo null cade a **5,33 kHz**: un buco proprio dove stanno le
+  consonanti (5 kHz a −22 dB, 5,33 kHz a −49,8 dB, 6 kHz a −17 dB) con le frequenze sopra
+  8 kHz che si ripiegavano dentro (un tono a 14 kHz usciva a 2 kHz a −1,9 dB). Dopo: **entro
+  1 dB fino a 6 kHz** (−3,2 dB a 7 kHz) e **oltre 35 dB di rigetto** sopra 8 kHz, a 0,22 ms per
+  blocco da 100 ms (0,22% di un core). Sui PC dove la periferica accetta già i 16 kHz il suono
+  non cambia: quel filtro non veniva usato.
+- **Casella e finestra Statistiche tolte**: duplicavano CPU/RAM/GPU già mostrati (in forma
+  grafica) dal pannello **Prestazioni**. I quattro contatori che il pannello non aveva —
+  **Sessione**, **Ultima frase**, **Media latenza**, **Frasi · scartati** — sono ora il gruppo
+  **Sessione** del pannello Prestazioni. Stesso pannello, una finestra in meno.
+- Il pacchetto di release non cambia contenuto: `app`, `launcher`, `vendor`, `setup.ps1`,
+  `start.cmd`, `README.md`, `timeline.md` + `noScribeLive.exe`.
+
 Le novità di ogni versione, dalla 1.0.0 a oggi, sono in **[timeline.md](timeline.md)**.
 
 

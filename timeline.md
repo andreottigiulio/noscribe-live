@@ -216,6 +216,23 @@ serve e il modello Whisper adatto alla macchina.
 - Documentato il comportamento di Whisper: la voce del menu **Lingua** è la lingua di
   *decodifica*, quindi con lingua fissa il modello può tradurre da sé (scelta: invariato).
 
+## v1.0.22 — 2026-12-04
+
+Pubblicata su GitHub: [release v1.0.22](https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.22) (lo zip di questa release è quello che stai leggendo).
+
+- **Banda più fedele al motore** (`app/resample.py`): quando la periferica non accetta i
+  16 kHz e la cattura ripiega sul formato nativo 44,1/48 kHz, ora il passa-basso lavora
+  **prima** del ricampionamento. Prima si interpolava e poi si filtrava con una media mobile
+  da 3 tap, il cui primo null cade a 5,33 kHz: 5 kHz a −22 dB, 5,33 kHz a −49,8 dB,
+  6 kHz a −17 dB, e un tono a 14 kHz si ripiegava a 2 kHz a −1,9 dB. Dopo: entro 1 dB
+  fino a 6 kHz (−3,2 dB a 7 kHz) e oltre 35 dB di rigetto sopra 8 kHz, a 0,22 ms per
+  blocco da 100 ms. Dove la periferica accetta già i 16 kHz il comportamento non cambia.
+- **Casella e finestra Statistiche tolte**, insieme a `app/stats.py`: duplicavano CPU/RAM/GPU
+  già presenti nel pannello Prestazioni. I quattro contatori che il pannello non avevano
+  — **Sessione**, **Ultima frase**, **Media latenza**, **Frasi · scartati** — sono ora il
+  gruppo **Sessione** del pannello Prestazioni. La chiave `stats_enabled` non viene più
+  scritta in `config.json`.
+
 ## v1.0.21 — 2026-12-03
 
 Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.21) (lo zip di questa release è quello che stai leggendo).
