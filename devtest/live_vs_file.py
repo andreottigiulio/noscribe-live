@@ -254,25 +254,34 @@ if __name__ == "__main__":
         # prova col motore alla fine del buffer, e poi la sessione intera coi tagli scelti
         import preanalysis as pre_mod
         probe = pre_mod.Probe()
-        applied = False
+        cap, pause, v = 4.0, 0.4, None
         for b_ in cut_stream(x, 4.0):
             probe.push(b_)
-            if probe.done and not applied:
-                applied = True
+            if not probe.done:
+                continue
+            if v is None:
+                v = probe.verdict()
+                cap, pause = v["segment_seconds"] or 4.0, v["pause_seconds"]
                 base, n0, e0, d0 = run_blocked(eng, x, lingua)
                 report(ref, "default", base)
                 print("     blocchi %d, vuoti %d, %.1f s di CPU" % (n0, e0, d0))
-                v = probe.verdict()
                 print("  profilo: %s · cap %s pausa %s (%s)"
-                      % (v["profile"], v["segment_seconds"], v["pause_seconds"], v["reason"]))
-                cap, pause = v["segment_seconds"], v["pause_seconds"]
+                      % (v["profile"], v["segment_seconds"], pause, v["reason"]))
                 if v["profile"] == "parlato":
                     break
             if probe.trial_ready:
-                best = pre_mod.trial(eng, probe.audio, lingua, pause_s=pause)
-                print("  prova motore: %s" % best)
-                if best and best["cap"] != cap:
+                best = pre_mod.trial(eng, probe.audio, lingua, pause_s=pause, prefer=cap)
+                print("  prova motore: cap %s (cambiato %s) | %s"
+                      % (best and best["cap"], best and best["changed"],
+                         best and best["scores"]))
+                if best and best["changed"]:
                     cap = best["cap"]
+                # come fa il filo di lavoro: se Lingua e' Auto il profilo la inchioda
+                if not lingua:
+                    lang, conf = eng.detect_language(probe.audio)
+                    if lang and conf >= 0.6:
+                        lingua = lang
+                        print("  lingua provata: %s (%.0f%%)" % (lang, conf * 100))
                 break
         lines, nblocks, nempty, dt = run_blocked(eng, x, lingua,
                                         max_segment_s=cap, pause_s=pause)

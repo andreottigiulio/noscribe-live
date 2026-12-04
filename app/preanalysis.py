@@ -5,7 +5,8 @@ dipende dal tetto dei blocchi: su un brano cantato il tetto a 4 s taglia 42
 blocchi su 48 a meta' frase (66,5% di sovrapposizione col percorso file) mentre
 6-8 s salgono al 71-84%. Su parlato con pause il tetto non si usa quasi mai,
 perche' chiude la pausa. Questo modulo misura il flusso dell'audio e propone i
-valori giusti; la prova col motore (trial) decide tra i tetti candidati.
+valori giusti; la prova col motore (trial) conferma il tetto e lo muove solo
+se un candidato lo batte per un margine vero, non per poche parole.
 """
 
 import logging
@@ -23,9 +24,10 @@ WINDOW_S = 12.0      # finestra del profilo acustico
 # un blocco solo e il verdetto del trial sarebbe rumore, non una misura
 TRIAL_S = 24.0
 MIN_BLOCKS = 3   # sotto questi blocchi per tetto il confronto non ha valore
-# il parlato resta sul tetto dell'utente: qui si decide solo fra i due che sulle
-# prove hanno battuto il 4 s (6 s = 84%, 8 s = 71% su Essence)
-CAPS = (6.0, 8.0)
+# il parlato resta sul tetto dell'utente: qui si decide fra i tetti che sulle prove
+# hanno battuto il 4 s (6 s = 84%, 8 s = 71% su Essence), ma il 4 resta in lista
+# perche' e' li' che il profilo acustico sbaglia se scambia un talk show per musica
+CAPS = (4.0, 6.0, 8.0)
 
 # soglie del verdetto, misurate su parlato (JFK) e cantato (Essence):
 # over4 = quota di voce dentro sequenze continue da >= 4 s
@@ -112,7 +114,7 @@ def cut_blocks(audio, cap_s, pause_s=0.4, sample_rate=16000):
 
 
 def verdict(feat):
-    """Proposta acustica: profilo, tetto e pausa da usare finche' il trial non decide."""
+    """Proposta acustica: profilo, tetto e pausa che il trial potra' solo confermare."""
     if not feat or feat["voiced"] < VOICED_SILENT:
         return {"profile": "silenzio", "segment_seconds": None, "pause_seconds": None,
                 "music": False, "reason": "quasi nessuna voce nella finestra"}
@@ -124,7 +126,9 @@ def verdict(feat):
         profile = "continuo"
     else:
         profile = "parlato"
-    cap = 6.0 if continuous else 4.0
+    # sul parlato il blocco lo chiude la pausa, quindi il tetto dell'utente resta
+    # quello giusto: alzarlo sarebbe solo piu' latenza
+    cap = 6.0 if continuous else None
     pause = 0.6 if feat["gap_ok"] < GAP_KEEP else 0.4
     return {"profile": profile, "segment_seconds": cap, "pause_seconds": pause,
             "music": music,
@@ -189,13 +193,16 @@ class Probe:
 
 
 def trial(eng, audio, language, caps=CAPS, pause_s=0.4, trial_s=TRIAL_S,
-          min_blocks=MIN_BLOCKS):
-    """Prova i tetti candidati col motore: vince chi lascia meno blocchi vuoti.
+          min_blocks=MIN_BLOCKS, prefer=None, margin=1.5):
+    """Conferma col motore il tetto del profilo: lo cambia solo con un margine vero.
 
-    A parita' di vuoti vince chi produce piu' parole, perche' un blocco rifiutato
-    dal motore e' esattamente il testo che all'utente manca. Costa una
-    trascrizione per tetto su trial_s secondi: si chiama solo quando il profilo
-    acustico dice flusso continuo, perche' sul parlato il tetto non si usa.
+    Su 24 s i tetti 6 e 8 si distinguono per poche parole e la scelta secca ha
+    gia' sbagliato: su Essence la prova ha porto 23 parole a 8 s contro 20 a 6 s,
+    ma sulla sessione intera 8 s vale 70,6% e 6 s il 79-84%. Quindi il tetto del
+    profilo resta finche' un candidato non lo batte per un blocco vuoto in meno o
+    per un margin x le parole; solo allora vale la pena muoversi.
+    Costa una trascrizione per tetto su trial_s secondi e si chiama solo quando il
+    profilo acustico dice flusso continuo, perche' sul parlato il tetto non si usa.
     """
     audio = np.asarray(audio, dtype=np.float32)[:int(trial_s * SR)]
     scores = []
@@ -223,5 +230,10 @@ def trial(eng, audio, language, caps=CAPS, pause_s=0.4, trial_s=TRIAL_S,
     # a parita' di vuoti vince chi ha detto piu' parole, poi il tetto piu' corto:
     # costa meno in latenza ed e' il valore che il profilo acustico gia' propone
     best = min(scored, key=lambda s: (s["empty"], -s["words"], s["cap"]))
+    pick = next((s for s in scored if s["cap"] == prefer), None)
+    if pick is not None and pick is not best:
+        if best["empty"] > pick["empty"] - 1 or best["words"] < margin * max(1, pick["words"]):
+            log.info("trial tetti: %s -> tiene %gs (margine non sufficiente)", scores, prefer)
+            return dict(pick, scores=scores, changed=False)
     log.info("trial tetti: %s -> scelgo %gs", scores, best["cap"])
-    return best
+    return dict(best, scores=scores, changed=best["cap"] != prefer)

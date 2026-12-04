@@ -62,6 +62,9 @@ v_speech = pre.verdict(feat_speech)
 print("parlato:", v_speech["profile"], v_speech["reason"],
       {k: round(v, 3) for k, v in feat_speech.items()})
 assert v_speech["profile"] != "musica", v_speech
+if v_speech["profile"] == "parlato":
+    # sul parlato il tetto resta quello dell'utente: alza solo la pausa
+    assert v_speech["segment_seconds"] is None, v_speech
 assert feat_speech["bass"] < pre.BASS_MUSIC, feat_speech
 
 feat_music = pre.features(music_like())
@@ -116,19 +119,46 @@ print("probe: %s dopo %.1fs di finestra, prova dopo %.1fs"
 assert pre.features(np.zeros(SR, dtype=np.float32)) == {}
 assert pre.verdict({})["profile"] == "silenzio"
 
+# il trial conferma il tetto del profilo: lo muove solo con un margine vero, e
+# qui lo misurano due motori finti, senza modello e senza fortuna
+class FlatEng:
+    """Dice parole in proporione ai secondi: nessun tetto sembra migliore."""
+
+    def transcribe(self, b, language=None):
+        return "word " * max(1, int(len(b) / SR * 2)), "en"
+
+
+class CutEng:
+    """I blocchi tagliati sotto 5,5 s tornano vuoti: il 4 s perde testo vero."""
+
+    def transcribe(self, b, language=None):
+        return ("", "en") if len(b) / SR < 5.5 else ("word " * 10, "en")
+
+
+x24 = music_like(24.0)
+flat = pre.trial(FlatEng(), x24, None, prefer=6.0)
+print("trial piatto:", flat["cap"], "cambiato", flat["changed"])
+assert flat["cap"] == 6.0 and flat["changed"] is False, flat
+cut = pre.trial(CutEng(), x24, None, prefer=4.0)
+print("trial tagliato:", cut["cap"], "cambiato", cut["changed"], cut["scores"])
+assert cut["cap"] == 6.0 and cut["changed"] is True, cut
+# senza prefer il trial sceglie da solo, e con pochi blocchi non decide niente
+solo = pre.trial(FlatEng(), x24, None)
+assert solo["cap"] == min(pre.CAPS), solo
+assert pre.trial(FlatEng(), music_like(12.0), None) is None
+
 # trial: prova i tetti col motore, se il modello e' gia' scaricato
 try:
     import engine as engine_mod
     if engine_mod.model_downloaded("small"):
         eng = engine_mod.Engine("small", device="cpu")
-        # 24 s: almeno 3 blocchi per tetto, altrimenti il confronto e' rumore
-        best = pre.trial(eng, music_like(24.0), None)
-        print("trial musica:", best)
-        assert best and best["cap"] in pre.CAPS, best
-        assert best["blocks"] >= pre.MIN_BLOCKS, best
+        best = pre.trial(eng, music_like(24.0), None, prefer=6.0)
+        print("trial musica:", best["cap"], "cambiato", best["changed"], best["scores"])
+        assert best["cap"] in pre.CAPS and best["blocks"] >= pre.MIN_BLOCKS, best
         speech = np.asarray(speech_like(), dtype=np.float32)
-        best_s = pre.trial(eng, speech, None, trial_s=len(speech) / SR, min_blocks=2)
-        print("trial parlato:", best_s)
+        best_s = pre.trial(eng, speech, None, trial_s=len(speech) / SR,
+                           min_blocks=2, prefer=4.0)
+        print("trial parlato:", best_s and (best_s["cap"], best_s["changed"]))
     else:
         print("trial: modello small non scaricato, saltato")
 except Exception as exc:

@@ -1822,9 +1822,14 @@ class App(tk.Tk):
                          daemon=True).start()
 
     def _set_cuts(self, secs, pause, profile):
+        """Applica i tagli al Segmenter della sessione, senza toccare il config."""
         seg = self.segmenter
-        if seg is None or not secs:
+        if seg is None:
             return
+        if not secs:
+            # sul parlato il tetto dell'utente chiude gia' sulla pausa: resta lui
+            secs = self._segment_seconds()
+            profile += ", tetto tuo"
         if self.auto_cuts == (secs, pause):
             return
         self.auto_cuts = (secs, pause)
@@ -1837,13 +1842,15 @@ class App(tk.Tk):
     def _profile_trial(self, probe, eng, v):
         try:
             best = preanalysis_mod.trial(eng, probe.audio, self._feed_language(),
-                                         pause_s=v["pause_seconds"])
+                                        pause_s=v["pause_seconds"],
+                                        prefer=v["segment_seconds"])
         except Exception:
             log.exception("prova del profilo fallita")
+            best = None
+        if self.state != "running":
             return
-        if best is None or self.state != "running":
-            return
-        self._set_cuts(best["cap"], v["pause_seconds"], "%s (prova)" % v["profile"])
+        if best is not None and best["changed"]:
+            self._set_cuts(best["cap"], v["pause_seconds"], "%s (prova)" % v["profile"])
         if (self.cfg.get("language") or "auto") == "auto":
             lang, conf = eng.detect_language(probe.audio)
             if lang and conf >= LANG_CHECK_CONFIDENCE:
