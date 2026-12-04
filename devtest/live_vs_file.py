@@ -95,8 +95,15 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
         dur = len(b) / 16000.0
         feed = sep.process(b) if sep is not None else b
         feed = np.asarray(feed, dtype=np.float32)
-        if file_kw:
-            segs, _l = eng.model.transcribe(feed, language=language, **kw)
+        if file_kw or (not vad or pad != 80 or no_speech != 0.6):
+            # Engine.transcribe fissa pad e soglie: per le varianti si va
+            # direttamente al modello, con gli stessi keyword di LIVE_KW
+            use_kw = dict(kw)
+            if prompt_on and dur >= PROMPT_MIN_DURATION and prompt:
+                use_kw["initial_prompt"] = prompt
+            if language and language != "auto":
+                use_kw["language"] = language
+            segs, _l = eng.model.transcribe(feed, **use_kw)
             text = " ".join(s.text.strip() for s in segs if s.text and s.text.strip())
         else:
             text, _l = eng.transcribe(feed, language=language,
