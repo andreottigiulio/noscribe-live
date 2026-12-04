@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-03 22:40
+Ultimo aggiornamento: 2026-12-04 00:10
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -500,8 +500,9 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `transcribe_file(...)` per file interi con segmenti `(start, end, text)`, `condition_on_previous_text=True`, progresso e stop; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
+| `app/resample.py` | decimatore con FIR passa-basso (sinc di Hann, 96 tap, cutoff 0,45 * dst) applicato **prima** del ricampionamento: banda 0-6 kHz piatta entro 1 dB, >8 kHz respinta oltre 35 dB, 0,22 ms per blocco da 100 ms a 48 kHz; kernel in cache, bordi replicati (nessuna latenza aggiunta) |
 | `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback: primario `app/wasapi.py` nativo, fallback `soundcard` con COM inizializzato sul thread chiamante e ring da 1 s), audio di sistema DirectShow (`dshow=True`, delega a `app/dshow.py`), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso, interruzioni del loopback e della cattura DirectShow riportati all'app (`on_error`) |
-| `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con resample interno, flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
+| `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con `app/resample.py` (FIR prima del decimatore), flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
 | `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" **e** formato piatto `"nome" (audio)` dei ffmpeg recenti; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/voice_isolator.py` | separazione voce **MDX-Net** streaming (`UVR-MDX-NET-Voc_FT` via onnxruntime, sessione condivisa): STFT/ISTFT numpy, finestre 261120/passaggio 253440 a 44,1 kHz, cucitura mediata, up/down-sample 16k↔44,1k con FIR antialias, `ensure_model` con SHA256, `rtf()` |
@@ -524,7 +525,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `runtime/python/` | Python 3.12.16 portabile + DLL VC++ accanto a python.exe (no admin) |
 | `runtime/vcredist/` | DLL ufficiali VC++ per ridistribuzione (legacy, su questa macchina) |
 | `models/` | cache HF flat (`cache_dir`): tiny 78 MB, base 148 MB, small 486 MB, NLLB CT2 int8 647 MB |
-| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, wave_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
+| `devtest/` | smoke_ui.py, pipeline.py, integration.py, file_mode_test.py, media_test.py, translate_test.py, local_translate_test.py, model_manage_test.py, model_download_test.py, model_fetch_test.py, segmenter_test.py, engine_flags_test.py, update_test.py, export_test.py, ffmpeg_test.py, tray_test.py, download_test.py, audio_fallback_test.py, wasapi_test.py, live_loopback_check.py, dshow_test.py, stdio_test.py, volume_level_test.py, perf_test.py, resample_test.py, wave_test.py, perf_live.py (screenshot pannello in sessione reale → `perf_panel.png`, usata dal README), samples/jfk.wav |
 
 ## Sorgenti audio
 
@@ -944,6 +945,11 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - `devtest/download_test.py` → download reale (README del repo) con la catena disponibile (qui `curl`, wget assente), progresso finale = dimensione file; fallback forzato a `urllib` produce file identico; URL 404 → `DownloadError`
 - `devtest/audio_fallback_test.py` → `list_input_devices` preferisce WASAPI, poi MME, ed esclude WDM-KS (ultima spiaggia se è l'unico); `start()` sul device WDM-KS che fallisce con `WdmSyncIoctl` ripiega sul device omonimo WASAPI (16000 Hz); errore finale elenca tutti i tentativi; nomi MME troncati riconosciuti; overflow dell'ingresso riportato una sola volta via `on_error` (non fatale); loopback: con nativo funzionante `soundcard` **non** viene invocato e `on_lost()` incrementa `capture_losses()`; senza nativo, `_ensure_com` chiamato prima di `get_microphone` ed errore `0x800401f0` riportato come "Uscita audio non disponibile"
 - `devtest/wasapi_test.py` → `_format_info` (float/PCM/EXTENSIBLE, rifiuto di subformat e int24 con messaggi chiari — richiede `_pack_=2` su WAVEFORMATEX), `GUID.from_string`, `_resample`, guardie di `start` (device_id vuoto, `stop` idempotente) + **live**: enumerazione reale (2 uscite, canali corretti), `default_render_id` nell'elenco, id inesistente → `WasapiError` con HRESULT, 1 s di cattura reale → blocchi da 1600 float32 a ritmo, 0 discontinuità
+  `devtest/resample_test.py` **nuovo e verde** — banda passante 100 Hz-6 kHz entro **1 dB**
+  (−3,2 dB a 7 kHz) sia a 48 kHz sia a 44,1 kHz, nessuna riga sotto i 35 dB sopra Nyquist
+  (peggiore −47,6 dB a 9 kHz), scarto max −17,5 dB sotto il picco tra elaborazione a blocco
+  unico e a blocchi da 100 ms, 4800→1600 float32 con DC unitaria e input 0/1 campione gestiti,
+  costo **0,215 ms** per blocco da 100 ms a 48 kHz (0,22% di un core)
 - `devtest/live_loopback_check.py` (macchina con scheda audio) → tono 440 Hz riprodotto via `winsound`, loopback nativo: ≥15 blocchi in ~2 s, RMS del tono > 0,1, velocità di consegna entro il 10% da 16 k, 0 errori; secondo `start()`/`stop()` → riavvio pulito
 - `devtest/live_tone_intermittent.py` → **3 min di tono intermittente a frequenze uniche** (raffiche 1 s on / 1 s off, 320+22·i Hz: la frequenza decodificata identifica il secondo di provenienza, quindi buchi anche da ~30 s, loop di blocchi e audio estraneo sono rilevati senza ambiguità — un pattern ripetuto li maschererebbe). Esito su questa macchina: 90/90 raffiche alla frequenza attesa, 0 blocchi fuori raffica, copertura 100,1% del tempo reale, max intervallo tra blocchi 0,27 s, 0 discontinuità, 0 `capture_losses`. Il WAV generato è verificato offline prima della riproduzione (attendere ~3,5 min)
 - `devtest/audio_fallback_test.py` (dshow) → `AudioSource.start(dshow=True)` delega a `DShowCapture` con nome dispositivo e blocksize 1600, imposta `sample_rate` 16000 e `stop()` ferma la cattura
@@ -1141,6 +1147,11 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   (2026-12-03 22:40): duplicava CPU/RAM/GPU del pannello Prestazioni, che usa già il sampler
   multi-vendor `app/gpu.py`. Le quattro righe di sola testo (stato sessione, ultima frase, media
   latenza, frasi·scartati) sono passate nel gruppo **Sessione** del pannello.
+  - **Percorso di cattura in produzione**: il nuovo FIR interviene solo quando il formato
+    nativo 44,1/48 kHz viene usato davvero. Su questo PC il loopback ottiene 16 kHz
+    dall'SRC di Windows; sul PC principale leggere `logs/app.log` (righe `loopback nativo
+    open: device=… sr=`) e, se `sr` != 16000, rieseguire `devtest/band_audit.py` per
+    confermare che il guadagno in banda si vede anche sul segnale reale.
 - ~~Rilascio v1.0.19~~ **PUBBLICATO 2026-12-03 13:48** (tag `v1.0.19`, zip
   `noscribe-live-20261203-1346.zip`, 745.072 byte): loopback nativo ctypes, fallback
   soundcard, fix DirectShow per ffmpeg 7.x, fix priorità/emissione thread, stato rosso
@@ -1265,6 +1276,20 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
 
 ## Cronologia modifiche
 
+- 2026-12-04 00:10: **decimatore con FIR passa-basso** (`app/resample.py`, richiesta: «il
+  segnale voce filtrato che va al motore è troppo povero di frequenze»). Misurato con
+  `devtest/band_audit.py`: il filtro voce NON è il problema (0/80 bande mel perdono >3 dB,
+  peggiore −1,55 dB, A/B tiny identico a una parola) e sopra 8 kHz Whisper non ha orecchie
+  (bin 0-8000 Hz, centro banda 80 = 7680 Hz). Lo era il `_resample` di fallback, identico in
+  `app/audio.py` e `app/wasapi.py`: interpolava e poi applicava una media mobile da 3 tap a
+  16 kHz, il cui null cade a 16000/3 = 5333 Hz. Prima/dopo (toni a 48 kHz, dB sulla RMS del
+  seno): 4 kHz −9,5 → 0,0; 5 kHz −22,1 → 0,0; **5,33 kHz −49,8 → 0,0**; 6 kHz −17,2 → 0,0;
+  7 kHz −11,0 → −3,2; 14 kHz (si piega a 2 kHz) −1,9 → −54,2. Ora il passa-basso (sinc Hann
+  96 tap, cutoff 7,2 kHz) lavora sul segnale a 48 kHz **prima** dell'interpolazione, e
+  `audio.py`/`wasapi.py` puntano entrambi a `resample.resample` (l'implementazione duplicata
+  è stata unificata).
+  Vale solo sui percorsi che ripiegano sul formato nativo: qui il loopback ottiene 16 kHz
+  dall'SRC di Windows (test live: sr=16000) e dshow esce già a 16 kHz. Non ancora rilasciato.
 - 2026-12-03 22:40: **rimossa la finestra Statistiche** (richiesta: «puoi togliere la casella e
   il pannello statistiche allora»). `app/stats.py` e `devtest/stats_test.py` eliminati; via
   la casella **Statistiche** (`stats_var`), i metodi `STATS_INTERVAL_MS`/`_toggle_stats`/

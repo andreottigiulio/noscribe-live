@@ -42,6 +42,11 @@ Le chiavi API restano in `config.json` (o nella variabile `DEEPL_API_KEY`).
   portatile (~170 MB, si può anche scaricare dalla UI col pulsante **Video…**), `-Cuda`
   per le librerie CUDA. Con `-Plan` elenca soltanto i download previsti (usato dal
   launcher), senza scaricare nulla.
+- l'audio entra a **16 kHz mono**, la frequenza che Whisper legge davvero (le sue 80 bande mel
+  finiscono a 7.680 Hz): quando la periferica non accetta i 16 kHz e la cattura ripiega sul
+  formato nativo 44,1/48 kHz, la riduzione passa da un filtro passa-basso che lascia piatta la
+  banda 0–6 kHz (±1 dB) e respinge oltre 8 kHz di più di 35 dB, così niente si ripiega dentro la
+  voce;
 - Diagnostica senza file di script: il pannello **Prestazioni** (CPU/RAM/GPU, carico di ogni
   modulo, forma d'onda e contatori di sessione) e `logs/app.log`, che raccoglie quello che è
   successo.

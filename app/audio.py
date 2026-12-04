@@ -6,6 +6,8 @@ import warnings
 import numpy as np
 import sounddevice as sd
 
+import resample as resample_mod
+
 log = logging.getLogger("audio")
 
 SAMPLE_RATE = 16000
@@ -189,19 +191,7 @@ def default_output_index(devices):
     return devices[0]["index"]
 
 
-def _resample(samples, src_sr, dst_sr=SAMPLE_RATE):
-    if src_sr == dst_sr or len(samples) == 0:
-        return samples
-    n_out = max(1, int(round(len(samples) * dst_sr / float(src_sr))))
-    x_old = np.linspace(0.0, 1.0, num=len(samples), endpoint=False)
-    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
-    out = np.interp(x_new, x_old, samples).astype(np.float32)
-    if src_sr > dst_sr:
-        # cheap anti-alias before decimation
-        k = max(1, int(src_sr // dst_sr))
-        kernel = np.ones(k, dtype=np.float32) / k
-        out = np.convolve(out, kernel, mode="same").astype(np.float32)
-    return out
+_resample = resample_mod.resample
 
 
 class AudioSource:
