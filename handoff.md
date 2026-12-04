@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-04 00:10
+Ultimo aggiornamento: 2026-12-04 22:10
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.22 (RILASCIATA 2026-12-04 00:40)** — FIR passa-basso nel decimatore di fallback, finestra Statistiche tolta:
+**v1.0.22 (RILASCIATA 2026-12-04 22:09)** — FIR passa-basso nel decimatore di fallback, finestra Statistiche tolta:
 - `app/resample.py` è l'unico implemento di `_resample` per `app/audio.py` e `app/wasapi.py`;
   cutoff 0,45*dst, 96 tap, filtraggio prima dell'interpolazione («citofono» diagnosticato e
   misurato con `devtest/band_audit.py`). Numeri nella Cronologia 2026-12-04.
@@ -1212,7 +1212,9 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `69de313` (tag `v1.0.21`, release con asset `noscribe-live-20261203-2213.zip`, 731.610 byte: distribuzione alleggerita + `timeline.md`; commit della release `7066994`, handoff `01a086d`; prima `2fd682d` avviso buffer/silenzio, `6c58c56` forma d'onda, `cb67b9f` pannello Prestazioni, `daf29f8` Livella voce, `e78cc25` avviso lingua parlata; `d7bc612` release v1.0.20 Isola voce). Precedente: `903c57c` (release v1.0.18: esito dell'installazione DirectShow verificato, motivo ffmpeg corretto e riparazione della registrazione, `APP_VERSION` = 1.0.18; `2b90412` release v1.0.17: re-registrazione del filtro audio DirectShow a 64-bit dopo l'installazione, motivo ffmpeg nel hint e stop ai prompt ripetuti; `b8d7576` release v1.0.16: avviso DirectShow visibile e installazione guidata di screen-capture-recorder, `APP_VERSION` = 1.0.16; `6a30081` release v1.0.15: sorgente DirectShow ffmpeg e ring WASAPI da 1 s; `600572e` release v1.0.14: priorità alla cattura; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
+Ultimo commit pubblicato: `96a2639` (tag `v1.0.22`, release con asset
+`noscribe-live-20261204-2207.zip`, 732.066 byte; commit `2c89fa2` rimozione Statistiche,
+`11c943b` FIR nel decimatore). Precedente: `69de313` (tag `v1.0.21`, release con asset `noscribe-live-20261203-2213.zip`, 731.610 byte: distribuzione alleggerita + `timeline.md`; commit della release `7066994`, handoff `01a086d`; prima `2fd682d` avviso buffer/silenzio, `6c58c56` forma d'onda, `cb67b9f` pannello Prestazioni, `daf29f8` Livella voce, `e78cc25` avviso lingua parlata; `d7bc612` release v1.0.20 Isola voce). Precedente: `903c57c` (release v1.0.18: esito dell'installazione DirectShow verificato, motivo ffmpeg corretto e riparazione della registrazione, `APP_VERSION` = 1.0.18; `2b90412` release v1.0.17: re-registrazione del filtro audio DirectShow a 64-bit dopo l'installazione, motivo ffmpeg nel hint e stop ai prompt ripetuti; `b8d7576` release v1.0.16: avviso DirectShow visibile e installazione guidata di screen-capture-recorder, `APP_VERSION` = 1.0.16; `6a30081` release v1.0.15: sorgente DirectShow ffmpeg e ring WASAPI da 1 s; `600572e` release v1.0.14: priorità alla cattura; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
 modello mancante sono nella v1.0.7. L'avviso nuova versione e l'aggiornamento in-app sono
 nella v1.0.8. `File…`, OGG di sessione, blocchi a pausa e overlay senza bordo sono nella
@@ -1238,7 +1240,12 @@ l'installazione una sola volta, senza più riproporre il download a ogni Ricaric
 La v1.0.18 corregge il motivo mostrato (ignora l'input fittizio `dummy`), fa verificare
 all'app l'esito reale dell'installazione (DLL mancanti / regsvr32 fallito) e propone da
 Ricarica la sola registrazione quando le DLL ci sono ma il filtro non viene elencato.
-`APP_VERSION` in `app/update.py` è `1.0.21` (era `1.0.18` quando questo paragrafo è stato scritto).
+`APP_VERSION` in `app/update.py` è `1.0.22`.
+Release **v1.0.22**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.22
+con asset `noscribe-live-20261204-2207.zip` (732.066 byte, 47 file) — FIR passa-basso nel
+decimatore di fallback e finestra Statistiche tolta. Verificata dopo la pubblicazione
+scaricando l'asset di `releases/latest`: `app/resample.py` presente, `app/stats.py` assente,
+`text="Statistiche"` scomparso dalla UI, `APP_VERSION = "1.0.22"`.
 Release **v1.0.21**: https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.21
 con asset `noscribe-live-20261203-2213.zip` (731.610 byte) — pannello Prestazioni + forma
 d'onda, Livella voce, avviso lingua parlata, avviso buffer distinto dal silenzio, zip senza
@@ -1282,9 +1289,18 @@ Release **v1.0.1**: https://github.com/andreottigiulio/noscribe-live/releases/ta
 con asset `noscribe-live-20261201-1904.zip` (641 KB, senza overlay/statistiche/tray).
 Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
 
+- 2026-12-04 22:09: pubblicata release **v1.0.22** (`noscribe-live-20261204-2207.zip`,
+  732.066 byte, 47 file, tag annotata su `96a2639`) con il FIR passa-basso nel decimatore e
+  la finestra Statistiche tolta. `build.ps1` → scansione privacy dello zip (nessun
+  `config.json`, `logs/`, `models/`, `runtime/`, `devtest/`, `handoff.md`, `.ogg`/`.wav`/
+  `.onnx`/`.pyc`; le uniche corrispondenze "labor"/"andreotti" sono "elaborazione",
+  "collaborato" e il nome del repository pubblico) → release + asset via REST su
+  `uploads.github.com` (gh CLI assente) → verifica scaricando l'asset di
+  `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
+  su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
 
-- 2026-12-04 00:10: **decimatore con FIR passa-basso** (`app/resample.py`, richiesta: «il
+- 2026-12-04 22:02: **decimatore con FIR passa-basso** (`app/resample.py`, richiesta: «il
   segnale voce filtrato che va al motore è troppo povero di frequenze»). Misurato con
   `devtest/band_audit.py`: il filtro voce NON è il problema (0/80 bande mel perdono >3 dB,
   peggiore −1,55 dB, A/B tiny identico a una parola) e sopra 8 kHz Whisper non ha orecchie
