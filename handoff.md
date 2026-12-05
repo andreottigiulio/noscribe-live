@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-05 01:15
+Ultimo aggiornamento: 2026-12-05 09:10
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -962,6 +962,14 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-05 09:07 (riesame post-rilascio, stesso HEAD di `b4b5986`)**: `integration.py` verde
+  (`integration OK`, 4 sessioni, `errori dialog: []`) e `profile_live_test.py` verde con **output
+  identico** a quello delle 01:12 (parlato `max 128000` + 0 prove motore, musica `max 96000` +
+  trial `(6.0, False)`); `config.json` confrontato byte per byte prima/dopo il run → **invariato**
+  (il test lo ripristina davvero). Verificato anche che fra il tag `v1.0.23` (`65c799f`) e HEAD
+  `app/` **non è cambiato nulla** (`git diff --name-only 65c799f..HEAD -- app` vuoto): i 4 commit
+  successivi toccano solo `devtest/` e `handoff.md`, quindi **nessuna nuova release necessaria**.
+
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
   - **2026-12-05 01:20**: rieseguito, verde. La prima volta (00:55) il claim era **falso**:
     `devtest/band_audit.py` aveva un `if f == 5333.0:` senza corpo (stub di misura lasciato a
@@ -1300,8 +1308,11 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `77a56df` (`devtest/profile_live_test.py`, test del filo: il profilo
-muta davvero il `Segmenter` della sessione). Ultimo commit **con tag**: `65c799f` (tag `v1.0.23`, release con asset
+Ultimo commit pubblicato: `b4b5986` (head di `main`, **senza tag**: dal tag `v1.0.23` in poi sono
+cambiati solo `devtest/` e `handoff.md`, `app/` è identico → nessuna release da fare).
+Test del filo nuovo: `77a56df` (`devtest/profile_live_test.py`: il profilo muta davvero il
+`Segmenter` della sessione), `269eaf7`/`b4b5986` handoff, `4565782` fix `band_audit.py`.
+Ultimo commit **con tag**: `65c799f` (tag `v1.0.23`, release con asset
 `noscribe-live-20261205-0104.zip`, 739.795 byte, sha256 `a5f9de1d11881d59…` verificato
 ridownloadando da `releases/latest`; commit `4dcc535` modulo + UI del profilo,
 `db454f5` trial che conferma il tetto e cap `None` sul parlato,
@@ -1410,6 +1421,15 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-05 09:07: **riesame post-rilascio, nessuna nuova release**. `app/` è identico al tag
+  `v1.0.23` (`git diff --name-only 65c799f..HEAD -- app` vuoto: i 4 commit dopo il tag sono
+  `devtest/` + `handoff.md`), quindi rilasciare di nuovo significherebbe far installare a due PC lo
+  stesso programma con un numero diverso e perdere la traccia di **quale** build valida il profilo.
+  Fatto: `integration.py` e `profile_live_test.py` rieseguiti verdi con output identico alla notte,
+  `config.json` confrontato byte per byte prima/dopo (invariato), e corretto in `4565782` l'`if`
+  senza corpo che rende `devtest/band_audit.py` non compilabile (il claim «py_compile OK» delle
+  00:55 era **falso**, ora la riga Test dice come stanno le cose).
 
 - 2026-12-04 22:02: **decimatore con FIR passa-basso** (`app/resample.py`, richiesta: «il
   segnale voce filtrato che va al motore è troppo povero di frequenze»). Misurato con
