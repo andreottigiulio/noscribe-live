@@ -1053,6 +1053,15 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
     l'**esportazione** (ogni `cue["text"]` presente nell'SRT + `-->` + la parola stabile
     `country`).
 
+- `devtest/profile_live_test.py` **nuovo e verde** (2026-12-05 01:20): guida `App._worker` con
+  `FakeSource` (6x) e verifica il filo vero, non le soglie. **parlato** (jfk, 30 s, utente a
+  8 s): `max_segment` resta **128000** (8 s), `pause_limit` 9600 (0,6 s), riga
+  «Audio: Profilo auto: parlato, tetto tuo · blocco 8s · pausa 0.6s» e **zero** prove col motore;
+  **musica** (toni continui, 40 s): `max_segment` **96000** (6 s), riga
+  «Profilo auto: musica · blocco 6s · pausa 0.6s» e il **trial eseguito** restituisce
+  `(6.0, cambiato=False)` → la conferma funziona dentro la sessione. Il test spia
+  `main.preanalysis_mod.trial` (perché il worker lo chiama dopo 24 s di buffer) e
+  **ripristina `config.json`** a fine run.
 - **v1.0.23 (profilo auto)** → `devtest/preanalysis_test.py` **nuovo e verde** (2026-12-05):
   soglie del verdetto su `silenzio`/`parlato`/`musica` sintetici + `devtest/samples/jfk.wav`,
   costo `features()` su 12 s = **0,026-0,050 s**, `cut_blocks` non perde campioni
