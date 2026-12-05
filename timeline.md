@@ -216,6 +216,33 @@ serve e il modello Whisper adatto alla macchina.
 - Documentato il comportamento di Whisper: la voce del menu **Lingua** è la lingua di
   *decodifica*, quindi con lingua fissa il modello può tradurre da sé (scelta: invariato).
 
+## v1.0.23 — 2026-12-05
+
+Pubblicata su GitHub:
+[release v1.0.23](https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.23) (lo zip
+di questa release è quello che stai leggendo).
+
+- **Profilo auto** (`app/preanalysis.py`, casella nuova **spenta di default**): nei primi
+  12 s di una sessione live misura il flusso dell'audio **senza toccare il motore** (quota di
+  voce, sequenze continue da ≥4 s, banda 60-150 Hz, pause vere) e sistema **Blocchi**, **Pausa**
+  e lingua a sessione già avviata. Costa **0,03 s** di CPU e non tocca `config.json`: i valori
+  scelti da te restano quelli della sessione successiva.
+- **Perché**: misurato su un brano reale (184 s, modello `small`, stesso PC, stesso percorso
+  *File…* come riferimento) il divario live/file è il **tetto dei blocchi**, non le frequenze.
+  A **4 s** chiudevano sul tempo 42 blocchi su 48, 39 con la voce ancora in corso: 20 blocchi
+  vuoti e **66,5%** di sovrapposizione col testo del file. A **6 s** con pausa **0,6** e lingua
+  rilevata: **84,0%**, 33 blocchi, 13 vuoti e **53,6 s** di CPU invece di 79,2. Sul parlato il
+  tetto non si usa (chiude la pausa), quindi il profilo **non lo cambia**.
+- **Prova col motore** (~20-30 s di CPU una sola volta, attorno ai 24 s): confronta i tetti
+  4/6/8 **conferma** il tetto del profilo e lo muove solo se un candidato lo batte per un blocco
+  vuoto in meno o per 1,5× le parole. Serve perché la scelta secca sbagliava: sui 24 s iniziali
+  l'8 s sembrava migliore (23 parole contro 20) ma sulla sessione intera valeva 70,6% contro
+  l'84,0% del 6 s. Con **Lingua = Auto** fissa anche la lingua rilevata (+4,8 punti su Essence).
+- **Avviso su brano + Isolatore voce**: se il profilo riconosce musica e **Isola voce** è
+  accesa, lo dice — su un brano l'isolamento peggiora la trascrizione (56,6% contro 61,7%).
+- **Corretti i consigli obsoleti del README**: «porta Blocchi a 10-15 s sulla musica» era
+  peggio del 4 s (a 12 s: 47,6%); ora il riferimento misurato è **6 s**.
+
 ## v1.0.22 — 2026-12-04
 
 Pubblicata su GitHub: [release v1.0.22](https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.22) (lo zip di questa release è quello che stai leggendo).

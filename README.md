@@ -73,6 +73,35 @@ build.cmd
 `build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
 (`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
 
+## Novità v1.0.23
+
+- **Profilo auto** (casella nuova nella riga *Blocchi / Pausa*, **spenta di default**): nei
+  primi 12 s di una sessione live misura il flusso dell'audio **senza usare il motore**
+  (quota di voce, lunghezza delle sequenze, bassi, pause vere) e sistema **Blocchi**, **Pausa**
+  e lingua di conseguenza, a sessione già avviata. Le tue scelte restano: il `config.json` non
+  viene toccato e la riga di stato dice cosa è stato applicato.
+- **Perché serve**: la misura del 2026-12-04 su un brano reale (`Errol Holden & Roc Marciano -
+  Essence.mp4`, 184 s, modello `small`, stesso PC, stesso modello del percorso *File…*) mostra
+  che il divario live/file è il **tetto dei blocchi**, non le frequenze. Con **Blocchi = 4**
+  chiudevano sul tempo **42 blocchi su 48**, 39 con la voce ancora in corso — la frase veniva
+  tagliata a metà e il motore la restituiva vuota (20 blocchi vuoti su 48, **66,5%** di
+  sovrapposizione col testo del file). Con **6 s** e **Pausa 0,6** si sale all'**84,0%** e la
+  CPU della sessione scende da **79,2 s a 53,6 s**, perché i blocchi da trascrivere sono 33
+  invece di 48. Sul parlato con pause il tetto non si usa (chiude la pausa), quindi il profilo
+  **non tocca Blocchi** e alza solo la pausa quando le pause reali sono brevi.
+- **Prova col motore**: quando il profilo dice *flusso continuo* o *musica*, attorno ai 24 s
+  parte una verifica sui tetti 4/6/8 e, se la lingua è *Auto*, viene fissata quella rilevata
+  (+4,8 punti di sovrapposizione sul brano, lingua `en` rilevata al 78%). La prova **conferma**
+  il tetto del profilo e lo muove solo se un candidato lo batte per un blocco vuoto in meno o
+  per 1,5× le parole: sui 24 s iniziali il 8 s sembrava migliore (23 parole contro 20) ma sulla
+  sessione intera perdeva 9 punti, quindi la scelta secca su una finestra corta era rumore.
+  Costa ~20-30 s di CPU una volta sola, nei primi 24 s.
+- **Avviso su musica + Isolatore voce**: se il profilo riconosce un brano e **Isola voce** è
+  accesa, lo dice — su un brano l'isolamento peggiora la trascrizione (56,6% contro 61,7%, con
+  25 blocchi vuoti su 48 nella prova del 2026-12-04).
+- Il pacchetto di release non cambia contenuto: `app`, `launcher`, `vendor`, `setup.ps1`,
+  `start.cmd`, `README.md`, `timeline.md` + `noScribeLive.exe`.
+
 ## Novità v1.0.22
 
 - **Banda più fedele al motore**: quando la periferica non accetta i 16 kHz e la cattura ripiega
@@ -146,7 +175,8 @@ Le novità di ogni versione, dalla 1.0.0 a oggi, sono in **[timeline.md](timelin
 6. **Avvia**. La trascrizione appare a **blocchi variabili**: il motore chiude il blocco
    quando rileva una pausa nel parlato (**Pausa**, 0,2–2,0 s, default 0,4) e altrimenti al
    raggiungimento del limite massimo (**Blocchi**, 2–15 s, default 4). Una pausa più lunga
-   raggruppa frasi più complete ma ritarda l'uscita; valori bassi sono più reattivi.
+   raggruppa frasi più complete ma ritarda l'uscita; valori bassi sono più reattivi. Se cambi
+   spesso tipo di audio (parlato, canzoni, lecture) lascia decidere a **Profilo auto** (vedi sotto).
    Il VAD interno di Whisper scarta silenzio e tratti di sola musica; per rimuovere la musica
    **sovrapposta** alla voce usa **Isola voce** (vedi sotto), e se l'audio arriva molto basso
    attiva **Livella voce** (vedi sotto).
@@ -179,6 +209,37 @@ Le novità di ogni versione, dalla 1.0.0 a oggi, sono in **[timeline.md](timelin
 7. **Prestazioni** (opzionale, spenta di default): barra in alto che apre un pannello con
    CPU/RAM/GPU/VRAM e il carico di ogni singolo modulo della filiera (isolamento, livellamento,
    motore, traduttore…). Vedi **Pannello prestazioni**.
+
+### Profilo auto (opzionale)
+
+La casella **Profilo auto** (riga *Blocchi / Pausa*, **spenta di default**) lascia fare a
+`Blocchi` e `Pausa` i primi secondi di ascolto. Non c'è un avvio da aspettare: il profilo lavora
+**durante** la sessione e, quando ha finito, scrive una riga tipo
+*«Profilo auto: musica · blocco 6s · pausa 0.6s»* (o *«… · tetto tuo»* sul parlato).
+
+Cosa decide, misurato il 2026-12-04 con `devtest/live_vs_file.py … --auto`:
+
+| materiale | profilo | cosa applica | sovrapposizione col file |
+|---|---|---|---|
+| brano cantato (Essence, 184 s) | musica | blocco **6 s**, pausa **0,6 s**, lingua **en**, tetto confermato dalla prova | **84,0%** contro **66,5%** di default |
+| parlato con pause (jfk) | parlato | solo la pausa se le pause sono brevi; **Blocchi resta il tuo** | invariato |
+| primi 12 s quasi silenti | silenzio | niente: resta tutto come l'hai messo tu | — |
+
+- **Non tocca il config**: le caselle *Blocchi* e *Pausa* mostrano ancora i tuoi valori, che
+  valgono dalla sessione successiva. È pensato per il materiale che cambia da una sessione
+  all'altra (un brano, una conference call, una lecture).
+- **Quanto costa**: misurare il flusso su 12 s costa **0,03 s** di CPU. La prova col motore
+  (solo su *continuo*/*musica*) costa una trascrizione per tetto sui 24 s, cioè **~20-30 s** di
+  CPU una volta sola; se il PC è lento, in quei secondi la coda si allunga e compare l'avviso di
+  ritardo come per gli altri carichi.
+- **Perché il tetto conta così tanto**: sotto i 4 s il `Segmenter` chiude a metà frase e
+  faster-whisper risponde spesso con testo vuoto o ripetuto; sopra gli 8-12 s il blocco lungo
+  perde il contesto e il 12 s è persino peggio del 4 (47,6% nella prova). **6 s** è il punto
+  misurato migliore sul brano cantato; la prova col motore serve da rete quando il profilo
+  sbagliasse.
+- **Su un brano l'Isolatore voce non aiuta**: l'audio è già tutto "voce + musica" insieme, e
+  separare toglie proprio ciò che il motore usa per capire le parole (56,6% contro 61,7%). Se
+  il profilo vede musica e la casella **Isola voce** è attiva, te lo dice.
 
 ### Isola voce (opzionale)
 
@@ -489,8 +550,11 @@ lo sviluppo e non sono più distribuiti.
   iniziale), e scegli la **lingua parlata** invece di `Auto`: il contesto più lungo e la
   lingua fissa recuperano molto. Senza isolamento, il VAD interno di Whisper scarta il
   silenzio e i tratti di sola musica ma non può separare la voce sopra lo strumentale, e nei
-  passaggi puramente musicali possono comparire parole inventate: alza **Pausa** (es. 1,0 s)
-  e porta **Blocchi** a 10–15 s per dare al modello frasi più complete.
+  passaggi puramente musicali possono comparire parole inventate: alza **Pausa** (es. 0,6–1,0 s)
+  e porta **Blocchi** a **6 s** (misurato: 84,0% di sovrapposizione col testo del file contro il
+  66,5% a 4 s; a 12 s si scende al 47,6%, quindi no, i blocchi molto lunghi non aiutano). La
+  casella **Profilo auto** fa questa scelta al posto tuo, riconoscendo il materiale dai primi
+  secondi di sessione.
 - *Il testo arriva nella lingua sbagliata / sembra già tradotto*: con **Lingua** fissa il
   modello produce testo in **quella** lingua, quindi con parlato diverso traduce da sé anche
   con **Traduzione = Nessuna**. Metti `Auto` per il testo originale, o imposta la lingua che

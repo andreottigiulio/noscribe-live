@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-04 22:10
+Ultimo aggiornamento: 2026-12-05 01:05
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -164,6 +164,34 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   modello **traduce da sé** anche con Traduzione=`Nessuna`. Decisione dell'utente: comportamento
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
+
+**v1.0.23 (RILASCIATA 2026-12-05 01:02)** — **Profilo auto**: i tagli li decide l'audio dei primi secondi, non la finestra di avvio:
+- `app/preanalysis.py` (nuovo): `features()` misura il flusso su 12 s **senza motore**
+  (voce %, sequenze continue da ≥4 s = `over4`, banda bassi 60-150 Hz, quota di silenzi ≥0,4 s,
+  rms/picco) in **0,03 s**; `verdict()` ne ricava `parlato` / `continuo` / `musica` / `silenzio`;
+  `cut_blocks()` ripetere il taglio del `Segmenter` per provarlo sul motore; `Probe` accumula
+  12 s per il verdetto e 24 s per la prova; `trial()` confronta i tetti 4/6/8.
+- **Tetto dell'utente sul parlato**: `verdict` restituisce `segment_seconds = None` quando il
+  materiale non è continuo (lì chiude la `Pausa`, il tetto non viene mai usato). Alzata a 6 s
+  sarebbe solo latenza, e forzarla a 4 avrebbe rotto una sessione impostata a 10 s.
+- **La prova col motore conferma, non decide**: su Essence la finestra di 24 s dava 23 parole
+  a 8 s contro 20 a 6 s, ma sulla sessione intera 8 s = **70,6%** e 6 s = **84,0%**. `trial()`
+  quindi tiene il tetto del profilo a meno che un candidato non lo batta per **un blocco vuoto
+  in meno** o per **1,5× le parole** (`prefer`/`margin`), e scarta il confronto se un tetto
+  produce meno di 3 blocchi.
+- Lingua: con `Lingua = Auto` il profilo fissa quella rilevata sul buffer da 24 s
+  (`Engine.detect_language`, confidenza ≥ `LANG_CHECK_CONFIDENCE`), +4,8 punti di
+  sovrapposizione su Essence (`en` 78%).
+- `App._apply_profile` / `_start_trial` / `_set_cuts` (`app/main.py`): applicati al
+  **`Segmenter` vivo** (`max_segment`, `pause_limit`), **senza toccare `config.json`**; riga
+  `audio_info` in UI e, su brano con **Isola voce** attiva, avviso che l'isolamento peggiora.
+- Casella **Profilo auto** (`auto_profile`, `app/config.py` default **False**) nella riga
+  *Blocchi / Pausa*; `devtest/live_vs_file.py … --auto` ricalca il filo di lavoro e stampa il
+  confronto con lo stesso processo; `devtest/preanalysis_test.py` verifica soglie, costi e la
+  regola del margine con due motori finti (`FlatEng`/`CutEng`), quindi senza modello.
+- `APP_VERSION` = **1.0.23**; README con *Novità v1.0.23* e la sezione *Profilo auto
+  (opzionale)*; corretti i vecchi suggerimenti di portare **Blocchi a 10-15 s** sulla musica
+  (misurato: a 12 s si scende al 47,6%).
 
 **v1.0.22 (RILASCIATA 2026-12-04 22:09)** — FIR passa-basso nel decimatore di fallback, finestra Statistiche tolta:
 - `app/resample.py` è l'unico implemento di `_resample` per `app/audio.py` e `app/wasapi.py`;
@@ -512,6 +540,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/audio.py` | input WASAPI via sounddevice (fallback WASAPI/MME se il driver WDM-KS non apre), audio di sistema (loopback: primario `app/wasapi.py` nativo, fallback `soundcard` con COM inizializzato sul thread chiamante e ring da 1 s), audio di sistema DirectShow (`dshow=True`, delega a `app/dshow.py`), auto-selezione virtual cable, resample 16 kHz; overload dell'ingresso, interruzioni del loopback e della cattura DirectShow riportati all'app (`on_error`) |
 | `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con `app/resample.py` (FIR prima del decimatore), flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
 | `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" **e** formato piatto `"nome" (audio)` dei ffmpeg recenti; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
+| `app/preanalysis.py` | profilo automatico dai primi secondi, **senza motore**: `features()` (voce %, `over4` = quota di voce in sequenze ≥4 s, banda 60-150 Hz, pause ≥0,4 s, rms/picco; 0,03 s su 12 s), `verdict()` (parlato/continuo/musica/silenzio → tetto 6 s o **nessuno** sul parlato, pausa 0,4/0,6), `Probe` (12 s di verdetto, 24 s di buffer per la prova), `trial()` che **conferma** il tetto: 4/6/8 a confronto, cambio solo con un blocco vuoto in meno o 1,5x le parole, e niente confronto se un tetto dà <3 blocchi |
 | `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/voice_isolator.py` | separazione voce **MDX-Net** streaming (`UVR-MDX-NET-Voc_FT` via onnxruntime, sessione condivisa): STFT/ISTFT numpy, finestre 261120/passaggio 253440 a 44,1 kHz, cucitura mediata, up/down-sample 16k↔44,1k con FIR antialias, `ensure_model` con SHA256, `rtf()` |
 | `app/volume_level.py` | `VolumeLeveler`: compressore/limiter streaming a frame da 20 ms (target −20 dBFS, gain 0,25–12x, attacco 0,5 / rilascio 0,08, tetto 0,95) senza look-ahead né perdita di campioni; `describe()` e contatori gain/limiter per il log |
@@ -1024,8 +1053,39 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
     l'**esportazione** (ogni `cue["text"]` presente nell'SRT + `-->` + la parola stabile
     `country`).
 
+- **v1.0.23 (profilo auto)** → `devtest/preanalysis_test.py` **nuovo e verde** (2026-12-05):
+  soglie del verdetto su `silenzio`/`parlato`/`musica` sintetici + `devtest/samples/jfk.wav`,
+  costo `features()` su 12 s = **0,026-0,050 s**, `cut_blocks` non perde campioni
+  (320.000/320.000 su 20 s) e rispetta il tetto, `Probe` dà il verdetto a 6 s di finestra e
+  l'audio della prova solo a buffer pieno (12 s), e la regola del margine è verificata con due
+  **motori finti** (`FlatEng`: prove equivalenti → tiene il tetto del profilo, `changed=False`;
+  `CutEng`: blocchi corti vuoti → passa a 6 s, `changed=True`), quindi senza modello e senza
+  fortuna. Con il motore reale `small`/CPU: trial musica 6 s (confermato), trial parlato
+  4 s (nessun cambio).
+- `devtest/live_vs_file.py …Essence.mp4 small 0 184 --auto` (2026-12-05, stesso processo,
+  riferimento *File…* = 313 parole): **default** (Blocchi 4, lingua auto) **66,5%**, 48 blocchi,
+  20 vuoti, 79 s di CPU nella misura pulita; **auto** (profilo *musica* → 6 s, pausa 0,6,
+  lingua `en` 78%, prova motore che conferma 6) **84,0%**, 33 blocchi, 13 vuoti,
+  **53,6 s** di CPU. La prova con la scelta secca (prima della regola del margine) portava a
+  8 s e a **70,6%**: per questo il trial conferma e non decide.
+- `devtest/segmenter_test.py` e `devtest/smoke_ui.py` rilanciati dopo il filo del profilo
+  (verdi); la sezione smoke verifica la casella **Profilo auto** nel config (default
+  **False**), la riga *meta* di spiegazione e il riassetto del config a fine test.
+
 ## Problemi noti / limitazioni
 
+- **Profilo auto (v1.0.23): soglie tarate su due materiali.** Le costanti di `app/preanalysis.py`
+  (`OVER4_CONTINUOUS=20`, `BASS_MUSIC=3`, `VOICED_SILENT=5`, `GAP_KEEP=25`, tetti 4/6/8) vengono
+  da `devtest/samples/jfk.wav` (parlato) e da `Essence.mp4` (cantato), più i toni sintetici dei
+  test. Un intervista con musica sotto, o un parlato molto continuo (lecture senza pause),
+  ricadono in *continuo* e prendono 6 s: è la scelta comunque migliore misurata, ma non è una
+  classificazione affidabile del tipo di contenuto. La prova col motore **conferma** il tetto e
+  lo muove solo con margine, quindi non è un secondo parere indipendente: sui 24 s le differenze
+  tra 6 e 8 s sono nell'ordine di poche parole.
+- **La prova col motore gira in un thread accanto al worker**: stesso modello, due chiamate
+  concorrenti per ~20-30 s di CPU dall'inizio della sessione. Su CPU va a competere con la
+  trascrizione live (coda più lunga nei primi 30 s); su GPU l'affollamento di thread è più
+  pesante e non è mai stato misurato qui.
 - **Mancano parti di parlato dopo 30–60 s (segnalazione post-v1.0.14)**: parole e parti di
   parole assenti, salti istantanei senza silenzio, OGG fedele all'audio ricevuto. Causa
   identificata: ring WASAPI di `soundcard` da 100 ms in overflow quando il thread Python si
@@ -1129,6 +1189,18 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **v1.0.23 (RILASCIATA 2026-12-05 01:02, da validare sul PC principale)**: il profilo è stato
+  misurato **solo nel percorso file** (`devtest/live_vs_file.py --auto`), non con cattura reale.
+  Da verificare: (a) con **Profilo auto** attivo e musica in play devono comparire le righe
+  «Profilo auto: musica · blocco 6s · pausa 0.6s» e (se Lingua=Auto) «Profilo auto: lingua en
+  (78%)»; (b) `logs/app.log` deve riportare `profilo: finestra 12.0s, {...}` e `trial tetti:`
+  con i punteggi, e **il trial non deve cambiare** il 6 s su un brano (lo cambia solo con un
+  blocco vuoto in meno o 1,5x le parole); (c) con **parlato** il messaggio deve dire
+  «tetto tuo» e i valori scelti da lui non devono muoversi; (d) nei primi ~30 s con la prova
+  col motore il ritardo può salire di 20-30 s di CPU: se la coda diventa pesante su un PC lento,
+  spegnere la casella è la soluzione (il profilo acustico da solo costa 0,03 s e porta già il
+  grosso del guadagno); (e) con **Isola voce** su un brano deve comparire l'avviso che
+  l'isolamento peggiora la trascrizione.
 - **v1.0.21 (RILASCIATA 2026-12-03 20:12, da validare su altri PC)**: avviso di lingua
   parlata ≠ lingua scelta +
   **Livella voce** + **pannello Prestazioni** (con forma d'onda) + fix colonna `audio file`
