@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.23 (RILASCIATA 2026-12-05 01:02)** — **Profilo auto**: i tagli li decide l'audio dei primi secondi, non la finestra di avvio:
+**v1.0.23 (RILASCIATA 2026-12-05 01:05)** — **Profilo auto**: i tagli li decide l'audio dei primi secondi, non la finestra di avvio:
 - `app/preanalysis.py` (nuovo): `features()` misura il flusso su 12 s **senza motore**
   (voce %, sequenze continue da ≥4 s = `over4`, banda bassi 60-150 Hz, quota di silenzi ≥0,4 s,
   rms/picco) in **0,03 s**; `verdict()` ne ricava `parlato` / `continuo` / `musica` / `silenzio`;
@@ -1189,7 +1189,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- **v1.0.23 (RILASCIATA 2026-12-05 01:02, da validare sul PC principale)**: il profilo è stato
+- **v1.0.23 (RILASCIATA 2026-12-05 01:05, da validare sul PC principale)**: il profilo è stato
   misurato **solo nel percorso file** (`devtest/live_vs_file.py --auto`), non con cattura reale.
   Da verificare: (a) con **Profilo auto** attivo e musica in play devono comparire le righe
   «Profilo auto: musica · blocco 6s · pausa 0.6s» e (se Lingua=Auto) «Profilo auto: lingua en
@@ -1284,7 +1284,11 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `96a2639` (tag `v1.0.22`, release con asset
+Ultimo commit pubblicato: `65c799f` (tag `v1.0.23`, release con asset
+`noscribe-live-20261205-0104.zip`, 739.795 byte, sha256 `a5f9de1d11881d59…` verificato
+ridownloadando da `releases/latest`; commit `4dcc535` modulo + UI del profilo,
+`db454f5` trial che conferma il tetto e cap `None` sul parlato,
+`c24dee7`/`4130ca8`/`c780d88` arnesi devtest). Precedente: `96a2639` (tag `v1.0.22`, release con asset
 `noscribe-live-20261204-2207.zip`, 732.066 byte; commit `2c89fa2` rimozione Statistiche,
 `11c943b` FIR nel decimatore). Precedente: `69de313` (tag `v1.0.21`, release con asset `noscribe-live-20261203-2213.zip`, 731.610 byte: distribuzione alleggerita + `timeline.md`; commit della release `7066994`, handoff `01a086d`; prima `2fd682d` avviso buffer/silenzio, `6c58c56` forma d'onda, `cb67b9f` pannello Prestazioni, `daf29f8` Livella voce, `e78cc25` avviso lingua parlata; `d7bc612` release v1.0.20 Isola voce). Precedente: `903c57c` (release v1.0.18: esito dell'installazione DirectShow verificato, motivo ffmpeg corretto e riparazione della registrazione, `APP_VERSION` = 1.0.18; `2b90412` release v1.0.17: re-registrazione del filtro audio DirectShow a 64-bit dopo l'installazione, motivo ffmpeg nel hint e stop ai prompt ripetuti; `b8d7576` release v1.0.16: avviso DirectShow visibile e installazione guidata di screen-capture-recorder, `APP_VERSION` = 1.0.16; `6a30081` release v1.0.15: sorgente DirectShow ffmpeg e ring WASAPI da 1 s; `600572e` release v1.0.14: priorità alla cattura; `e5934d4` release v1.0.13: rilevamento blocchi ripetuti; `abea550` release v1.0.12: diagnostica campioni per stadio; `056e180` release v1.0.11: fix issue #4, slider opacità, log sessione opzionali, updater senza console; fix updater issue #3 in `c200a80`; trascrizione file, audio di sessione, blocchi a pausa e overlay senza bordo in `d59346f`; avviso nuova versione in `7b37a03`; primo avvio GUI e gestore modelli in `5ee24a7`; download modelli Whisper mancanti in `44cb577`; Pulisci + fix NLLB in `ec5df02`; fix audio in `1114876`; download wget/curl in `5c2c951`, tray in `9a667b8`, statistiche in `41d8f16`, overlay in `1f2a007`).
 Blocchi/Filtro voce/Soglia, launcher GUI di primo avvio, pannello Modelli… e consenso sul
@@ -1361,6 +1365,24 @@ Release **v1.0.1**: https://github.com/andreottigiulio/noscribe-live/releases/ta
 con asset `noscribe-live-20261201-1904.zip` (641 KB, senza overlay/statistiche/tray).
 Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.0
 
+- 2026-12-05 01:05: pubblicata release **v1.0.23** (`noscribe-live-20261205-0104.zip`,
+  739.795 byte, 48 entry, tag annotata `v1.0.23` su `65c799f`) con il **Profilo auto**
+  (`app/preanalysis.py` + casella `auto_profile`, default spenta). Misure citate nel
+  changelog, tutte con `small`/CPU sullo stesso brano di 184 s: default 4 s **66,5%**
+  (48 blocchi, 20 vuoti, 79,2 s CPU) → auto **84,0%** (33 blocchi, 13 vuoti, 53,6 s CPU);
+  la prova col motore con scelta secca dava 8 s e **70,6%**, da qui la regola del margine.
+  `build.ps1` → scansione privacy dello zip (48 entry: `app`, `launcher`, `vendor`,
+  `setup.ps1`, `start.cmd`, `README.md`, `timeline.md`, `requirements*.txt`, exe; nessun
+  `config.json`, `logs/`, `runtime/`, `models/`, `devtest/`, `handoff.md`, `.pdb`, `.pyc`; le
+  uniche corrispondenze "labor" sono "collaborato"/"elaborazione" e "andreottigiulio" è il
+  repository pubblico) → release + asset via REST su `uploads.github.com` (gh CLI assente) →
+  **verifica**: riottenuto da `releases/latest`, 739.795 byte e sha256 identico al locale
+  (`a5f9de1d11881d59…`), dentro `app/preanalysis.py`, README con *Novità v1.0.23* e
+  `APP_VERSION = "1.0.23"`. Verdi anche `segmenter_test`, `preanalysis_test`, `media_test`,
+  `resample_test`, `volume_level_test`, `voice_isolator_test`, `export_test`, `integration`,
+  `stdio_test`, `wave_test`, `engine_flags_test`, `smoke_ui`. **Da validare sul PC
+  principale**: il profilo non è mai stato provato con cattura reale (loopback/microfono),
+  solo con `devtest/live_vs_file.py --auto`.
 - 2026-12-04 22:09: pubblicata release **v1.0.22** (`noscribe-live-20261204-2207.zip`,
   732.066 byte, 47 file, tag annotata su `96a2639`) con il FIR passa-basso nel decimatore e
   la finestra Statistiche tolta. `build.ps1` → scansione privacy dello zip (nessun
