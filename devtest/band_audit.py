@@ -109,8 +109,7 @@ def aliasing():
         note = "in banda" if f <= 8000 else "si piega su %d Hz" % fold
         print("  %6.0f Hz  %8s  %+6.1f dB  %s"
               % (f, "%d Hz" % fold, db, note))
-        if f == 5333.0:
-        
+
 
 def ab(x_raw, x_iso, model):
     print("== A/B trascrizione (modello %s) ==" % model)
