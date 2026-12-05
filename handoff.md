@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-05 01:05
+Ultimo aggiornamento: 2026-12-05 01:15
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -1053,7 +1053,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
     l'**esportazione** (ogni `cue["text"]` presente nell'SRT + `-->` + la parola stabile
     `country`).
 
-- `devtest/profile_live_test.py` **nuovo e verde** (2026-12-05 01:20): guida `App._worker` con
+- `devtest/profile_live_test.py` **nuovo e verde** (2026-12-05 01:12): guida `App._worker` con
   `FakeSource` (6x) e verifica il filo vero, non le soglie. **parlato** (jfk, 30 s, utente a
   8 s): `max_segment` resta **128000** (8 s), `pause_limit` 9600 (0,6 s), riga
   «Audio: Profilo auto: parlato, tetto tuo · blocco 8s · pausa 0.6s» e **zero** prove col motore;
@@ -1199,7 +1199,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 ## Prossimi passi suggeriti
 
 - **v1.0.23 (RILASCIATA 2026-12-05 01:05, da validare sul PC principale)**: il profilo è stato
-  misurato **solo nel percorso file** (`devtest/live_vs_file.py --auto`), non con cattura reale.
+  misurato **solo nel percorso file** (`devtest/live_vs_file.py --auto`), non con cattura reale;
+  il **filo** invece è verificato (`devtest/profile_live_test.py`: valori nel `Segmenter` vivo,
+  righe in finestra, nessun trial sul parlato) → quello che resta da vedere dal vivo è solo se le
+  **soglie** indovinano il materiale con l'audio vero.
   Da verificare: (a) con **Profilo auto** attivo e musica in play devono comparire le righe
   «Profilo auto: musica · blocco 6s · pausa 0.6s» e (se Lingua=Auto) «Profilo auto: lingua en
   (78%)»; (b) `logs/app.log` deve riportare `profilo: finestra 12.0s, {...}` e `trial tetti:`
@@ -1293,7 +1296,8 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `65c799f` (tag `v1.0.23`, release con asset
+Ultimo commit pubblicato: `77a56df` (`devtest/profile_live_test.py`, test del filo: il profilo
+muta davvero il `Segmenter` della sessione). Ultimo commit **con tag**: `65c799f` (tag `v1.0.23`, release con asset
 `noscribe-live-20261205-0104.zip`, 739.795 byte, sha256 `a5f9de1d11881d59…` verificato
 ridownloadando da `releases/latest`; commit `4dcc535` modulo + UI del profilo,
 `db454f5` trial che conferma il tetto e cap `None` sul parlato,
