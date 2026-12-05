@@ -963,6 +963,10 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 ## Test (ultima esecuzione: tutti OK)
 
 - `runtime/python/python.exe -m py_compile app/*.py devtest/*.py`
+  - **2026-12-05 01:20**: rieseguito, verde. La prima volta (00:55) il claim era **falso**:
+    `devtest/band_audit.py` aveva un `if f == 5333.0:` senza corpo (stub di misura lasciato a
+    metà) e `py_compile` falliva con `IndentationError` → rimosso in `4565782`, script rieseguito
+    completo (isolatore + mel + resample + A/B tiny) con gli stessi numeri del 2026-12-04.
 - `app/diag.py` → CPU 4/4, RAM 4 GB, GPU assente, modello `small`, tiny+small+NLLB in cache, traduzione locale "presente"
 - `devtest/smoke_ui.py` → UI OK; **pannello Modelli…**: 6 righe, stato "in uso · 2 MB" e "non installato · ~1.5 GB", passaggio a `tiny`, pulsanti disabilitati durante `loading`, chiusura; **consenso modello mancante**: con modello non installato e risposta «No» lo stato resta `idle` e il messaggio contiene "non è ancora"
 - **launcher WinForms** → compilato con `csc` (`/r:System.Windows.Forms.dll /r:System.Drawing.dll`) senza errori; `setup.ps1 -Plan -Gui` → `@@PLAN|Dipendenze Python|230686720` (runtime e modello `small` già presenti su questa macchina); con `-Model large-v3-turbo` aggiunge `@@PLAN|Modello Whisper large-v3-turbo|1730150400` (nuovo `Test-RepoReady`: considera non pronti i modelli con `*.incomplete` o senza `refs\main`/`snapshots`); `setup.ps1 -Gui -NoGpu` → `@@COUNT|2`, due `@@STEP` (deps/model) e `@@DONE`; corretto il `NativeCommandError` vuoto di PowerShell 5.1 usando `Start-Process` con log separati per pip e download
