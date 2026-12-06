@@ -214,6 +214,13 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   (`after_cancel(self._pump_after)` + palloncini chiusi, verificato sul sorgente di `_quit`).
 - **Documentato**: README **Novità v1.0.26** + sezione **Aiuto sui controlli (palloncini)** (con
   l'elenco dei controlli coperti), `timeline.md` v1.0.26 (palloncini + durate).
+- **Limite dei test dei palloncini**: `Enter`/`Leave` sintetici lavorano sul **puntatore reale**
+  (`winfo_pointerx/y`), quindi `tooltip_test` **non va eseguito insieme** ad altri test che aprono una
+  finestra (con due app Tk aperte il caso «Leave -> palloncino chiuso» ha fallito una volta e passa
+  da solo). La suite resta **in fila**.
+- **Da verificare sul suo PC dopo l'installazione**: mouse fermo su **Profilo auto**, su un controllo
+  grigio **durante** una sessione, su **Avvia/Ferma**; e che chiudendo l'app non resti nessun
+  rettangolino sullo schermo (`hide_all()` in `_quit`).
 - `APP_VERSION` e' gia' `1.0.26`: la build di rilascio non richiede altre modifiche, serve solo
   l'ok dell'utente per tag + release.
 
@@ -1183,21 +1190,24 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
-- **2026-12-06 18:35, palloncini d'aiuto (v1.0.26)**: suite **24/24 rc=0** (i 23 della v1.0.25 + il
-  nuovo `tooltip_test`) con `./runtime/python/python.exe -u`, log in `devtest/out/`.
+- **2026-12-06 18:38-18:52, palloncini d'aiuto (v1.0.26)**: suite **24/24 rc=0** (i 23 della v1.0.25 +
+  il nuovo `tooltip_test`) con `./runtime/python/python.exe -u`, log in `devtest/out/`;
+  `problems_test` rieseguito dopo l'aggiunta del caso 12b (**18 casi**, rc=0 alle 18:52).
   `devtest/tooltip_test.py` **nuovo, 15 casi**: `palloncini agganciati: 39`, **copertura** (ogni
   `ttk` della finestra e' agganciato o suo genitore), **testi puliti** (nessun percorso
   locale e nessuna chiave nei 39 testi), comparsa dopo 420 ms con posizione dentro lo schermo
   (`1564,22 348x153`), chiusura su `Leave` e su clic, due passaggi rapidi = nessun palloncino residuo,
   **uno solo alla volta**, **testo dinamico** Avvia/Ferma, palloncini attivi con i controlli bloccati
   (`_set_inputs_enabled(False)`), riga di stato con aiuto, **battito vivo col palloncino aperto**
-  (10 giri), `hide_all()` = nessuna finestra orfana, uscita = palloncini chiusi +
-  `after_cancel(self._pump_after)` (verificato sul testo di `_quit`). Dopo il fix di `_dur_text` e
-  della guardia `capture_stall` risono **`problems_test`** (ora **18 casi**, incluso il 12b «a riposo
-  non ci sono stalli inventati»: `cap==0`, `worker is None`, `state` a `running`) **e `smoke_ui`** —
-  `grep -c "Nessun campione" devtest/out/problems_test.log` = **0** e **0** anche in
-  `devtest/out/tooltip_test.log` (prima il caso 10 di tooltip_test, con `state="running"` senza filo,
-  stampa va «Nessun campione dalla sorgente da 1796577674 s» in finestra).
+  (10 giri, dal log), `hide_all()` = nessuna finestra orfana, uscita = palloncini chiusi +
+  `after_cancel(self._pump_after)` (verificato sul testo di `_quit`). **Attenzione a lanciarlo in
+  parallelo con un altro test con finestra**: `Enter`/`Leave` sintetici fanno capo al **puntatore reale**
+  (`winfo_pointerx/y`), quindi con due app Tk aperte sullo stesso desktop il caso 6 ha fallito una
+  volta («il palloncino resta dopo il Leave») e passa da solo (riverificato 18:52). Da qui in poi la
+  suite va eseguita **in fila**, come sempre.
+  Dopo il fix di `_dur_text` e della guardia `capture_stall`: `grep -c "Nessun campione"
+  devtest/out/tooltip_test.log` = **0** (prima, con `state="running"` senza filo, la riga compariva in
+  finestra con secondi da epoch).
   `./runtime/python/python.exe -c` su `main._dur_text`:
   `0 s · 8 s · 89 s · 1,5 min · 3,5 min · 59,9 min · 1 h 30 min` (il `%.1f` iniziale dava
   «60.0 min» a 3599 s, ora l'ora scatta prima dei 60 minuti).
@@ -1544,7 +1554,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 ## Prossimi passi suggeriti
 
 - **v1.0.26 (pronta, non rilasciata) — i palloncini**: `app/tooltip.py` + 39 agganci +
-  `devtest/tooltip_test.py`, suite **24/24 rc=0** alle 18:35, README e `timeline.md` aggiornati,
+  `devtest/tooltip_test.py`, suite **24/24 rc=0** 18:38-18:52, README e `timeline.md` aggiornati,
   `APP_VERSION` già `1.0.26`. Serve solo la sua parola per il rituale di rilascio (`build.ps1` →
   `zip_scan` → tag → release). Dopo l'installazione, la verifica è a occhio: mouse fermo mezzo
   secondo su **Profilo auto**, su un controllo grigio **durante** una sessione e su **Avvia/Ferma**;
@@ -1782,7 +1792,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
 
-- 2026-12-06 18:35: **palloncini d'aiuto su tutta la finestra (non ancora rilasciata, è la v1.0.26)**.
+- 2026-12-06 18:52: **palloncini d'aiuto su tutta la finestra (non ancora rilasciata, è la v1.0.26)**.
   L'utente: «aggiungimi i palloncini di help come una volta: se vado col mouse su un flag e mi fermo
   deve apparire un palloncino che dice cosa fa quel controllo». Nuovo `app/tooltip.py` (Tkinter puro:
   `after` da 420 ms su `<Enter>`, chiusura su `<Leave>`/clic/rotella, `Toplevel` senza bordi topmost,
@@ -1798,7 +1808,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   _cap_last_t` blocca il conteggio, e `_dur_text()` rende le durate in «42 s / 3,5 min / 1 h 5 min».
   Nuovo `devtest/tooltip_test.py` (15 casi, **39 agganci**, copertura, 420 ms, uno-solo-alla-volta,
   controlli bloccati, battito vivo, uscita pulita), `problems_test` sale a **18 casi** (12b = nessuno
-  stallo inventato). Suite **24/24 rc=0** 18:35, config reale intatto (30 chiavi, `deepl`,
+  stallo inventato). Suite **24/24 rc=0** 18:38-18:52, config reale intatto (30 chiavi, `deepl`,
   `auto_profile` vero). README (**Novità v1.0.26** + **Aiuto sui controlli (palloncini)**), `timeline.md`
   v1.0.26 e blocco v1.0.26 in **Stato**. `APP_VERSION` già `1.0.26`: al via per la build.
 
