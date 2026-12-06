@@ -354,9 +354,30 @@ print("model download UI: OK")
 assert main.collapse_repeats(
     "queste due caselle queste due caselle sono piene") == "queste due caselle sono piene"
 assert main.collapse_repeats("no no no") == "no no no"
-prompt = main.trim_prompt("uno due tre quattro", limit=10)
-assert prompt == "quattro", prompt
-print("text clean: OK")
+
+
+class _StubDiag:
+    def add(self, *args, **kwargs):
+        pass
+
+
+class _StubEng:
+    def __init__(self):
+        self.calls = []
+
+    def transcribe(self, audio, **kwargs):
+        self.calls.append(kwargs)
+        return "il testo trascritto", "en"
+
+
+# il blocco live va al motore senza prompt di contenuto: le ultime parole come
+# initial_prompt fanno ripetere la frase inventata nei blocchi successivi
+_stub = _StubEng()
+app._lang_checked = True
+app._transcribe_feed(_stub, None, np.zeros(48000, np.float32), 3.0, _StubDiag())
+assert _stub.calls, "il blocco non e' arrivato al motore"
+assert "prompt" not in _stub.calls[0], _stub.calls
+print("text clean + niente prompt al motore: OK")
 
 assert main.config.DEFAULTS["save_session_text"] is False
 assert main.config.DEFAULTS["save_session_audio"] is False

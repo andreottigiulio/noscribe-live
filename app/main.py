@@ -125,8 +125,6 @@ JUNK_MARKERS = (
     "thanks for watching",
     "hanno collaborato",
 )
-PROMPT_CHARS = 120
-PROMPT_MIN_DURATION = 1.0
 # un blocco ripetuto sotto questa soglia e' silenzio digitale, non il driver
 # inceppato: quando l'uscita di Windows non ha nulla in play il loopback
 # riconsegna lo stesso buffer di zeri, che a guardare solo l'uguaglianza
@@ -152,15 +150,6 @@ def collapse_repeats(text, max_span=8):
                     i += 1
     return " ".join(words)
 
-
-def trim_prompt(text, limit=PROMPT_CHARS):
-    """Keep the tail of the context on a word boundary and within limit chars."""
-    text = text.strip()
-    if len(text) <= limit:
-        return text
-    tail = text[-limit:]
-    cut = tail.find(" ")
-    return tail[cut + 1:] if cut >= 0 else tail
 
 log = logging.getLogger("app")
 
@@ -221,7 +210,6 @@ class App(tk.Tk):
         self.session_recorder = None
         self.session_start = 0.0
         self.file_stop = None
-        self.prompt_tail = ""
         self.level = 0.0
         self.dropped = 0
         self._prev_capture = None
@@ -1499,7 +1487,6 @@ class App(tk.Tk):
                 log.warning("registrazione audio sessione non disponibile: %s", exc)
                 self.session_audio_path = None
         self.cues = []
-        self.prompt_tail = ""
         self.dropped = 0
         self._prev_capture = None
         self._repeat_run = 0
@@ -1752,15 +1739,16 @@ class App(tk.Tk):
         """Trascrive un blocco e lo emette; restituisce il traduttore aggiornato."""
         duration = len(feed) / 16000.0
         started = time.time()
-        prompt = self.prompt_tail if duration >= PROMPT_MIN_DURATION else None
         diag.add("engine_chunks")
         self._check_spoken_language(eng, feed)
         try:
             with perf_mod.stage(self.perf, "motore", duration):
+                # senza prompt di contenuto: le ultime parole come initial_prompt
+                # fanno ripetere la frase dei blocchi successivi (su musica il
+                # blocco inventato si trascina per tutta la sessione)
                 text, detected = eng.transcribe(
                     feed,
                     language=self._feed_language(),
-                    prompt=prompt,
                 )
         except Exception as exc:
             log.exception("errore di trascrizione")
@@ -1777,7 +1765,6 @@ class App(tk.Tk):
             diag.add("engine_empty")
             self.dropped += 1
             return translator
-        self.prompt_tail = trim_prompt(self.prompt_tail + " " + text)
         translated = None
         if translator is not None:
             try:
@@ -2703,7 +2690,6 @@ class App(tk.Tk):
         self.text.configure(state="disabled")
         self.transcript = []
         self.cues = []
-        self.prompt_tail = ""
         self.dropped = 0
         self.latencies.clear()
         self.last_perf = {"elapsed": None, "duration": None}
