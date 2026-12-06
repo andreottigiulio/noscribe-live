@@ -58,6 +58,11 @@ def _size_text(num_bytes):
 
 SEGMENT_CHOICES = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20)
 PAUSE_CHOICES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0)
+# Rifinitura: l'audio della sessione viene riascoltato tutto insieme, come fa il
+# pulsante File. E' il modo per non avere un testo live diverso da quello del file.
+REFINE_KEEP_S = 20 * 60.0      # ~38 MB di int16 a 16 kHz, oltre i quali si tiene la coda
+REFINE_MIN_S = 45.0            # sotto questa durata il filo e' gia' il file: non serve
+REFINE_PROFILES = ("musica", "continuo")
 SOURCE_MODES = [
     ("Periferica di input", "device"),
     ("Audio di sistema (loopback)", "loopback"),
@@ -209,11 +214,21 @@ class App(tk.Tk):
         self.transcript = []
         self.cues = []
         self.session_path = None
+        self.session_stamp = None
         self.session_audio_path = None
         self.session_recorder = None
         self.session_start = 0.0
         self.file_stop = None
         self.level = 0.0
+        # buffer grezzo della sessione (int16, 16 kHz) per la rifinitura
+        self._capture_tap = False
+        self._raw_parts = deque()
+        self._raw_start_s = 0.0
+        self._raw_end_s = 0.0
+        self.refine_stop = None
+        self.refine_thread = None
+        self.refine_info = None
+        self.session_labels = {}
         self.dropped = 0
         self._prev_capture = None
         self._repeat_run = 0
@@ -396,6 +411,12 @@ class App(tk.Tk):
             command=self._on_auto_profile_changed,
         )
         self.auto_profile_check.pack(side="left", padx=(0, 10))
+        self.refine_var = tk.BooleanVar(value=bool(self.cfg.get("refine_final", True)))
+        self.refine_check = ttk.Checkbutton(
+            row2b, text="Rifinisci alla fine", variable=self.refine_var,
+            command=self._on_refine_changed,
+        )
+        self.refine_check.pack(side="left", padx=(0, 10))
 
         row2c = ttk.Frame(controls)
         row2c.pack(fill="x", pady=(6, 0))
@@ -470,6 +491,8 @@ class App(tk.Tk):
         self.btn_toggle.pack(side="left")
         self.btn_file = ttk.Button(actions, text="File…", width=7, command=self._transcribe_file)
         self.btn_file.pack(side="left", padx=(6, 0))
+        self.btn_refine = ttk.Button(actions, text="Rifinisci", width=9, command=self._on_refine_click)
+        self.btn_refine.pack(side="left", padx=(6, 0))
         self.btn_copy = ttk.Button(actions, text="Copia", width=8, command=self._copy)
         self.btn_copy.pack(side="left", padx=(8, 0))
         self.btn_save = ttk.Button(actions, text="Salva", width=8, command=self._save)
@@ -538,7 +561,8 @@ class App(tk.Tk):
             self.lang_combo, self.seg_combo, self.pause_combo,
             self.save_text_check, self.save_audio_check, self.save_diag_check,
             self.voice_iso_check, self.auto_level_check, self.auto_profile_check,
-            self.btn_models, self.btn_file,
+            self.refine_check,
+            self.btn_models, self.btn_file, self.btn_refine,
             self.rb_cpu, self.rb_gpu,
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
             self.btn_model,
@@ -1223,6 +1247,9 @@ class App(tk.Tk):
     def _transcribe_file(self):
         if self.state != "idle":
             return
+        if self.refine_stop is not None:
+            self.status_var.set("Rifinitura in corso: attendi la fine o annullala")
+            return
         if (self._mgr_downloading or self._downloading or self._ffmpeg_downloading
                 or self._updating or self._rendering):
             messagebox.showinfo(
@@ -1466,6 +1493,7 @@ class App(tk.Tk):
         self.iso_bypass = False
         secs = self._segment_seconds()
         stamp = time.strftime("%Y%m%d-%H%M%S")
+        self.session_stamp = stamp
         self._begin_audio_diag(stamp)
         self.segmenter = Segmenter(
             lambda audio, ts: self._enqueue(session_queue, audio, ts),
@@ -1494,6 +1522,10 @@ class App(tk.Tk):
                 self.session_audio_path = None
         self.cues = []
         self.dropped = 0
+        self._raw_parts = deque()
+        self._raw_start_s = 0.0
+        self._raw_end_s = 0.0
+        self._capture_tap = True
         self._prev_capture = None
         self._repeat_run = 0
         self._repeat_warned = False
@@ -1511,6 +1543,8 @@ class App(tk.Tk):
             target_label = tr_cfg["target_label"]
             if tr_cfg["provider"] == "local":
                 label += " · " + ("GPU" if translator.device == "cuda" else "CPU")
+        self.session_labels = {"provider": label, "target": target_label,
+                               "audio_name": audio_name}
         self._write_session_header(eng, label, target_label, audio_name=audio_name)
         try:
             self.audio.start(
@@ -1902,6 +1936,7 @@ class App(tk.Tk):
         if self.state != "running":
             return
         self.state = "stopping"
+        self._capture_tap = False
         if self.active_stop is not None:
             self.active_stop.set()
         self.audio.stop()
@@ -1914,6 +1949,217 @@ class App(tk.Tk):
         self.status_lbl.configure(style="Status.TLabel")
         self.status_var.set("Fermato")
         self.session_lbl.set("")
+        self._maybe_auto_refine()
+
+    def _tap_audio(self, block):
+        """Copia int16 dell'audio continuo: alla rifinitura serve il tempo reale,
+        non la somma dei blocchi che il Segmenter ha deciso di taglio."""
+        if len(block) <= 0:
+            return
+        part = (np.clip(np.asarray(block, dtype=np.float32), -1.0, 1.0) * 32767.0).astype(np.int16)
+        self._raw_parts.append(part)
+        self._raw_end_s += len(part) / 16000.0
+        while self._raw_end_s - self._raw_start_s > REFINE_KEEP_S and len(self._raw_parts) > 1:
+            self._raw_start_s += len(self._raw_parts.popleft()) / 16000.0
+
+    def _refine_ready(self):
+        if self.engine is None or self._raw_end_s - self._raw_start_s < REFINE_MIN_S:
+            return None
+        return (self._raw_start_s, self._raw_end_s)
+
+    def _maybe_auto_refine(self):
+        if not self.cfg.get("refine_final", True):
+            return
+        verdict = (self.auto_verdict or {}).get("profile")
+        if verdict not in REFINE_PROFILES:
+            # sul parlato il filo coincide gia' col file (misurato), non ha senso
+            # rifarlo pagare due volte
+            return
+        if self._refine_ready() is None:
+            return
+        self._refine(auto=True, verdict=verdict)
+
+    def _on_refine_click(self):
+        if self.refine_stop is not None:
+            self.refine_stop.set()
+            self.status_var.set("Rifinitura in annullamento…")
+            return
+        self._refine(auto=False, verdict=None)
+
+    def _refine(self, auto, verdict):
+        if self.state != "idle" or self.refine_thread is not None:
+            return
+        ready = self._refine_ready()
+        if ready is None:
+            self.status_var.set("Niente da rifinire: serve una sessione registrata")
+            return
+        if self.file_stop is not None:
+            return
+        start_s, end_s = ready
+        audio = np.concatenate(list(self._raw_parts)).astype(np.float32) / 32768.0
+        stop_event = threading.Event()
+        self.refine_stop = stop_event
+        self.refine_info = {"start": start_s, "end": end_s, "auto": auto, "verdict": verdict}
+        self.btn_refine.configure(text="Annulla")
+        self.btn_file.configure(state="disabled")
+        # il motore e' uno solo: durante la rifinitura non si parte con una nuova
+        # sessione, altrimenti le due trascrizioni si pestano i campioni
+        self.btn_toggle.configure(state="disabled")
+        self.status_var.set("Rifinisco %s di audio…" % self._fmt_ts(end_s - start_s))
+        # l'avviso arriva prima di spendere CPU: di nascosto dal testo non ci
+        # si passa, e alla fine si chiede il permesso di sostituirlo
+        self._insert(
+            None,
+            "Rifinisco il testo dall'audio di %s di questa sessione (il lavoro che "
+            "fai col pulsante File…, ma a sessione fermata). Alla fine ti chiedo se "
+            "sostituirlo: il testo dal vivo non viene buttato via."
+            % self._fmt_ts(end_s - start_s), "meta")
+        self.refine_thread = threading.Thread(
+            target=self._refine_job,
+            args=(self.engine, self.cfg.get("language"), audio, end_s - start_s, stop_event),
+            daemon=True,
+        )
+        self.refine_thread.start()
+
+    def _refine_job(self, eng, language, audio, total_s, stop_event):
+        tr_cfg = self._translate_config(None)
+        translator = self._build_translator(tr_cfg)
+        last = {"t": 0.0, "pct": -1}
+
+        def progress(fraction):
+            pct = int(max(0.0, min(1.0, fraction)) * 100)
+            now = time.time()
+            if pct >= 100 or (pct != last["pct"] and now - last["t"] >= 0.3):
+                last["pct"] = pct
+                last["t"] = now
+                self.ui_q.put(("refine_progress", pct, total_s))
+
+        try:
+            segments, detected = eng.transcribe_file(
+                audio, language=language, total_duration=total_s,
+                progress=progress, stop=stop_event,
+            )
+        except Exception as exc:
+            log.exception("rifinitura fallita")
+            self.ui_q.put(("refine_failed", "Rifinitura non riuscita: %s" % exc))
+            return
+        out = []
+        for start, end, text in segments:
+            text = self._clean_text(text, end - start)
+            if not text:
+                continue
+            translated = None
+            if translator is not None:
+                try:
+                    translated = translator.translate(text, src_lang=detected)
+                except Exception as exc:
+                    log.warning("traduzione in rifinitura fallita: %s", exc)
+                    translator = None
+            out.append((start, end, text, translated))
+        self.ui_q.put(("refine_done", out, total_s, stop_event.is_set()))
+
+    def _apply_refine(self, lines, total_s, cancelled):
+        info = self.refine_info or {}
+        self.refine_info = None
+        self.refine_stop = None
+        self.refine_thread = None
+        self.btn_refine.configure(text="Rifinisci")
+        self.btn_file.configure(state="normal")
+        self.btn_toggle.configure(state="normal")
+        if cancelled:
+            self.status_var.set("Rifinitura annullata")
+            self._insert(None, "Rifinitura annullata: il testo resta quello dal vivo.", "meta")
+            return
+        if not lines:
+            self.status_var.set("Rifinitura: nessun testo")
+            self._insert(None, "Rifinitura: il testo non e' cambiato, la rifinitura non ha "
+                       "riconosciuto parole.", "meta")
+            return
+        live_copy = self._live_copy_path()
+        answer = messagebox.askyesno(
+            "Rifinitura",
+            "Ho riascoltato %s di audio della sessione come farebbe il pulsante File…\n\n"
+            "Testo dal vivo: %d righe · rifinito: %d righe.\n\n"
+            "SÌ = sostituisco il testo in finestra (prima di sostituirlo salvo il testo dal "
+            "vivo in «%s»).    NO = tieni il testo dal vivo."
+            % (self._fmt_ts(total_s), len(self.transcript), len(lines),
+               os.path.basename(live_copy)),
+            parent=self,
+        )
+        if not answer:
+            self.status_var.set("Tengo il testo dal vivo")
+            self._insert(None, "Rifinitura scartata: il testo resta quello scritto dal vivo.",
+                         "meta")
+            return
+        saved = self._save_live_copy(live_copy)
+        offset = float(info.get("start") or 0.0)
+        # il testo gia' scritto prima della finestra rifinita viene mantenuto
+        keep = [c for c in self.cues if float(c["start"]) < offset - 0.05]
+        self._reset_content()
+        for cue in keep:
+            ts = self._fmt_ts(cue["start"])
+            self._insert(ts, cue["text"])
+            self.transcript.append((ts, cue["text"], cue.get("translation") or ""))
+            self.cues.append(dict(cue))
+            self._append_session("%s  %s" % (ts, cue["text"]))
+            if cue.get("translation"):
+                self._insert(None, "    → " + cue["translation"], "tr")
+                self._append_session("      → " + cue["translation"])
+        for start, end, text, translated in lines:
+            ts = self._fmt_ts(start + offset)
+            self._insert(ts, text)
+            self.transcript.append((ts, text, translated or ""))
+            self.cues.append({"start": start + offset, "end": end + offset,
+                              "text": text, "translation": translated or ""})
+            self._append_session("%s  %s" % (ts, text))
+            if translated:
+                self._insert(None, "    → " + translated, "tr")
+                self._append_session("      → " + translated)
+            self._overlay_add(text, translated)
+        note = "Testo rifinito dall'audio della sessione (%s, %d righe)." % (
+            self._fmt_ts(total_s), len(lines))
+        if offset > 0:
+            note += " Ho rifatto solo gli ultimi %s: prima tiene il testo dal vivo." % self._fmt_ts(total_s)
+        if info.get("auto"):
+            note += " (profilo: %s)" % info.get("verdict")
+        if saved:
+            note += " Testo dal vivo salvato in «%s»." % os.path.basename(saved)
+        self._insert(None, note, "meta")
+        self._rewrite_session()
+        self.status_var.set("Rifinitura finita: %d righe" % len(lines))
+        log.info("rifinitura: %d righe su %.1fs di audio (da %.1fs)", len(lines), total_s, offset)
+
+    def _live_copy_path(self):
+        stamp = self.session_stamp or time.strftime("%Y%m%d-%H%M%S")
+        return os.path.join(config.TRANSCRIPTS_DIR, "sessione-%s-dal-vivo.txt" % stamp)
+
+    def _save_live_copy(self, path):
+        """Copia del testo scritto dal vivo, prima che la rifinitura lo sostituisca."""
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("noScribe Live — testo dal vivo, prima della rifinitura "
+                         "del %s\n\n" % time.strftime("%Y-%m-%d %H:%M"))
+                for ts, text, translated in self.transcript:
+                    fh.write("%s  %s\n" % (ts, text))
+                    if translated:
+                        fh.write("      → %s\n" % translated)
+            return path
+        except OSError:
+            log.exception("copia del testo dal vivo non salvata")
+            return None
+
+    def _rewrite_session(self):
+        if not self.session_path or self.engine is None:
+            return
+        labels = self.session_labels or {}
+        self._write_session_header(
+            self.engine, labels.get("provider"), labels.get("target"),
+            audio_name=labels.get("audio_name"), refined=True,
+        )
+        for ts, text, translated in self.transcript:
+            self._append_session("%s  %s" % (ts, text))
+            if translated:
+                self._append_session("      → " + translated)
 
     def _enqueue(self, session_queue, audio, end_ts):
         session_queue.put_nowait((audio, end_ts))
@@ -1939,6 +2185,8 @@ class App(tk.Tk):
         wave = self.wave
         t_perf = time.perf_counter()
         self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
+        if self._capture_tap:
+            self._tap_audio(block)
         if wave is not None:
             wave.add("cattura", block)
         diag = self.audio_diag
@@ -2095,6 +2343,17 @@ class App(tk.Tk):
                          "parlato o un flusso continuo e sistema Blocchi e Pausa di "
                          "conseguenza. Le tue scelte restano salvate."
                          % int(preanalysis_mod.WINDOW_S), "meta")
+
+    def _on_refine_changed(self):
+        on = bool(self.refine_var.get())
+        self.cfg["refine_final"] = on
+        config.save(self.cfg)
+        if on:
+            self._insert(None, "Rifinisci alla fine: quando fermi una sessione che "
+                         "sembra musica, l'audio registrato viene riascoltato tutto "
+                         "insieme come farebbe il pulsante File. Prima di sostituire "
+                         "il testo te lo chiedo, e il testo dal vivo resta salvato in "
+                         "una copia. Costa un po' di CPU dopo, a lavoro finito.", "meta")
 
     def _on_auto_level_changed(self):
         on = bool(self.auto_level_var.get())
@@ -2655,7 +2914,7 @@ class App(tk.Tk):
         s["lines"].set("%d · %d" % (len(self.transcript), self.dropped))
 
     def _write_session_header(self, eng, provider_label=None, target_label=None,
-                              source=None, audio_name=None):
+                              source=None, audio_name=None, refined=False):
         if not self.session_path:
             return
         try:
@@ -2681,6 +2940,8 @@ class App(tk.Tk):
                         "Audio: %s (Opus mono 128 kbps, chunk inviati al motore)\n"
                         % audio_name
                     )
+                if refined:
+                    fh.write("Rifinitura: testo rigenerato dall'audio della sessione.\n")
                 fh.write("\n")
         except OSError:
             log.exception("impossibile scrivere il file sessione")
@@ -3369,6 +3630,23 @@ class App(tk.Tk):
             log.error("trascrizione file: %s", msg[1])
             if not self._closing:
                 messagebox.showerror("Trascrizione file", msg[1], parent=self)
+        elif kind == "refine_progress":
+            self.status_var.set(
+                "Rifinisco… %d%% · %s audio" % (msg[1], self._fmt_ts(msg[2]))
+            )
+        elif kind == "refine_done":
+            _, lines, total_s, cancelled = msg
+            self._apply_refine(lines, total_s, cancelled)
+        elif kind == "refine_failed":
+            self.refine_info = None
+            self.refine_stop = None
+            self.refine_thread = None
+            self.btn_refine.configure(text="Rifinisci")
+            self.btn_file.configure(state="normal")
+            self.btn_toggle.configure(state="normal")
+            self.status_var.set("Rifinitura non riuscita")
+            self._insert(None, msg[1], "err")
+            log.error("%s", msg[1])
         elif kind == "error":
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])

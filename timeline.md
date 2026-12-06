@@ -313,3 +313,15 @@ Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscr
 - **Isolatore voce saltato sulla sessione giudicata musica** (con la casella attiva): 56,6% e
   25/48 blocchi vuoti contro 61,7% senza separazione. L'avviso resta, ma ora il blocco va al
   motore com'è; la casella non cambia e vale dalla sessione successiva.
+- **Rifinisci alla fine (pulsante nuovo)**: a sessione fermata l'audio catturato viene
+  riascoltato tutto insieme con lo stesso codice del pulsante **File…**, così il testo finale
+  non può più essere «peggio del file». Parte da solo quando il Profilo auto giudica
+  *musica*/*continuo* (≥ 45 s di audio), e **chiede il permesso prima di sostituire**: con
+  **No** resta il testo dal vivo, con **Sì** il testo dal vivo viene salvato in
+  `sessione-<orario>-dal-vivo.txt`.
+- **Costo misurato**: 213 s di *Nekron* → 29,3 s di muro / 93,2 s di CPU (`small` · int8 ·
+  CPU ×5, PC di sviluppo). Finché dura, **Avvia** e **File…** sono bloccati e la barra mostra
+  la percentuale; il pulsante diventa **Annulla** e annullare non cambia nulla.
+- **Buffer della sessione**: l'audio grezzo (int16, 16 kHz) viene tenuto in memoria per gli
+  ultimi **20 minuti** (~38 MB). Se la sessione è più lunga la rifinitura copre la coda e
+  mantiene il testo scritto prima, come dice la riga finale.

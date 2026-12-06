@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 15:12
+Ultimo aggiornamento: 2026-12-06 15:26
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.25 (release 2026-12-06)** — **il live non insegue più il prompt, e il tetto lo decide la prova fino a 12 s**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
+**v1.0.25 (pronta, NON ancora pubblicata — l'ultima release su GitHub resta v1.0.24, verificato via API 2026-12-06 15:20)** — **il live non insegue più il prompt, e il tetto lo decide la prova fino a 12 s**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
 - **Causa numero uno: il prompt di contenuto sul filo.** `app/main.py` `_transcribe_feed` passava
   le ultime 120 battute del blocco precedente come `initial_prompt`. Su un brano cantato il motore
   ripeteva la frase: blocchi 12-24 s e 24-36 s → entrambi «I'm gonna be a great guy.» con audio
@@ -209,9 +209,41 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   anteporre il blocco precedente come **contesto audio** peggiora (6 s: 0 s di contesto 36,5% ·
   6 s 32,4% · 12 s 27,9%); `min_segment_s` nel `Segmenter` non cambia il punteggio ed è stato
   **revertito**.
-- **Test**: `devtest/smoke_ui.py` asserisce che il motore **non riceve** un kwarg `prompt`;
+- **Rifinitura a fine sessione (`Rifinisci`) — la risposta strutturale al «poi faccio File ed è
+  perfetto»**: il divario live/file non viene più inseguito blocchetto per blocchetto, viene chiuso
+  quando la CPU è libera. `app/main.py` tiene un **buffer grezzo della cattura** (int16 16 kHz,
+  prelevato in `_on_audio`, non dai blocchi del `Segmenter`) e a sessione fermata lo passa a
+  `Engine.transcribe_file` — **lo stesso codice del pulsante File…** — quindi il testo finale non
+  può essere «peggio del file» per costruzione.
+  - **Innesco**: automatico solo se il verdetto del Profilo auto è `musica`/`continuo` e ci sono
+    ≥ `REFINE_MIN_S` 45 s di audio (`_maybe_auto_refine` in `_stop`); sul parlato non parte (il filo
+    coincide già: jfk 86,4% contro 84,0%). Il pulsante **Rifinisci** (riga azioni, dopo `File…`) lo
+    fa partire a comando in ogni caso; la casella **Rifinisci alla fine** (`refine_final`, default
+    **True`) spegne solo l'innesco automatico.
+  - **Mai di nascosto** (richiesta esplicita dell'utente: «quantomeno non senza avvisarmi»): prima
+    di spendere CPU compare la riga «Rifinisco il testo dall'audio di …», la barra mostra la
+    percentuale, e **alla fine `messagebox.askyesno` chiede il permesso**. Con **No** non cambia
+    nulla (testo, file di sessione, copia); con **Sì** il testo dal vivo viene prima salvato in
+    `transcripts\sessione-<stamp>-dal-vivo.txt` (`_save_live_copy`) e il file di sessione viene
+    riscritto con la riga `Rifinitura: testo rigenerato dall'audio della sessione.`
+    (`_rewrite_session` + `_write_session_header(refined=True)`). Annullando (`Annulla`) il testo
+    resta com'era e la domanda non compare.
+  - **Buffer**: `REFINE_KEEP_S` = **20 minuti** (~38 MB); oltre, deque a scalare → la rifinitura
+    copre la coda e `_apply_refine` **mantiene le righe vive precedenti** (`keep` sui `cues` con
+    `start < _raw_start_s`, offset applicato alle righe rifinite).
+  - **Mutua esclusione**: durante la rifinitura `Avvia` e `File…` sono disabilitati (un solo
+    `Engine`, e due trascrizioni si pesterebbero i campioni); `btn_refine` diventa `Annulla`.
+  - **Costo misurato** (`devtest/refine_cost.py`, Nekron 213 s, `small` · int8 · CPU ×5 su questo
+    PC): **29,3 s di muro / 93,2 s di CPU**, 49 righe / 339 parole, lingua `en` — contro il filo a
+    6 s che di quelle 340 parole ne sovrappone 40,3%.
+- **Test**: `devtest/smoke_ui.py` asserisce che il motore **non riceve** un kwarg `prompt` e copre
+  casella + pulsante + guardia «senza sessione» della rifinitura;
   `devtest/preanalysis_test.py` prova la finestra da 36 s e il margine con motori finti;
-  `devtest/profile_live_test.py` asserisce `iso_bypass` False sul parlato e True sulla musica.
+  `devtest/profile_live_test.py` asserisce `iso_bypass` False sul parlato e True sulla musica;
+  `devtest/refine_test.py` (nuovo, motore finto) verifica buffer fedele, innesco dal verdetto,
+  **domanda prima dello scambio** e copia `-dal-vivo.txt`, risposta **No** = nulla toccato, pulsante
+  manuale, casella spenta, sessione corta, finestra a 20 minuti con splice delle righe, annullamento
+  (testo e `asked == []`) ed eccezione del motore.
 
 **v1.0.24 (RILASCIATA 2026-12-06 11:42 — `noscribe-live-20261206-1140.zip`, 740.759 byte, tag `v1.0.24`/`f9827d0` su `b3a0b02`, asset riverificato sha256 `5f12aad001f81a98…`)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
 - **Causa**: `app/translate.py` mandava `auth_key` nei campi POST. DeepL ora risponde
@@ -1030,6 +1062,22 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-06 15:14-15:25, rifinitura a fine sessione** (`Rifinisci` + casella
+  **Rifinisci alla fine**): `refine_test` **OK** — buffer int16 fedele alla cattura
+  (960.000 campioni per 60 s, picco 0,200), innesco solo su `musica`/`continuo`, **domanda
+  `Rifinitura` prima dello scambio** («SÌ = sostituisco» / «NO = tieni»), copia
+  `-dal-vivo.txt` scritta solo con il Sì, risposta **No** = testo e file intatti, pulsante
+  manuale, casella spenta = niente automatico, sessione corta (< 45 s) = niente, finestra a
+  20 minuti = 13 righe vive mantenute + 1 rifinita con offset 50 s, annullamento = testo
+  invariato e nessuna domanda, motore che solleva = niente scambio. `smoke_ui` **OK** (casella
+  in `_input_widgets`, default True, `Rifinisci` disabilitato durante una sessione, guardia
+  «Niente da rifinire» senza sessione) **e ora ripristina `config.json` com'era all'ingresso**
+  (verificato: provider `deepl`, chiave `…436:fx`, `auto_profile` True, 30 chiavi).
+  `file_mode_test` · `engine_flags_test` · `segmenter_test` · `preanalysis_test` · `integration`
+  · `pipeline` · `profile_live_test` tutti **OK**. Costo rifinitura misurato con
+  `devtest/refine_cost.py`: 213 s di Nekron → 29,3 s muro / 93,2 s CPU. Log in `devtest/out/rf_*.log`.
+
+
 - **2026-12-06 15:10, dopo `Blocchi` a 20 s e il tetto dell'utente che non viene abbassato**:
   `profile_live_test` **OK** con la sessione nuova (musica con `Blocchi`=20 → Segmenter
   `max 320000` = 20 s, riga «musica, tetto tuo · blocco 20s», **nessuna prova motore**), e
@@ -1542,7 +1590,19 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
 
-- 2026-12-06 14:25: **release v1.0.25 — il divario live/file sul cantato**. L'utente: «da file
+- 2026-12-06 15:25: **rifinitura a fine sessione (non ancora rilasciata, sarà la v1.0.25)**.
+  L'utente: «io non voglio più che succeda che il programma funziona male live, poi faccio
+  *file* ed esce una trascrizione perfetta» e, dopo la prima versione automatica, «quantomeno non
+  senza avvisarmi». Implementato in `app/main.py`: buffer grezzo della sessione (`_tap_audio` in
+  `_on_audio`, int16 16 kHz, ultimi 20 minuti), un passaggio `Engine.transcribe_file` a `_stop`
+  quando il Profilo auto dice *musica*/*continuo*, scambio del testo **solo dopo la domanda**
+  dell'utente, copia `sessione-<stamp>-dal-vivo.txt` e file di sessione riscritto; pulsante
+  **Rifinisci**, casella **Rifinisci alla fine** (`refine_final`, default True), `Avvia`/`File…`
+  bloccati durante. Misurato: 213 s di brano = 29,3 s di muro. `devtest/refine_test.py` nuovo,
+  `devtest/refine_cost.py` nuovo, `devtest/smoke_ui.py` copre la UI e ripristina `config.json`.
+
+
+- 2026-12-06 14:25: **v1.0.25 preparata (non pubblicata) — il divario live/file sul cantato**. L'utente: «da file
   risultati quasi perfetti, in live PESSIMI» su `Nekron (feat. Bigg Jus).mp4` sul Desktop.
   Riprodotto con `devtest/live_vs_file.py` (213 s, riferimento = percorso file proprio dell'app):
   live a 6 s **28,2%**, a 12 s **40,9%**, contro 100% del file. Due leve, entrambe misurate:

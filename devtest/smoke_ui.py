@@ -12,6 +12,10 @@ import perf as perf_mod
 import waveview as wave_mod
 
 main.update_mod.check = lambda current=None: None  # nessuna rete durante lo smoke test
+# il config reale dell'utente (chiave DeepL, sorgente, modello) non deve restare
+# scritto da questo test: si ripristina il file com'era all'ingresso
+CFG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config.json"))
+CFG_BACKUP = open(CFG_PATH, "rb").read() if os.path.exists(CFG_PATH) else None
 
 # gestione modello locale simulata (nessun download/rimozione reale dal disco)
 tr_state = {"ready": True, "removed": 0, "downloaded": 0}
@@ -107,6 +111,23 @@ assert "Profilo auto: nei primi 12 secondi" in app.text.get("1.0", "end"), app.t
 app.auto_profile_check.invoke()
 assert app.cfg["auto_profile"] is False, app.cfg["auto_profile"]
 print("profilo auto: casella e avviso OK")
+# rifinitura: casella accesa di default, pulsante in fila con gli altri
+assert app.refine_check in app._input_widgets
+assert app.refine_check.cget("text") == "Rifinisci alla fine"
+assert app.refine_var.get() is True and app.cfg.get("refine_final", True) is True
+app.refine_check.invoke()
+assert app.cfg["refine_final"] is False, app.cfg["refine_final"]
+app.refine_check.invoke()
+assert app.cfg["refine_final"] is True, app.cfg["refine_final"]
+assert app.btn_refine in app._input_widgets
+assert app.btn_refine.cget("text") == "Rifinisci"
+app._set_inputs_enabled(False)
+assert str(app.btn_refine.cget("state")) == "disabled"
+app._set_inputs_enabled(True)
+app._refine(auto=False, verdict=None)
+assert app.refine_stop is None, "senza sessione non c'e' niente da rifinire"
+assert app.status_var.get() == "Niente da rifinire: serve una sessione registrata"
+print("rifinitura: casella, pulsante, guardia senza sessione OK")
 print("translate:", app.trans_provider_combo.get(), "->", app.trans_target_combo.get())
 
 app.trans_provider_combo.current(1)
@@ -816,6 +837,10 @@ cfg["save_session_audio"] = False
 cfg["save_audio_diag"] = False
 cfg["auto_level"] = False
 cfg["auto_profile"] = False
+cfg["refine_final"] = True
 cfg["model"] = orig_model
 main.config.save(cfg)
+if CFG_BACKUP is not None:
+    open(CFG_PATH, "wb").write(CFG_BACKUP)
+    print("config.json ripristinato com'era all'ingresso")
 print("UI smoke OK")

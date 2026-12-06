@@ -95,6 +95,16 @@ build.cmd
 - **Su musica l'Isolatore voce viene saltato** per la sessione giudicata, non solo sconsigliato:
   misurato 56,6% con separazione contro 61,7% senza, e 25/48 blocchi vuoti contro 0. La casella
   resta dove l'hai messa e vale dalla sessione successiva.
+- **Rifinisci alla fine (pulsante nuovo)**: quando fermi una sessione che il Profilo auto ha
+  giudicato *musica* o *continuo*, l'audio di quegli istanti viene riascoltato **tutto insieme**
+  con lo stesso codice del pulsante **File…**. È il modo con cui il live smette di finire «peggio
+  del file»: il divario non viene inseguito blocchetto per blocchetto, viene chiuso alla fine,
+  quando la CPU è libera. **Niente si sostituisce di nascosto**: l'avviso compare in finestra prima
+  ancora che la CPU parta, e alla fine compare una finestra che chiede *sostituisco?* — con **No**
+  il testo resta quello scritto dal vivo, con **Sì** il testo dal vivo viene prima salvato in
+  `transcripts\sessione-<orario>-dal-vivo.txt`. Costa tempo **dopo** (10 minuti di brano ≈ metà del
+  loro tempo in CPU sul tuo PC), non ruba nulla alla diretta, e si può annullare. Vedi
+  **Rifinire una sessione**.
 - **Costo**: la prova costa una trascrizione per tetto su 36 s di audio, ~20-30 s di CPU una
   volta sola all'inizio di una sessione *continuo*/*musica*. Se il PC è lento, in quei secondi
   la coda si allunga e compare l'avviso di ritardo come per gli altri carichi.
@@ -340,7 +350,44 @@ Misurato su `jfk.wav` (11 s) con modello `small` in CPU, sorgente attenuata arti
 | −63 dBFS | parte l'attacco («Hey fellow Americans…») | frase completa |
 | −73 dBFS | **nessun testo** (il VAD scarta tutto) | frase completa |
 
-### Trascrivere un file
+### Rifinire una sessione
+
+Il trascritto **dal vivo** e quello **da file** non sono lo stesso lavoro: il primo deve decidere
+su blocchi da 2-20 s senza sapere cosa viene dopo, il secondo ha tutto l'audio davanti. Su un brano
+cantato denso la differenza si vede (misurato 2026-12-06 su *Nekron*, 213 s, modello `small` in CPU:
+4 s di blocco **30,6%** di sovrapposizione col file, 12 s **54,4%**, 20 s **71,8%**). La
+**rifinitura** chiude quel divario senza pretendere che il tempo reale faccia il lavoro del file:
+a sessione fermata riprende l'audio che ha catturato e lo fa passare **dallo stesso codice del
+pulsante File…**.
+
+- **quando parte da sola**: se fermi una sessione che il Profilo auto ha giudicato *musica* o
+  *continuo* e ci sono almeno 45 s di audio. Sul parlato non parte — lì il filo e il file coincidono
+  già (jfk, 11 s: **86,4%** contro l'84,0% del percorso file, la differenza è rumore di misura).
+- **quando parte perché glielo dici**: il pulsante **Rifinisci**, disponibile dopo una sessione, fa
+  la stessa cosa senza aspettare il giudizio del Profilo auto.
+- **non sostituisce niente di nascosto**: in finestra compare subito la riga «Rifinisco il testo
+  dall'audio di …», nella barra passa il percentuale, e **alla fine compare una finestra che
+  chiede**: *Sì = sostituisco · No = tieni il testo dal vivo*. Con **Sì**, prima di toccare la
+  finestra il testo dal vivo viene salvato in `transcripts\sessione-<orario>-dal-vivo.txt`; il file
+  di sessione prende la riga `Rifinitura: testo rigenerato dall'audio della sessione.`. Con **No**
+  non cambia nulla, nemmeno il file.
+- **si può annullare**: durante la rifinitura il pulsante diventa **Annulla**; se annulli, il testo
+  dal vivo resta com'è.
+- **finestra di 20 minuti**: l'audio della sessione viene tenuto in memoria per gli ultimi
+  **20 minuti** (~38 MB). Se la sessione è più lunga, la rifinitura copre gli ultimi 20 minuti e
+  **mantiene il testo scritto prima** — la riga finale lo dice («Ho rifatto solo gli ultimi 20:00»).
+- **quanto costa**: è il lavoro del percorso file, quindi si paga **dopo**, a diretta finita.
+  Misurato su *Nekron* (213 s, `small` · int8 · CPU ×5, il PC di sviluppo): **29,3 s di muro**
+  e 93,2 s di CPU di tempo reale — cioè un brano di tre minuti si rifinisce in circa mezzo
+  minuto. Sul tuo PC cambia con la velocità della CPU; durante quei secondi **Avvia** e **File…**
+  sono bloccati (il motore è uno solo) e la barra mostra la percentuale.
+- **cosa non fa**: non anticipa il tempo reale (il testo definitivo arriva alla fine), non
+  recupera audio che il driver non ha consegnato (la coda live non scarta nulla: un PC lento aggiunge
+  ritardo, non buchi — la barra lo dice), e non è un sostituto del pulsante **File…** per un brano
+  che hai già sul disco.
+- **la casella**: **Rifinisci alla fine**, stessa riga di *Profilo auto*, **accesa di default**.
+  Se la spegni l'innesco automatico non parte più, ma il pulsante resta.
+
 
 Il pulsante **File…** trascrive un file audio o video già esistente invece di ascoltare
 la scheda audio. Accetta i formati più comuni (`mp3`, `wav`, `m4a`, `aac`, `flac`, `ogg`,

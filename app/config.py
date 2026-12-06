@@ -52,6 +52,9 @@ DEFAULTS = {
     # sul cantato (Nekron senza prompt, brano intero: 4s 30,6%, 6s 40,3%,
     # 12s 54,4% di sovrapposizione) e sul parlato non tocca il tetto scelto
     "auto_profile": True,
+    # la rifinitura e' il pezzo che chiude il gap live/file: a sessione fermata
+    # l'audio registrato viene riascoltato tutto insieme, come dal pulsante File
+    "refine_final": True,
     "voice_isolation": False,
     "auto_level": False,
     "perf_panel": False,
