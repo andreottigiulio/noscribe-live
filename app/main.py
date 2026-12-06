@@ -1,3 +1,4 @@
+import errno
 import logging
 import math
 import os
@@ -50,6 +51,19 @@ MODEL_BYTES = {
 }
 
 
+def _reason(exc):
+    """Perche' il filesystem ha detto no, in parole dell'utente e senza percorsi."""
+    reasons = {errno.ENOSPC: "il disco e' pieno",
+               errno.EACCES: "non c'e' il permesso di scrivere",
+               errno.EPERM: "non c'e' il permesso di scrivere",
+               errno.EROFS: "l'unita' e' protetta in scrittura",
+               errno.ENAMETOOLONG: "il nome del file e' troppo lungo",
+               errno.ENOENT: "la cartella non esiste piu'",
+               errno.EBADF: "il file e' chiuso",
+               errno.EINVAL: "il percorso non e' valido"}
+    return reasons.get(getattr(exc, "errno", None)) or str(exc)
+
+
 def _size_text(num_bytes):
     if num_bytes >= 1024 ** 3:
         return "%.1f GB" % (num_bytes / 1024.0 ** 3)
@@ -63,6 +77,12 @@ PAUSE_CHOICES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0)
 REFINE_KEEP_S = 20 * 60.0      # ~38 MB di int16 a 16 kHz, oltre i quali si tiene la coda
 REFINE_MIN_S = 45.0            # sotto questa durata il filo e' gia' il file: non serve
 REFINE_PROFILES = ("musica", "continuo")
+# Un guaio del programma non deve restare nei log: questi sono i secondi dopo
+# i quali il silenzio della trascrizione diventa un avviso in finestra.
+CAPTURE_STALL_S = 8.0          # la sorgente ha smesso di consegnare campioni
+TEXT_STALL_S = 60.0            # motore zitto con audio presente e coda vuota
+LOST_NOTE_MIN = 3              # discontinuita' del driver prima di parlarne
+PROBLEM_REPEAT_S = 60.0        # lo stesso guaio non riempie la finestra ogni blocco
 SOURCE_MODES = [
     ("Periferica di input", "device"),
     ("Audio di sistema (loopback)", "loopback"),
@@ -229,6 +249,22 @@ class App(tk.Tk):
         self.refine_thread = None
         self.refine_info = None
         self.session_labels = {}
+        # i guai del programma si vedono in finestra, non solo nel log: vedi _problem()
+        self._problems = {}
+        self._problem_order = []
+        self._bad = {}
+        self._session_open = False
+        self._report_done = True
+        self._in_fault = False
+        self._cap_last_t = 0.0
+        self._engine_last_t = 0.0
+        self._watch_last = 0.0
+        self._lost_reported = 0
+        self._stall_cap = False
+        self._stall_engine = False
+        # un pulsante che fa eccezione, di default, scrive solo su un stderr che con
+        # pythonw nessuno vede: qui l'errore diventa una riga in finestra
+        self.report_callback_exception = self._on_callback_error
         self.dropped = 0
         self._prev_capture = None
         self._repeat_run = 0
@@ -321,6 +357,8 @@ class App(tk.Tk):
                         font=("Segoe UI", 8, "bold"))
         style.configure("Status.TLabel", foreground="#4b5563", font=("Segoe UI", 8))
         style.configure("StatusLag.TLabel", foreground="#dc2626",
+                        font=("Segoe UI", 8, "bold"))
+        style.configure("StatusBad.TLabel", foreground="#b45309",
                         font=("Segoe UI", 8, "bold"))
         style.configure("Title.TLabel", font=("Segoe UI", 12, "bold"))
         style.configure("Sub.TLabel", foreground="#6b7280", font=("Segoe UI", 8))
@@ -600,7 +638,7 @@ class App(tk.Tk):
             return
         if mode == "dshow" and self.cfg.get("scrcap_attempted"):
             self.cfg["scrcap_attempted"] = False
-            config.save(self.cfg)
+            self._save_cfg()
         positions = {d["index"]: pos for pos, d in enumerate(self.devices)}
         if mode == "loopback":
             saved = self.cfg.get("loopback_index")
@@ -654,7 +692,7 @@ class App(tk.Tk):
         pos = self.mode_combo.current()
         self.source_mode = SOURCE_MODES[pos][1] if 0 <= pos < len(SOURCE_MODES) else "device"
         self.cfg["source_mode"] = self.source_mode
-        config.save(self.cfg)
+        self._save_cfg()
         self._refresh_devices()
 
     def _on_device_selected(self, _event=None):
@@ -686,7 +724,7 @@ class App(tk.Tk):
                     "Suggerimento: per l'audio di sistema usa la virtual cable (es. «CABLE Output» di VB-Audio), "
                     "oppure passa a «Audio di sistema (loopback)»."
                 )
-        config.save(self.cfg)
+        self._save_cfg()
 
     def _offer_dshow_setup(self):
         if self._closing or self._dshow_setup_open:
@@ -723,7 +761,7 @@ class App(tk.Tk):
                     return
                 # DLL assenti: l'installazione non è presente, si può riproporla.
                 self.cfg["scrcap_attempted"] = False
-                config.save(self.cfg)
+                self._save_cfg()
             size = dshow_mod.SCRCAP_SIZE / 1e6
             if not messagebox.askyesno(
                 "DirectShow — dispositivo mancante",
@@ -848,7 +886,7 @@ class App(tk.Tk):
     def _on_model_selected(self, _event=None):
         model = self.model_combo.get()
         self.cfg["model"] = model
-        config.save(self.cfg)
+        self._save_cfg()
         if not engine_mod.model_downloaded(model):
             self.status_var.set(
                 "Modello %s non installato — premi Avvia per scaricarlo" % model
@@ -866,7 +904,7 @@ class App(tk.Tk):
         pos = self.seg_combo.current()
         if 0 <= pos < len(SEGMENT_CHOICES):
             self.cfg["segment_seconds"] = SEGMENT_CHOICES[pos]
-            config.save(self.cfg)
+            self._save_cfg()
 
     def _pause_seconds(self):
         try:
@@ -879,7 +917,7 @@ class App(tk.Tk):
         pos = self.pause_combo.current()
         if 0 <= pos < len(PAUSE_CHOICES):
             self.cfg["pause_seconds"] = PAUSE_CHOICES[pos]
-            config.save(self.cfg)
+            self._save_cfg()
 
     # ---------- models ----------
 
@@ -1054,14 +1092,14 @@ class App(tk.Tk):
         pos = self.lang_combo.current()
         if 0 <= pos < len(LANGUAGES):
             self.cfg["language"] = LANGUAGES[pos][1]
-            config.save(self.cfg)
+            self._save_cfg()
 
     def _on_compute_changed(self):
         if self.compute_var.get() == "gpu" and not self.cuda_count:
             self.compute_var.set("cpu")
             return
         self.cfg["compute"] = self.compute_var.get()
-        config.save(self.cfg)
+        self._save_cfg()
         self._update_engine_label()
 
     def _on_translate_changed(self, _event=None):
@@ -1072,7 +1110,7 @@ class App(tk.Tk):
         pos = self.trans_target_combo.current()
         if 0 <= pos < len(TRANSLATE_TARGETS):
             self.cfg["translate_target"] = TRANSLATE_TARGETS[pos][1]
-        config.save(self.cfg)
+        self._save_cfg()
         self._update_translate_status()
 
     def _update_translate_status(self):
@@ -1156,7 +1194,7 @@ class App(tk.Tk):
         if key is None:
             return
         self.cfg["deepl_api_key"] = key.strip()
-        config.save(self.cfg)
+        self._save_cfg()
         self._update_translate_status()
 
     def _update_engine_label(self):
@@ -1170,7 +1208,7 @@ class App(tk.Tk):
         value = bool(self.on_top_var.get())
         self.attributes("-topmost", value)
         self.cfg["always_on_top"] = value
-        config.save(self.cfg)
+        self._save_cfg()
 
     # ---------- session ----------
 
@@ -1450,7 +1488,8 @@ class App(tk.Tk):
             return translate_mod.LocalTranslator(tr_cfg["target"], device=tr_cfg["device"])
         except Exception as exc:
             log.warning("traduzione non avviata: %s", exc)
-            self.ui_q.put(("warn", "Traduzione disattivata: %s" % exc))
+            self._problem("translate", "Traduzione disattivata: %s. Il testo resta "
+                          "quello originale." % exc, "traduzione ferma", "warn")
             return None
 
     def _ensure_model_ui(self, model):
@@ -1519,6 +1558,10 @@ class App(tk.Tk):
                 audio_name = os.path.basename(audio_path)
             except Exception as exc:
                 log.warning("registrazione audio sessione non disponibile: %s", exc)
+                self._problem("ogg", "Non riesco ad aprire il file audio della sessione: "
+                              "%s. Il testo continua, ma l'audio di questi %d minuti non "
+                              "viene registrato." % (exc, int(REFINE_KEEP_S // 60)),
+                              "audio non salvato", "bad")
                 self.session_audio_path = None
         self.cues = []
         self.dropped = 0
@@ -1526,6 +1569,18 @@ class App(tk.Tk):
         self._raw_start_s = 0.0
         self._raw_end_s = 0.0
         self._capture_tap = True
+        # il conto dei guai riparte con la sessione
+        self._problems = {}
+        self._problem_order = []
+        self._bad = {}
+        self._session_open = True
+        self._report_done = False
+        self._cap_last_t = time.time()
+        self._engine_last_t = time.time()
+        self._watch_last = 0.0
+        self._lost_reported = 0
+        self._stall_cap = False
+        self._stall_engine = False
         self._prev_capture = None
         self._repeat_run = 0
         self._repeat_warned = False
@@ -1636,8 +1691,14 @@ class App(tk.Tk):
             log.info("diagnostica audio salvata: %s", path)
         except Exception:
             log.exception("scrittura diagnostica audio fallita")
+            self._problem("diag", "Il file di diagnostica audio non si scrive: l'analisi "
+                          "dei livelli di questa sessione non sara' disponibile.",
+                          "diagnostica spenta", "warn")
 
     def _worker(self, session_queue, stop_event, eng, translator, recorder=None):
+        # il timbro della sessione: le righe che arrivano dopo che n'e' stata
+        # avviata un'altra non vanno nel suo testo ne' nel suo file
+        stamp = self.session_stamp
         diag = self.audio_diag
         last_diag_log = time.time()
         prev_feed = None
@@ -1651,7 +1712,9 @@ class App(tk.Tk):
                                    "la musica e i rumori vengono rimossi."))
                 except Exception as exc:
                     log.exception("isolamento voce non disponibile")
-                    self.ui_q.put(("warn", "Isolamento voce non disponibile: %s" % exc))
+                    self._problem("isolate", "Isolamento voce non disponibile: %s. "
+                                  "Trascrivo l'audio com'e'." % exc,
+                                  "isolatore spento", "warn")
             else:
                 self.ui_q.put(("warn", "Isolamento voce: modello non scaricato, "
                                "trascrivo l'audio com'è."))
@@ -1676,13 +1739,22 @@ class App(tk.Tk):
                     self.backlog_s = max(0.0, self.backlog_s - duration)
                 diag.add("worker_chunks")
                 if probe is not None:
-                    probe.push(audio)
-                    if not auto_state and probe.done:
-                        auto_state = 1
-                        self._apply_profile(probe)
-                    elif auto_state == 1 and probe.trial_ready:
-                        auto_state = 2
-                        self._start_trial(probe, eng)
+                    # il profilo automatico e' una comodita': se si rompe non deve
+                    # portarsi dietro la trascrizione
+                    try:
+                        probe.push(audio)
+                        if not auto_state and probe.done:
+                            auto_state = 1
+                            self._apply_profile(probe)
+                        elif auto_state == 1 and probe.trial_ready:
+                            auto_state = 2
+                            self._start_trial(probe, eng)
+                    except Exception as exc:
+                        log.exception("profilo auto fallito")
+                        probe = None
+                        self._problem("profile", "Il profilo automatico non ha funzionato: "
+                                      "%s. Proseguo con blocco e pausa che hai scelto." % exc,
+                                      "auto profilo spento", "warn")
                 if sep is not None and self.iso_bypass:
                     sep = None
                     log.info("profilo auto: musica, isolatore voce saltato")
@@ -1697,8 +1769,9 @@ class App(tk.Tk):
                             out = sep.process(feed)
                         except Exception:
                             log.exception("isolamento voce fallito")
-                            self.ui_q.put(("warn", "Isolamento voce interrotto: "
-                                           "continuo con l'audio originale."))
+                            self._problem("isolate", "Isolamento voce interrotto: "
+                                          "continuo con l'audio originale.",
+                                          "isolatore spento", "warn")
                             sep = None
                         else:
                             if not len(out):
@@ -1712,8 +1785,8 @@ class App(tk.Tk):
                             feed = lvl.process(feed)
                         except Exception:
                             log.exception("livellamento voce fallito")
-                            self.ui_q.put(("warn", "Livella voce interrotto: "
-                                           "continuo con il volume originale."))
+                            self._problem("level", "Livella voce interrotto: continuo con "
+                                          "il volume originale.", "livello spento", "warn")
                             lvl = None
                 if wave is not None:
                     wave.add("motore", feed)
@@ -1731,6 +1804,10 @@ class App(tk.Tk):
                             recorder.write(feed)
                         except Exception as exc:
                             log.warning("scrittura audio sessione fallita: %s", exc)
+                            self._problem("ogg",
+                                          "Non riesco a salvare l'audio della sessione su "
+                                          "file: %s. Il testo continua a scriversi, ma il "
+                                          ".ogg si ferma qui." % exc, "audio non salvato", "warn")
                             try:
                                 recorder.close()
                             except Exception:
@@ -1739,7 +1816,7 @@ class App(tk.Tk):
                             recorder = None
                 last_end_ts = end_ts
                 translator = self._transcribe_feed(
-                    eng, translator, feed, end_ts, diag)
+                    eng, translator, feed, end_ts, diag, stamp)
                 if time.time() - last_diag_log >= 15:
                     last_diag_log = time.time()
                     extra = ""
@@ -1749,21 +1826,35 @@ class App(tk.Tk):
                         extra += " | livello %.2fx" % lvl.gain
                     log.info(diag.summary(self._diag_lost(),
                                             self._diag_recorded()) + extra)
+        except Exception as exc:
+            # un'eccezione che esce dal ciclo uccide il filo: senza questa riga la
+            # finestra resterebbe "In ascolto" con il testo fermo
+            log.exception("filo di lavoro interrotto")
+            self._problem("worker_dead",
+                          "Il filo di trascrizione si e' bloccato: %s. Ferma la sessione "
+                          "e riavvia: il testo gia' scritto resta in finestra e sul file."
+                          % exc, "trascrizione ferma", "bad")
         finally:
             if sep is not None:
                 try:
                     tail = sep.flush()
-                except Exception:
+                except Exception as exc:
                     log.exception("flush isolamento voce fallito")
+                    self._problem("tail", "Gli ultimi istanti audio trattenuti "
+                                  "dall'isolamento voce non sono stati lavorati: %s." % exc,
+                                  "finale perso", "warn")
                     tail = None
                 if tail is not None and len(tail) >= 4000 and last_end_ts is not None:
                     diag.add("engine_in", len(tail))
                     try:
                         if lvl is not None:
                             tail = lvl.process(tail)
-                        self._transcribe_feed(eng, translator, tail, last_end_ts, diag)
-                    except Exception:
+                        self._transcribe_feed(eng, translator, tail, last_end_ts, diag, stamp)
+                    except Exception as exc:
                         log.exception("trascrizione coda di flush fallita")
+                        self._problem("tail", "Le ultime parole in coda non sono state "
+                                      "lavorate: %s. Manca all'appello qualche secondo "
+                                      "finale." % exc, "finale perso", "warn")
             if lvl is not None and lvl.samples:
                 log.info("livello voce: gain medio %.2fx (min %.2f, max %.2f), "
                          "%d frame su limiter", lvl.avg_gain(), lvl.gain_min,
@@ -1775,15 +1866,25 @@ class App(tk.Tk):
                              recorder.path, recorder.duration_s)
                 except Exception as exc:
                     log.warning("chiusura audio sessione fallita: %s", exc)
+                    self._problem("ogg", "Il file audio della sessione non si e' chiuso "
+                                  "bene: %s. Potrebbe risultare incompleto." % exc,
+                                  "audio non salvato", "warn")
             log.info(diag.summary(self._diag_lost(), self._diag_recorded()))
             self._end_audio_diag()
 
-    def _transcribe_feed(self, eng, translator, feed, end_ts, diag):
+    def _transcribe_feed(self, eng, translator, feed, end_ts, diag, stamp=None):
         """Trascrive un blocco e lo emette; restituisce il traduttore aggiornato."""
+        stamp = self.session_stamp if stamp is None else stamp
         duration = len(feed) / 16000.0
         started = time.time()
         diag.add("engine_chunks")
-        self._check_spoken_language(eng, feed)
+        try:
+            self._check_spoken_language(eng, feed)
+        except Exception as exc:
+            log.exception("controllo della lingua parlata fallito")
+            self._problem("lang_check", "Il controllo della lingua parlata non funziona "
+                          "(%s): trascrivo comunque con la lingua scelta." % exc,
+                          "controllo lingua", "warn")
         try:
             with perf_mod.stage(self.perf, "motore", duration):
                 # senza prompt di contenuto: le ultime parole come initial_prompt
@@ -1795,9 +1896,13 @@ class App(tk.Tk):
                 )
         except Exception as exc:
             log.exception("errore di trascrizione")
-            self.ui_q.put(("error", "Errore trascrizione: %s" % exc))
+            self._engine_last_t = time.time()
+            self._problem("engine", "Un blocco da %.0f s non e' stato lavorato: %s. "
+                          "Il testo salta questo pezzo." % (duration, exc),
+                          "blocchi persi", "bad")
             return translator
         elapsed = time.time() - started
+        self._engine_last_t = time.time()
         text = self._clean_text(text, duration)
         log.info(
             "chunk %.1fs: infer %.2fs (%.2fx) coda %.1fs",
@@ -1815,10 +1920,11 @@ class App(tk.Tk):
                     translated = translator.translate(text, src_lang=detected)
             except Exception as exc:
                 log.warning("traduzione fallita: %s", exc)
-                self.ui_q.put(("warn", "Traduzione non disponibile: %s" % exc))
+                self._problem("translate", "Traduzione non disponibile: %s. Da qui in poi "
+                              "tieno il testo originale." % exc, "traduzione ferma", "warn")
                 translator = None
         self.ui_q.put(
-            ("line", self._fmt_ts(end_ts), text, elapsed, duration,
+            ("line", stamp, self._fmt_ts(end_ts), text, elapsed, duration,
              translated, max(0.0, end_ts - duration), float(end_ts))
         )
         return translator
@@ -1889,15 +1995,25 @@ class App(tk.Tk):
             best = preanalysis_mod.trial(eng, probe.audio, self._feed_language(),
                                         pause_s=v["pause_seconds"],
                                         prefer=v["segment_seconds"])
-        except Exception:
+        except Exception as exc:
             log.exception("prova del profilo fallita")
+            self._problem("trial", "La prova dei tagli sul tuo audio non e' riuscita: %s. "
+                          "Tengo il profilo dedotto dai primi %d secondi."
+                          % (exc, int(probe.window_s)), "prova saltata", "warn")
             best = None
         if self.state != "running":
             return
         if best is not None and best["changed"]:
             self._set_cuts(best["cap"], v["pause_seconds"], "%s (prova)" % v["profile"])
         if (self.cfg.get("language") or "auto") == "auto":
-            lang, conf = eng.detect_language(probe.audio)
+            try:
+                lang, conf = eng.detect_language(probe.audio)
+            except Exception as exc:
+                log.exception("rilevamento lingua del profilo fallito")
+                self._problem("trial_lang", "La lingua non e' stata riconosciuta dal "
+                              "profilo automatico: %s. Trascrivo con Lingua = auto." % exc,
+                              "lingua non rilevata", "warn")
+                return
             if lang and conf >= LANG_CHECK_CONFIDENCE:
                 self.auto_lang = lang
                 self.ui_q.put(("audio_info", "Profilo auto: lingua %s (%.0f%%)"
@@ -1949,7 +2065,189 @@ class App(tk.Tk):
         self.status_lbl.configure(style="Status.TLabel")
         self.status_var.set("Fermato")
         self.session_lbl.set("")
+        if self.worker is not None and self.worker.is_alive():
+            # il filo sta ancora smaltendo la coda: il resoconto arriva quando ha finito
+            self._report_done = False
+            self.status_var.set("Fermato · recupero del testo in coda")
+        else:
+            self._report_done = True
+            self._session_problem_summary()
         self._maybe_auto_refine()
+
+    # ---------- guai del programma ----------
+
+    def _save_cfg(self):
+        """Impostazioni su disco: se non si salvano va detto, perche' al prossimo
+        avvio l'utente ritrovera' i valori precedenti senza capirne il perche'."""
+        exc = config.save(self.cfg)
+        if exc is not None:
+            log.warning("salvataggio impostazioni fallito: %s", exc)
+            self._problem("config", "Le impostazioni non si sono salvate perche' %s. "
+                          "Valgono adesso, ma al prossimo avvio ritrovi i valori "
+                          "precedenti." % _reason(exc), "settaggi non salvati", "warn")
+
+    def _problem(self, key, text, short="", level="warn"):
+        """Dice all'utente che qualcosa non sta funzionando, da qualunque filo.
+
+        La riga finisce in finestra, la barra di stato resta colorata finche' il
+        guaio non si risolve e il conto si legge a fine sessione: un problema che
+        resta solo nel log e' come non averlo.
+        """
+        self.ui_q.put(("problem", key, text, short, level))
+
+    def _drop_problem(self, key):
+        """Toglie un avviso dalla barra di stato quando la condizione e' finita."""
+        self.ui_q.put(("problem_clear", key))
+
+    def _on_callback_error(self, exc_type, exc_value, exc_tb):
+        """Eccezione dentro un comando dei controlli: la finestra deve dirlo."""
+        log.error("comando dell'interfaccia fallito", exc_info=(exc_type, exc_value, exc_tb))
+        self._ui_fault("un comando dell'interfaccia", exc_value, key="callback")
+
+    def _ui_fault(self, what, exc, key="ui"):
+        """Un errore dell'interfaccia stessa: in finestra, senza fermare il battito."""
+        if self._in_fault:
+            return
+        self._in_fault = True
+        try:
+            self._show_problem(key, "%s è fallito: %s. L'app continua a girare, ma "
+                               "qualche aggiornamento potrebbe non comparire."
+                               % (what, exc), "finestra", "warn")
+        except Exception:
+            log.exception("impossibile mostrare l'avviso in finestra")
+        finally:
+            self._in_fault = False
+
+    def _show_problem(self, key, text, short, level):
+        now = time.time()
+        seen = self._problems.get(key)
+        if seen is not None:
+            seen["count"] += 1
+            seen["last"] = now
+            if now - seen["shown"] < PROBLEM_REPEAT_S:
+                return
+            text = "%s (di nuovo: %d volte in tutto)" % (text, seen["count"])
+        else:
+            seen = {"text": text, "count": 1, "first": now, "last": now, "level": level}
+            self._problem_order.append(key)
+        seen["shown"] = now
+        self._problems[key] = seen
+        log.warning("problema [%s]: %s", key, text)
+        self._insert(None, ("⚠ " if level == "warn" else "✕ ") + text,
+                     "warn" if level == "warn" else "err")
+        if short:
+            self._bad[key] = short
+        if self.state == "running":
+            self._bad_line()
+        else:
+            self.status_var.set(text[:90])
+
+    def _bad_line(self):
+        """La riga di stato della sessione, con sopra gli avvisi ancora aperti."""
+        pending = self.queue.qsize() if self.queue else 0
+        with self._backlog_lock:
+            backlog = self.backlog_s
+        text = "● In ascolto · coda %d" % pending
+        style = "Status.TLabel"
+        if backlog >= 10.0:
+            # la coda è illimitata: niente viene scartato, il ritardo
+            # recupera quando la CPU respira — va solo segnalato bene
+            style = "StatusLag.TLabel"
+            text = ("● In ascolto · RITARDO ~%d s (coda %d · buffer ~%.0f MB) — "
+                    "il PC non tiene il passo, niente audio scartato"
+                    % (int(round(backlog)), pending, backlog * 64000.0 / 1e6))
+        elif backlog >= 1.0:
+            text += " · ritardo ~%d s" % int(round(backlog))
+        if self._bad:
+            style = "StatusBad.TLabel"
+            text += " · ⚠ " + " · ".join(self._bad.values())
+        self.status_lbl.configure(style=style)
+        self.status_var.set(text)
+
+    def _watch_worker_end(self):
+        """A filo chiuso (dopo il fermo) e' il momento del resoconto di sessione."""
+        if self.worker is None or self._report_done or self.state == "running":
+            return
+        if self.worker.is_alive():
+            return
+        self._session_problem_summary()
+        if "recupero" in self.status_var.get():
+            self.status_var.set("Fermato")
+
+    def _watch_problem_signals(self):
+        """Il silenzio del programma e' un guaio: se il filo di lavoro, la cattura o
+        il motore si fermano la finestra deve parlarne mentre succede, non dopo."""
+        now = time.time()
+        if now - self._watch_last < 1.0:
+            return
+        self._watch_last = now
+        if self.worker is not None and not self.worker.is_alive():
+            # la coda non viene piu' letta da nessuno: l'audio arriva, il testo no
+            self._problem("worker_dead",
+                          "Il filo di trascrizione si e' fermato mentre la sessione era "
+                          "attiva: non uscira' piu' nessun testo. Ferma e riavvia.",
+                          "trascrizione ferma", "bad")
+            self._session_open = False
+            return
+        cap_s = now - self._cap_last_t
+        stalled = cap_s > CAPTURE_STALL_S
+        if stalled != self._stall_cap:
+            self._stall_cap = stalled
+            if stalled:
+                self._problem("capture_stall",
+                              "Nessun campione dalla sorgente da %d s: il dispositivo ha "
+                              "smesso di consegnare audio. Controlla che la riproduzione "
+                              "cada e che la sorgente scelta sia ancora collegata."
+                              % int(cap_s), "sorgente muta", "bad")
+            else:
+                self._drop_problem("capture_stall")
+        if stalled:
+            return
+        with self._backlog_lock:
+            backlog = self.backlog_s
+        # con la coda piena il motore sta solo recuperando: lo dice gia' il ritardo
+        quiet = backlog < 1.0 and now - self._engine_last_t > TEXT_STALL_S
+        if quiet != self._stall_engine:
+            self._stall_engine = quiet
+            if quiet:
+                self._problem("engine_stall",
+                              "L'audio arriva e la coda e' vuota, ma da %d s il motore non "
+                              "porta a termine un blocco: la trascrizione e' ferma."
+                              % int(now - self._engine_last_t), "motore fermo", "bad")
+            else:
+                self._drop_problem("engine_stall")
+        lost = self._diag_lost()
+        if lost - self._lost_reported >= LOST_NOTE_MIN:
+            self._lost_reported = lost
+            self._problem("lost_audio",
+                          "Il driver ha scartato %d blocchi dall'inizio della sessione: "
+                          "sono pezzi di audio che non arriveranno al testo." % lost,
+                          "audio perso", "warn")
+
+    def _session_problem_summary(self):
+        """Quello che e' andato storto, elencato alla fine della sessione."""
+        self._report_done = True
+        self._bad = {}
+        problems = [self._problems[k] for k in self._problem_order]
+        ran = time.time() - self.session_start if self.session_start else 0.0
+        no_lines = self._session_open and not self.transcript and ran > 30.0
+        self._session_open = False
+        if not problems and not no_lines:
+            return
+        self._insert(None, "Resoconto di questa sessione:", "meta")
+        if no_lines:
+            self._insert(
+                None, "· da %s di audio non e' uscita nessuna riga: il motore ha lavorato "
+                      "senza scrivere testo (brano strumentale, voce coperta dalla musica "
+                      "o lingua sbagliata?)" % self._fmt_ts(ran), "warn")
+        for p in problems:
+            extra = " (%d volte)" % p["count"] if p["count"] > 1 else ""
+            self._insert(None, "· %s%s" % (p["text"], extra),
+                         "warn" if p["level"] == "warn" else "err")
+        count = len(problems) + (1 if no_lines else 0)
+        self.status_lbl.configure(style="StatusBad.TLabel")
+        self.status_var.set("Sessione conclusa · %d avvis%s in finestra"
+                            % (count, "o" if count == 1 else "i"))
 
     def _tap_audio(self, block):
         """Copia int16 dell'audio continuo: alla rifinitura serve il tempo reale,
@@ -2092,6 +2390,12 @@ class App(tk.Tk):
                          "meta")
             return
         saved = self._save_live_copy(live_copy)
+        if saved is None:
+            # senza copia il testo dal vivo andrebbe perso: meglio non toccare niente
+            self.status_var.set("Rifinitura non applicata: testo dal vivo non copiato")
+            self._insert(None, "Rifinitura non applicata: non ho potuto salvare il testo "
+                         "dal vivo, quindi in finestra resta quello.", "err")
+            return
         offset = float(info.get("start") or 0.0)
         # il testo gia' scritto prima della finestra rifinita viene mantenuto
         keep = [c for c in self.cues if float(c["start"]) < offset - 0.05]
@@ -2144,8 +2448,11 @@ class App(tk.Tk):
                     if translated:
                         fh.write("      → %s\n" % translated)
             return path
-        except OSError:
+        except OSError as exc:
             log.exception("copia del testo dal vivo non salvata")
+            self._problem("live_copy", "Il testo dal vivo non si puo' copiare in «%s» "
+                          "perche' %s." % (os.path.basename(path), _reason(exc)),
+                          "copia non riuscita", "bad")
             return None
 
     def _rewrite_session(self):
@@ -2184,6 +2491,7 @@ class App(tk.Tk):
         perf = self.perf
         wave = self.wave
         t_perf = time.perf_counter()
+        self._cap_last_t = time.time()
         self.level = float(np.sqrt(np.mean(np.square(block, dtype=np.float64)))) if len(block) else 0.0
         if self._capture_tap:
             self._tap_audio(block)
@@ -2301,7 +2609,7 @@ class App(tk.Tk):
     def _toggle_overlay(self):
         if self.overlay_var.get():
             self.cfg["overlay_enabled"] = True
-            config.save(self.cfg)
+            self._save_cfg()
             self._open_overlay()
         else:
             self._close_overlay()
@@ -2326,18 +2634,18 @@ class App(tk.Tk):
 
     def _save_overlay_alpha(self):
         self._overlay_alpha_save_after = None
-        config.save(self.cfg)
+        self._save_cfg()
 
     def _on_session_save_changed(self):
         self.cfg["save_session_text"] = bool(self.save_text_var.get())
         self.cfg["save_session_audio"] = bool(self.save_audio_var.get())
         self.cfg["save_audio_diag"] = bool(self.save_diag_var.get())
-        config.save(self.cfg)
+        self._save_cfg()
 
     def _on_auto_profile_changed(self):
         on = bool(self.auto_profile_var.get())
         self.cfg["auto_profile"] = on
-        config.save(self.cfg)
+        self._save_cfg()
         if on:
             self._insert(None, "Profilo auto: nei primi %d secondi capisce se arriva "
                          "parlato o un flusso continuo e sistema Blocchi e Pausa di "
@@ -2347,7 +2655,7 @@ class App(tk.Tk):
     def _on_refine_changed(self):
         on = bool(self.refine_var.get())
         self.cfg["refine_final"] = on
-        config.save(self.cfg)
+        self._save_cfg()
         if on:
             self._insert(None, "Rifinisci alla fine: quando fermi una sessione che "
                          "sembra musica, l'audio registrato viene riascoltato tutto "
@@ -2358,7 +2666,7 @@ class App(tk.Tk):
     def _on_auto_level_changed(self):
         on = bool(self.auto_level_var.get())
         self.cfg["auto_level"] = on
-        config.save(self.cfg)
+        self._save_cfg()
         if on:
             self._insert(None, "Livella voce attivo (%s): il volume del parlato viene "
                          "corretto al volo, senza ritardi ne' audio scartato."
@@ -2367,7 +2675,7 @@ class App(tk.Tk):
     def _on_voice_isolation_changed(self):
         on = bool(self.voice_iso_var.get())
         self.cfg["voice_isolation"] = on
-        config.save(self.cfg)
+        self._save_cfg()
         if not on:
             return
         if voice_isolator_mod.model_present():
@@ -2386,7 +2694,7 @@ class App(tk.Tk):
         ):
             self.voice_iso_var.set(False)
             self.cfg["voice_isolation"] = False
-            config.save(self.cfg)
+            self._save_cfg()
             return
         self._voice_dl_running = True
         self.status_var.set("Scarico modello voce…")
@@ -2539,7 +2847,7 @@ class App(tk.Tk):
         self._overlay_drag = None
         self.overlay_var.set(False)
         self.cfg["overlay_enabled"] = False
-        config.save(self.cfg)
+        self._save_cfg()
 
     def _overlay_set_alpha(self, alpha, save=True):
         alpha = min(1.0, max(0.3, float(alpha)))
@@ -2560,7 +2868,7 @@ class App(tk.Tk):
         if label is not None:
             label.configure(text="%d%%" % round(alpha * 100))
         if save:
-            config.save(self.cfg)
+            self._save_cfg()
 
     def _overlay_alpha_wheel(self, event):
         delta = 0.05 if event.delta > 0 else -0.05
@@ -2599,7 +2907,7 @@ class App(tk.Tk):
         self._overlay_geo_after = None
         if self.overlay is not None and self.overlay.winfo_exists():
             self.cfg["overlay_geometry"] = self.overlay.geometry()
-            config.save(self.cfg)
+            self._save_cfg()
 
     def _overlay_reset_geometry(self):
         if self.overlay is not None and self.overlay.winfo_exists():
@@ -2635,7 +2943,7 @@ class App(tk.Tk):
     def _toggle_perf(self):
         if self.perf_var.get():
             self.cfg["perf_panel"] = True
-            config.save(self.cfg)
+            self._save_cfg()
             self._open_perf()
         else:
             self._close_perf()
@@ -2762,7 +3070,7 @@ class App(tk.Tk):
         self.perf_session = {}
         self.perf_var.set(False)
         self.cfg["perf_panel"] = False
-        config.save(self.cfg)
+        self._save_cfg()
 
     def _model_sizes_text(self):
         """Quanto occupano i modelli caricati (RAM; su GPU anche la VRAM)."""
@@ -2943,8 +3251,12 @@ class App(tk.Tk):
                 if refined:
                     fh.write("Rifinitura: testo rigenerato dall'audio della sessione.\n")
                 fh.write("\n")
-        except OSError:
+        except OSError as exc:
             log.exception("impossibile scrivere il file sessione")
+            self._problem("session_file", "Il file «%s» non si può scrivere perche' %s. "
+                          "Il testo resta in finestra, ma non viene salvato."
+                          % (os.path.basename(self.session_path), _reason(exc)),
+                          "testo non salvato", "bad")
 
     def _append_session(self, line):
         if not self.session_path:
@@ -2952,8 +3264,12 @@ class App(tk.Tk):
         try:
             with open(self.session_path, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
-        except OSError:
-            pass
+        except OSError as exc:
+            log.warning("riga non salvata sul file sessione: %s", exc)
+            self._problem("session_file", "Il file «%s» non si può scrivere perche' %s. "
+                          "Il testo resta in finestra, ma non viene salvato."
+                          % (os.path.basename(self.session_path), _reason(exc)),
+                          "testo non salvato", "bad")
 
     def _clear(self):
         if not self.transcript and not self.text.get("1.0", "end-1c").strip():
@@ -3075,7 +3391,7 @@ class App(tk.Tk):
         saved = export_mod.fmt_offset(offset)
         if self.cfg.get("export_offset") != saved:
             self.cfg["export_offset"] = saved
-            config.save(self.cfg)
+            self._save_cfg()
         return offset
 
     def _render_video(self):
@@ -3186,15 +3502,34 @@ class App(tk.Tk):
     # ---------- loop ----------
 
     def _pump_ui(self):
+        """Il battito dell'interfaccia: non deve fermarsi mai in silenzio.
+
+        Un messaggio che fa eccezione viene segnalato e saltato, gli altri della
+        coda vengono comunque lavorati e il rischedulamento avviene sempre, perche'
+        una finestra che smette di aggiornarsi sembra un programma vivo che non lo e'.
+        """
         try:
             while True:
-                self._handle_ui_msg(self.ui_q.get_nowait())
-        except queue.Empty:
-            pass
+                try:
+                    msg = self.ui_q.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._handle_ui_msg(msg)
+                except Exception as exc:
+                    log.exception("messaggio %s non gestito", msg[0])
+                    self._ui_fault("un aggiornamento della finestra", exc)
+        except Exception as exc:
+            log.exception("battito dell'interfaccia interrotto")
+            self._ui_fault("il ciclo dell'interfaccia", exc)
         if self._closing:
             return
 
-        self._draw_level()
+        try:
+            self._draw_level()
+        except Exception as exc:
+            log.exception("livello audio non disegnabile")
+            self._ui_fault("l'indicatore di livello", exc)
         if self._downloading and time.time() - self._dl_last_update > 0.8:
             self._dl_last_update = time.time()
             size_mb = translate_mod.local_model_size() / 1e6
@@ -3227,23 +3562,10 @@ class App(tk.Tk):
                 )
             else:
                 self.status_var.set("Scarico aggiornamento v%s… %s" % (version, _size_text(size)))
+        self._watch_worker_end()
         if self.state == "running":
-            pending = self.queue.qsize() if self.queue else 0
-            with self._backlog_lock:
-                backlog = self.backlog_s
-            if backlog >= 10.0:
-                # la coda è illimitata: niente viene scartato, il ritardo
-                # recupera quando la CPU respira — va solo segnalato bene
-                self.status_lbl.configure(style="StatusLag.TLabel")
-                self.status_var.set(
-                    "● In ascolto · RITARDO ~%d s (coda %d · buffer ~%.0f MB) — "
-                    "il PC non tiene il passo, niente audio scartato"
-                    % (int(round(backlog)), pending, backlog * 64000.0 / 1e6)
-                )
-            else:
-                self.status_lbl.configure(style="Status.TLabel")
-                extra = " · ritardo ~%d s" % int(round(backlog)) if backlog >= 1.0 else ""
-                self.status_var.set("● In ascolto · coda %d%s" % (pending, extra))
+            self._watch_problem_signals()
+            self._bad_line()
         self.after(100, self._pump_ui)
 
     def _handle_ui_msg(self, msg):
@@ -3388,7 +3710,7 @@ class App(tk.Tk):
             log.warning("audio: %s", msg[1])
         elif kind == "audio_error":
             log.error("audio interrotto: %s", msg[1])
-            self._insert(None, "Audio interrotto: %s" % msg[1], "err")
+            self._show_problem("audio_dead", "Audio interrotto: %s" % msg[1], "", "bad")
             if self.state == "running":
                 self._stop()
             self.status_var.set("Audio interrotto")
@@ -3445,7 +3767,7 @@ class App(tk.Tk):
             if code in (0, 3010):
                 log.info("screen-capture-recorder installato (codice %s)", code)
                 self.cfg["scrcap_attempted"] = True
-                config.save(self.cfg)
+                self._save_cfg()
                 self._insert(
                     None,
                     "screen-capture-recorder installato (codice %s); filtri registrati 32/64 bit."
@@ -3481,7 +3803,7 @@ class App(tk.Tk):
                     dshow_mod.INSTALL_DIRS,
                 )
                 self.cfg["scrcap_attempted"] = True
-                config.save(self.cfg)
+                self._save_cfg()
                 self._insert(
                     None,
                     "setup completato ma le DLL del filtro non sono state trovate.", "err"
@@ -3502,7 +3824,7 @@ class App(tk.Tk):
                     "screen-capture-recorder installato ma regsvr32 ha fallito (codice 4)"
                 )
                 self.cfg["scrcap_attempted"] = True
-                config.save(self.cfg)
+                self._save_cfg()
                 self._insert(
                     None,
                     "setup completato, ma la registrazione del filtro non è riuscita (codice 4).",
@@ -3546,7 +3868,7 @@ class App(tk.Tk):
                     self._restart_app()
                 return
             self.cfg["scrcap_attempted"] = True
-            config.save(self.cfg)
+            self._save_cfg()
             if code == 3:
                 self._insert(None, "DLL del filtro non trovate: installazione assente.", "err")
                 messagebox.showwarning(
@@ -3647,11 +3969,23 @@ class App(tk.Tk):
             self.status_var.set("Rifinitura non riuscita")
             self._insert(None, msg[1], "err")
             log.error("%s", msg[1])
+        elif kind == "problem":
+            _, key, text, short, level = msg
+            self._show_problem(key, text, short, level)
+        elif kind == "problem_clear":
+            if self._bad.pop(msg[1], None) is not None and self.state == "running":
+                self._bad_line()
         elif kind == "error":
             self._insert(None, msg[1], "err")
             self.status_var.set(msg[1])
         elif kind == "line":
-            _, ts, text, elapsed, duration, translated, start, end = msg
+            _, stamp, ts, text, elapsed, duration, translated, start, end = msg
+            if stamp != self.session_stamp:
+                # la coda di una sessione fermata mentre ne partiva un'altra:
+                # scriverla adesso significherebbe metterla nel file sbagliato
+                log.info("riga della sessione %s scartata: %s", stamp, text[:60])
+                self.dropped += 1
+                return
             self._insert(ts, text)
             self.transcript.append((ts, text, translated or ""))
             self.cues.append(
@@ -3770,7 +4104,7 @@ class App(tk.Tk):
         elif not enabled:
             self._stop_tray()
         self.cfg["close_to_tray"] = enabled
-        config.save(self.cfg)
+        self._save_cfg()
 
     def _ensure_tray(self):
         if self.tray is not None:
@@ -3829,7 +4163,7 @@ class App(tk.Tk):
             self.audio.stop()
         finally:
             self._stop_tray()
-            config.save(self.cfg)
+            self._save_cfg()
             self.destroy()
 
 
@@ -3846,11 +4180,29 @@ if __name__ == "__main__":
     except Exception:
         import traceback
 
+        detail = traceback.format_exc()
         try:
             config.ensure_dirs()
             with open(os.path.join(config.LOGS_DIR, "crash.log"), "a", encoding="utf-8") as fh:
                 fh.write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
-                fh.write(traceback.format_exc() + "\n")
+                fh.write(detail + "\n")
+        except Exception:
+            pass
+        # pythonw non ha console: senza questo finestrino il programma sparisce e
+        # basta, e l'utente non puo' sapere cosa e' successo
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror(
+                "noScribe Live",
+                "Il programma si e' chiuso per un errore imprevisto.\n\n"
+                "Ultimo errore: %s\n\nI dettagli completi sono in logs\\crash.log "
+                "(allegarlo se chiedi aiuto)." % (detail.strip().splitlines() or ["?"])[-1],
+            )
+            root.destroy()
         except Exception:
             pass
         raise

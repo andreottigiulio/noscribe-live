@@ -105,6 +105,19 @@ build.cmd
   `transcripts\sessione-<orario>-dal-vivo.txt`. Costa tempo **dopo** (10 minuti di brano ≈ metà del
   loro tempo in CPU sul tuo PC), non ruba nulla alla diretta, e si può annullare. Vedi
   **Rifinire una sessione**.
+- **Niente più guai nascosti**: qualunque cosa si rompa — il filo di trascrizione che muore, la
+  sorgente che smette di consegnare audio, il motore che resta zitto 60 s, il disco pieno che
+  non fa scrivere il file di sessione, la traduzione che non risponde, l'isolatore che non parte,
+  le impostazioni che non si salvano — ora **si vede in finestra**: riga `⚠`/`✕`, barra di stato
+  colorata finché il guaio è aperto e un **Resoconto di questa sessione** quando fermi, con il
+  numero di volte per ciascun problema. Prima tutto questo finiva solo in `logs\app.log`, e il
+  sintomo era una finestra che diceva «In ascolto» con il testo fermo. Vedi
+  **Se qualcosa non va: gli avvisi in finestra**.
+- **La rifinitura non sostituisce se non ha copiato**: se il testo dal vivo non si riesce a
+  salvare in `-dal-vivo.txt`, lo scambio **non avviene** e in finestra resta quello scritto durante
+  la sessione (prima, nel raro caso, andava perso).
+- **Una sessione non contamina la successiva**: le righe in coda da una sessione fermata mentre
+  ne partiva un'altra vengono scartate (e contate) invece di finire nel testo e nel file sbagliati.
 - **Costo**: la prova costa una trascrizione per tetto su 36 s di audio, ~20-30 s di CPU una
   volta sola all'inizio di una sessione *continuo*/*musica*. Se il PC è lento, in quei secondi
   la coda si allunga e compare l'avviso di ritardo come per gli altri carichi.
@@ -407,6 +420,64 @@ con PyAV/ffmpeg, quindi non serve convertirlo prima.
 La decodifica carica in memoria l'audio a 16 kHz mono: per file molto lunghi serve RAM
 sufficiente (circa 110 MB per ora di audio, oltre al modello).
 
+### Se qualcosa non va: gli avvisi in finestra
+
+Un guaio che resta scritto solo in `logs\app.log` è un guaio che non sai: il testo si
+ferma e la finestra continua a dire «In ascolto». Dalla v1.0.25 **nessun problema interno
+resta silenzioso** — ogni errore compare in tre punti:
+
+- **una riga nel testo**: `⚠` ambra per ciò che degrada il lavoro, `✕` rossa per ciò che
+  ti fa perdere contenuto;
+- **la barra di stato colorata** (ambra) con l'elenco degli avvisi **ancora aperti**, per
+  esempio `● In ascolto · coda 3 · ⚠ traduzione ferma`. Quando la condizione finisce
+  l'etichetta sparisce da sola;
+- il **Resoconto di questa sessione** che esce quando premi **Ferma**: una riga per guaio,
+  con quante volte si è ripetuto (`(7 volte)`) e una riga finale che riassume
+  `N avvisi in finestra`. Se la sessione non ha prodotto **nessuna riga** dopo 30 s, il
+  resoconto lo dice comunque (`nessuna riga`): «non ha funzionato» non resta confuso con
+  «non c'era parlato».
+
+Gli avvisi che puoi incontrare, con cosa fare:
+
+- **`trascrizione ferma`** — il filo che lavora l'audio si è bloccato: da lì in poi non
+  uscirebbe più testo. **Ferma e riavvia**; ciò che è già scritto resta in finestra e nel
+  file di sessione.
+- **`sorgente muta`** — da 8 s non arriva nessun campione d'audio: la riproduzione è ferma,
+  l'uscita di Windows è cambiata o il dispositivo è stato scollegato. Ricontrolla la
+  sorgente e premi **Ricarica**.
+- **`motore fermo`** — l'audio arriva e la coda è vuota, ma da 60 s il modello non conclude
+  un blocco. Ferma la sessione; se si ripete, usa un modello più leggero.
+- **`audio perso`** — il driver ha scartato alcuni blocchi: sono pezzi che non diventeranno
+  testo. Di norma è un attimo di carico; se il conto sale, cambia modalità di cattura
+  (loopback → DirectShow) o alleggerisci il modello.
+- **`blocchi persi`** — un blocco non è stato lavorato (errore del motore): il testo salta
+  quel pezzo, il resto continua. La rifinitura finale può recuperarlo.
+- **`testo non salvato`** / **`audio non salvato`** — il file della sessione (o l'OGG) non si
+  può scrivere: **disco pieno**, **permessi**, **cartella spostata o cancellata**. Il testo
+  resta in finestra: usa **Copia**/**Salva** altrove e libera spazio.
+- **`settaggi non salvati`** — `config.json` non si è salvato: le scelte valgono adesso, ma
+  al prossimo avvio ritrovi i valori precedenti.
+- **`traduzione ferma`** — DeepL o il modello locale non rispondono (rete, chiave, quota,
+  memoria): le frasi escono **senza traduzione**, la trascrizione continua.
+- **`isolatore spento`** / **`livello spento`** — il modulo si è avviato male o ha fallito a
+  metà: la sessione prosegue **senza** di lui, e questo è l'unico modo per saperlo.
+- **`prova saltata`** / **`auto profilo spento`** — il Profilo auto non ha potuto provare i
+  tetti col motore: restano i tuoi valori di **Blocchi** e **Pausa**.
+- **`lingua non rilevata`** — il controllo della lingua parlata non ha funzionato, quindi
+  l'avviso sulla lingua resta spento.
+- **`finale perso`** — l'ultimo pezzo in coda dopo il fermo non è stato lavorato.
+- **`copia non riuscita`** — durante la rifinitura non si è potuto salvare il testo dal vivo
+  in `-dal-vivo.txt`: **la rifinitura non viene applicata**, in finestra resta il testo dal
+  vivo. Meglio così che perdere quello scritto durante la sessione.
+- **`finestra`** — un pulsante o una casella hanno dato errore: l'app continua a girare, ma
+  qualche aggiornamento potrebbe non comparire.
+
+Il rosso **`RITARDO ~N s`** nella barra non è un guaio: la coda è illimitata, quindi non
+viene buttato via niente e il testo recupera quando la CPU respira.
+
+Se l'app si chiude per un errore imprevisto, ora compare una finestra che lo dice con i
+dettagli in `logs\crash.log` — non sparisce e basta.
+
 ### Aggiornamenti
 
 All'avvio l'app interroga le release GitHub e, se ne esiste una più recente, lo segnala
@@ -629,6 +700,10 @@ lo sviluppo e non sono più distribuiti.
   in esclusiva e premi **Ricarica**.
 - *GPU non rilevata*: aggiorna il driver NVIDIA e riesegui `setup.ps1` (oppure `setup.ps1 -Cuda`).
 - *L'avvio fallisce*: controlla `logs/app.log` e `logs/crash.log`.
+- *Il testo si ferma e non capisci perché*: non serve più aprire i log — la barra di stato
+  resta colorata con l'avviso ancora aperto (`⚠ sorgente muta`, `⚠ trascrizione ferma`,
+  `⚠ testo non salvato`…) e a sessione fermata esce il **Resoconto**. Vedi
+  **Se qualcosa non va: gli avvisi in finestra**.
 - *Mancano pezzi di parlato*: attiva **Log audio** e guarda `logs/audio-<data>.txt` (o le
   righe `diag audio:` in `logs/app.log`). Se `catturati` cresce meno del tempo trascorso o
   `persi_driver`/`buchi` aumentano, l'audio si perde nella cattura (loopback o driver);

@@ -325,3 +325,18 @@ Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscr
 - **Buffer della sessione**: l'audio grezzo (int16, 16 kHz) viene tenuto in memoria per gli
   ultimi **20 minuti** (~38 MB). Se la sessione è più lunga la rifinitura copre la coda e
   mantiene il testo scritto prima, come dice la riga finale.
+- **Niente guai nascosti**: ogni problema interno ora si vede in finestra — riga `⚠` ambra o
+  `✕` rossa, barra di stato colorata con l'avviso ancora aperto, e **Resoconto di questa
+  sessione** a fermo con il conteggio delle ripetizioni. Coperti: filo di trascrizione morto
+  (prima la finestra restava «In ascolto» col testo fermo), sorgente muta da 8 s, motore zitto
+  da 60 s, blocchi non lavorati, perdite segnalate dal driver, file di sessione o audio OGG non
+  scrivibili (disco pieno / permessi / cartella sparita, col motivo in parole), `config.json` non
+  salvato, isolatore o livella falliti, traduzione ferma, prova del Profilo auto saltata,
+  recupero finale perso, errore di un pulsante (con `pythonw` finiva su un stderr invisibile) e
+  l'eccezione che chiude l'app (ora apre una finestra con i dettagli in `logs\crash.log`). Il
+  battito dell'interfaccia non può più fermarsi in silenzio, e una sessione che non produce
+  righe viene dichiarata lo stesso.
+- **La rifinitura non tocca il testo se non ha copiato**: se `-dal-vivo.txt` non si scrive, lo
+  scambio viene rifiutato e in finestra resta quello dal vivo.
+- **Righe timbrate per sessione**: i blocchi in coda di una sessione fermata mentre ne partiva
+  un'altra non finiscono più nel testo (e nel file) della nuova sessione.

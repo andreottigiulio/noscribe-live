@@ -83,8 +83,11 @@ def load():
 
 
 def save(cfg):
+    """Scrive il config: None se ce l'ha fatta, l'errore altrimenti (chi chiama
+    deve poterlo dire all'utente, non perderlo in un pass)."""
     try:
         with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
             json.dump(cfg, fh, indent=2, ensure_ascii=False)
-    except OSError:
-        pass
+    except OSError as exc:
+        return exc
+    return None

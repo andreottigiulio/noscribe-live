@@ -1,3 +1,4 @@
+import atexit
 import os
 import sys
 import time
@@ -16,6 +17,16 @@ main.update_mod.check = lambda current=None: None  # nessuna rete durante lo smo
 # scritto da questo test: si ripristina il file com'era all'ingresso
 CFG_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "config.json"))
 CFG_BACKUP = open(CFG_PATH, "rb").read() if os.path.exists(CFG_PATH) else None
+
+
+def _restore_cfg():
+    # con atexit il config torna reale anche se il test si ferma a un assert
+    if CFG_BACKUP is not None:
+        open(CFG_PATH, "wb").write(CFG_BACKUP)
+        print("config.json ripristinato com'era all'ingresso")
+
+
+atexit.register(_restore_cfg)
 
 # gestione modello locale simulata (nessun download/rimozione reale dal disco)
 tr_state = {"ready": True, "removed": 0, "downloaded": 0}
@@ -840,7 +851,4 @@ cfg["auto_profile"] = False
 cfg["refine_final"] = True
 cfg["model"] = orig_model
 main.config.save(cfg)
-if CFG_BACKUP is not None:
-    open(CFG_PATH, "wb").write(CFG_BACKUP)
-    print("config.json ripristinato com'era all'ingresso")
 print("UI smoke OK")

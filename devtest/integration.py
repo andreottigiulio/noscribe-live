@@ -1,3 +1,4 @@
+import atexit
 import os
 import sys
 import threading
@@ -19,6 +20,21 @@ os.environ.setdefault("HF_HOME", os.path.join(ROOT, "models"))
 import main
 import config
 from tkinter import messagebox
+
+# l'App costruita qui sotto scrive il config: la chiave finta non deve restare
+# nel config.json dell'utente, che viene ripristinato a fine test
+CFG_PATH = os.path.join(ROOT, "config.json")
+CFG_BACKUP = open(CFG_PATH, "rb").read() if os.path.exists(CFG_PATH) else None
+
+
+def _restore_cfg():
+    # con atexit il config torna reale anche se il test si ferma a un assert
+    if CFG_BACKUP is not None:
+        open(CFG_PATH, "wb").write(CFG_BACKUP)
+        print("config.json ripristinato com'era all'ingresso")
+
+
+atexit.register(_restore_cfg)
 
 errors = []
 main.messagebox.showerror = lambda *a, **k: errors.append(a[1] if len(a) > 1 else a)
@@ -103,7 +119,10 @@ def run_session():
     while time.time() < deadline:
         app.update()
         time.sleep(0.03)
-        if app.transcript[baseline:] and app.worker is not None and not app.worker.is_alive():
+        # la coda UI deve essere vuota: altrimenti l'ultima riga della sessione
+        # finisce nella finestra (e nel file) della sessione successiva
+        if (app.transcript[baseline:] and app.worker is not None
+                and not app.worker.is_alive() and app.ui_q.empty()):
             break
     ogg = os.path.splitext(app.session_path)[0] + ".ogg"
     assert os.path.exists(ogg), ogg
@@ -146,7 +165,10 @@ srt = main.export_mod.build_srt(app.cues)
 assert "-->" in srt, srt
 for cue in app.cues:
     assert cue["text"] in srt, (cue, srt)
-assert "country" in srt, srt
+    if cue.get("translation"):
+        assert cue["translation"] in srt, (cue, srt)
+# (il vecchio assert su "country" verificava la formulazione di Whisper su questo
+# campione, non l'esportazione: con i tagli che cambiano ogni corsa falliva a caso)
 print("srt preview:")
 print(srt)
 

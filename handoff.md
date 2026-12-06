@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 15:26
+Ultimo aggiornamento: 2026-12-06 16:20
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.25 (pronta, NON ancora pubblicata — l'ultima release su GitHub resta v1.0.24, verificato via API 2026-12-06 15:20)** — **il live non insegue più il prompt, e il tetto lo decide la prova fino a 12 s**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
+**v1.0.25 (pronta, NON ancora pubblicata — l'ultima release su GitHub resta v1.0.24, verificato via API 2026-12-06 15:20)** — **il live non insegue più il prompt, il tetto lo decide la prova fino a 12 s, e nessun guaio resta silenzioso**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
 - **Causa numero uno: il prompt di contenuto sul filo.** `app/main.py` `_transcribe_feed` passava
   le ultime 120 battute del blocco precedente come `initial_prompt`. Su un brano cantato il motore
   ripeteva la frase: blocchi 12-24 s e 24-36 s → entrambi «I'm gonna be a great guy.» con audio
@@ -236,6 +236,60 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   - **Costo misurato** (`devtest/refine_cost.py`, Nekron 213 s, `small` · int8 · CPU ×5 su questo
     PC): **29,3 s di muro / 93,2 s di CPU**, 49 righe / 339 parole, lingua `en` — contro il filo a
     6 s che di quelle 340 parole ne sovrappone 40,3%.
+- **Niente guai nascosti (`app/main.py`, blocco `# ---------- guai del programma ----------`,
+  ~2077-2245)** — seconda correzione dell'utente: *«"la rifinitura non deve toccare niente di
+  nascosto" no intendo dire che il programma non può avere problemi senza avvisare l'utente»*.
+  Prima ogni fallimento interno finiva in `log.warning`/`log.exception` e la finestra restava
+  «In ascolto» col testo fermo. Ora **ogni percorso di errore produce tre cose**: riga in finestra
+  (`⚠` ambra con tag `warn`, `✕` rossa con tag `err`), **etichetta fissa colorata** nella barra di
+  stato finché la condizione è aperta (stile `StatusBad.TLabel`, `#b45309` bold), e una voce col
+  **conteggio** nel **Resoconto di questa sessione** a fermo.
+  - **Meccanismo**: i fili non toccano mai i widget — `_problem()`/`_drop_problem()` spingono
+    `("problem", key, text, short, level)` / `("problem_clear", key)` su `ui_q`; la lavorazione
+    avviene in `_handle_ui_msg` (main thread), quindi **nessun lock** per `_problems`/`_bad`.
+    `_show_problem` deduplica: stessa `key` = una riga, e se ricompare entro
+    `PROBLEM_REPEAT_S` 60 s conta in silenzio (`(di nuovo: N volte in tutto)` oltre).
+  - **Segnali attivi** (`_watch_problem_signals`, chiamata da `_pump_ui` **1 volta/s** quando
+    `state == "running"`): filo di lavoro morto → `worker_dead` (`trascrizione ferma`); nessun
+    campione da `CAPTURE_STALL_S` **8 s** → `capture_stall` (`sorgente muta`), con
+    `_drop_problem` quando la cattura riprende; audio che arriva e coda scarica ma nessun blocco
+    concluso da `TEXT_STALL_S` **60 s** → `engine_stall` (`motore fermo`) — guardato **solo con
+    coda < 1 s** per non confondere il recupero del ritardo con uno stallo; perdite del driver ≥
+    `LOST_NOTE_MIN` **3** blocchi dall'inizio della sessione → `lost_audio` (`audio perso`).
+  - **Siti convertiti da silenti a visibili**: eccezione che esce dal ciclo di `_worker`
+    (`worker_dead`), apertura/scrittura/chiusura dell'OGG (`audio non salvato`), `probe` del
+    Profilo auto (`prova saltata`), isolatore (`isolatore spento`), livella (`livello spento`),
+    `Engine.transcribe` che solleva su un blocco (`blocchi persi`, con la durata del blocco perso),
+    `_check_spoken_language` (`lingua non rilevata`), traduttore (`traduzione ferma`), coda finale
+    dopo il fermo (`finale perso`), scrittura dell'header/append del file di sessione (`testo non
+    salvato`), `config.save` (`settaggi non salvati`), `_save_live_copy`/`_rewrite_session` della
+    rifinitura (`copia non riuscita`/`diagnostica spenta`), `audio_error` della sorgente
+    (`audio_dead`).
+  - **`_reason(exc)`** (`app/main.py`, sopra `_size_text`): trasforma l'`errno` in parole
+    dell'utente **senza percorsi** — disco pieno, permessi, unità in sola lettura, nome troppo
+    lungo, cartella sparita. `config.save()` **restituisce l'`OSError`** invece di
+    `return None` e `except: pass` (prima un config non salvato era invisibile per sempre).
+  - **Il battito non muore**: `_pump_ui` ha un `try/except` **per singolo messaggio** più uno
+    esterno, e riprogramma **sempre** `after(100, self._pump_ui)`; un'eccezione in un gestore
+    diventa `_ui_fault(...)` → riga `finestra` invece della finestra congelata.
+    `report_callback_exception = _on_callback_error` cattura le eccezioni dei comandi Tk (con
+    `pythonw` finirebbero su uno stderr che nessuno vede); l'handler in `__main__` ora apre anche
+    un `messagebox` oltre a `logs\crash.log`.
+  - **Resoconto** (`_session_problem_summary`, chiamato da `_watch_worker_end` quando il filo è
+    chiuso o da `_stop` se era già morto): elenca i guai con le ripetizioni, dichiara
+    «nessuna riga» se una sessione > 30 s non ha prodotto testo, e **non** compare se la sessione
+    è pulita. Con il filo ancora vivo dopo `Ferma` la barra dice «Fermato · recupero del testo in
+    coda» e il resoconto arriva a filo chiuso.
+- **Due bug reali trovati mentre si scriveva la visibilità**:
+  - **`_apply_refine` scambiava anche senza copia**: `_save_live_copy` restituiva `None` su
+    `OSError` e il chiamante lo ignorava → il testo dal vivo andava **perso** se
+    `-dal-vivo.txt` non si scriveva. Ora lo scambio viene **rifiutato** (riga `err` + barra
+    «Rifinitura non applicata: testo dal vivo non copiato»). Coperto da `refine_test` caso 9.
+  - **Le righe in coda finivano nella sessione sbagliata**: `("line", …)` non portava con sé a
+    quale sessione apparteneva, quindi una sessione fermata con la coda ancora da smaltire
+    scriveva il suo testo nella finestra **e nel file** di quella successiva. Ora il messaggio
+    porta `session_stamp` e `_handle_ui_msg` scarta le righe con timbro diverso (conteggiate in
+    `self.dropped`).
 - **Test**: `devtest/smoke_ui.py` asserisce che il motore **non riceve** un kwarg `prompt` e copre
   casella + pulsante + guardia «senza sessione» della rifinitura;
   `devtest/preanalysis_test.py` prova la finestra da 36 s e il margine con motori finti;
@@ -243,7 +297,21 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   `devtest/refine_test.py` (nuovo, motore finto) verifica buffer fedele, innesco dal verdetto,
   **domanda prima dello scambio** e copia `-dal-vivo.txt`, risposta **No** = nulla toccato, pulsante
   manuale, casella spenta, sessione corta, finestra a 20 minuti con splice delle righe, annullamento
-  (testo e `asked == []`) ed eccezione del motore.
+  (testo e `asked == []`), eccezione del motore e **copia `-dal-vivo.txt` che fallisce → scambio
+  rifiutato**;
+  `devtest/problems_test.py` (**nuovo, 17 casi, App vera**) verifica per ogni guaio riga + etichetta
+  fissa + colore, deduplica col conteggio (`7 volte, 1 righe`), apertura e **chiusura** dell'avviso
+  (la sorgente che riprende spegne `sorgente muta` ma il conto resta), stallo del motore, coda piena
+  ≠ stallo (il rosso `RITARDO` non viene sovrascritto), filo morto, perdite del driver, file di
+  sessione non scrivibile, **resoconto di fine sessione** (`Sessione conclusa · 2 avvisi in finestra`),
+  sessione pulita = nessun resoconto, sessione senza righe = resoconto, eccezione nel pump che
+  **non ferma il battito** (13 tick successivi), `report_callback_exception`, allagamento di messaggi
+  = 1 riga, `_reason()` (`il disco e' pieno`) e la riga tardiva scartata col timbro vecchio.
+- **Config dell'utente al sicuro dai test**: `smoke_ui`, `problems_test`, `refine_test` e
+  `integration` ripristinano `config.json` **a fine processo via `atexit`**, quindi nemmeno un
+  assert che fallisce lascia in disco il provider/la chiave finti che i test usano (rilevato
+  perché il config reale era rimasto a `translate_provider=none`, `auto_profile=False`: ripristi-
+  nati `deepl` / `True`, chiave `…436:fx` intatta, 30 chiavi).
 
 **v1.0.24 (RILASCIATA 2026-12-06 11:42 — `noscribe-live-20261206-1140.zip`, 740.759 byte, tag `v1.0.24`/`f9827d0` su `b3a0b02`, asset riverificato sha256 `5f12aad001f81a98…`)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
 - **Causa**: `app/translate.py` mandava `auth_key` nei campi POST. DeepL ora risponde
@@ -1062,6 +1130,27 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-06 16:00-16:20, «il programma non può avere problemi senza avvisare»**: suite completa
+  **23/23 OK** eseguita di seguito con `./runtime/python/python.exe -u` (log in `devtest/out/`):
+  `problems_test` · `refine_test` · `smoke_ui` · `integration` · `pipeline` · `profile_live_test` ·
+  `segmenter_test` · `preanalysis_test` · `export_test` · `file_mode_test` · `translate_test` ·
+  `stdio_test` · `audio_fallback_test` · `dshow_test` · `wave_test` · `volume_level_test` ·
+  `resample_test` · `media_test` · `perf_test` · `tray_test` · `update_test` · `engine_flags_test` ·
+  `voice_isolator_test` — tutti **rc=0**. `problems_test` **OK** (17 casi: riga + etichetta fissa +
+  colore per guaio, deduplica con conteggio, spegnimento dell'avviso quando la condizione finisce,
+  `RITARDO` non schiacciato, filo morto, perdite driver, file di sessione non scrivibile, resoconto
+  `Sessione conclusa · 2 avvisi in finestra`, sessione pulita = niente resoconto, sessione muta =
+  «nessuna riga», pump che sopravvive all'eccezione, `report_callback_exception`, `_reason` →
+  «il disco e' pieno», riga col timbro vecchio scartata). `refine_test` **OK** col caso nuovo 9
+  («copia non riuscita: testo dal vivo intatto»). `integration` **OK** dopo la correzione della
+  race di test (aspetta anche `ui_q` vuota: l'ultima riga di una sessione finiva nella finestra e
+  nel file della successiva) — **già verificato rotto anche su `HEAD`** (`git show HEAD:app/main.py`),
+  quindi non è una regressione di questo lavoro.
+  **`config.json` dell'utente**: i quattro test che lo toccano ora lo ripristinano via `atexit`;
+  file reale verificato a fine suite — 30 chiavi, `translate_provider=deepl`, `auto_profile=True`,
+  `refine_final=True`, chiave DeepL `…436:fx` (prima della correzione era rimasto `none`/`False`,
+  ripristinato).
+
 - **2026-12-06 15:14-15:25, rifinitura a fine sessione** (`Rifinisci` + casella
   **Rifinisci alla fine**): `refine_test` **OK** — buffer int16 fedele alla cattura
   (960.000 campioni per 60 s, picco 0,200), innesco solo su `musica`/`continuo`, **domanda
@@ -1348,7 +1437,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - Pannello Video: ffmpeg statico GPL (BtbN) scaricato su richiesta (~173 MB solo `ffmpeg.exe`); il primo download non ha ripresa/checksum (ritenta da zero in caso di errore).
 - VC++: il controllo è per presenza dei file in `System32` (non versione); se manca anche un solo file si copia il set portabile completo (versione coerente 14.44).
 - Bash tool: exit code 2816 spurio ricorrente (ignorare se l'output è corretto).
-- `integration.py` è sensibile ai tempi del feeder finto: occasionalmente una sessione può risultare vuota/corta per scheduling; rilanciare il test (le esecuzioni buone stampano "integration OK").
+- `integration.py` è sensibile ai tempi del feeder finto: occasionalmente una sessione può risultare vuota/corta per scheduling; rilanciare il test (le esecuzioni buone stampano "integration OK"). Dal 2026-12-06 il loop di attesa pretende anche `app.ui_q.empty()`, perché l'ultima riga di una sessione poteva finire nella finestra (e nel file) della sessione successiva: l'assert falliva **anche su `HEAD`**, quindi era un difetto di test e non dell'app.
 - Trascrizione file: tutta la traccia decodificata resta in RAM (~110 MB/ora a 16 kHz
   float32) più il modello; file di molte ore possono esaurire la memoria su PC con 4 GB.
   La decodifica non è interrompibile all'istante: l'Annulla agisce tra un frame PyAV e
@@ -1366,6 +1455,15 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **v1.0.25 (pronta, non pubblicata) — validare gli avvisi sul suo PC**: la macchina di sviluppo
+  **non ha scheda audio**, quindi `sorgente muta`, `audio perso` e `trascrizione ferma` qui sono
+  validati solo con fili e sorgenti finti (`devtest/problems_test.py`). Serve **un artifact vero**
+  dalla sua sessione: una sessione di 1-2 minuti con musica in play, poi **Ferma**, e leggere
+  (a) la barra di stato: se esce un `⚠ …` resta ambra finché la condizione è aperta; (b) il
+  **Resoconto di questa sessione** in fondo al testo; (c) `logs/app.log`, che per ogni avviso ha la
+  riga `problema [<key>]:`. Attesa su un PC che tiene il passo: **nessun resoconto** (sessione
+  pulita = nessuna riga, di design). Se invece il resoconto dice «nessuna riga» con audio in play,
+  il problema è a monte della cattura e va segnalato con `Log audio` acceso.
 - **v1.0.24 (RILASCIATA 2026-12-06 11:42)**: da provare su un altro PC con la **sua** chiave DeepL
   (già salvata nel `config.json` locale di questa macchina, non in git): Traduzione=**DeepL**,
   una sessione con frasi brevi → la colonna traduzione deve popolarsi e **non** deve comparire
@@ -1589,6 +1687,27 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-06 16:20: **nessun problema può restare nascosto (non ancora rilasciato, è la v1.0.25)**.
+  Seconda correzione dell'utente al lavoro sulla rifinitura: *«"la rifinitura non deve toccare
+  niente di nascosto" no intendo dire che il programma non può avere problemi senza avvisare
+  l'utente»*. `app/main.py`: blocco `# ---------- guai del programma ----------`
+  (`_problem`/`_drop_problem`/`_show_problem`/`_bad_line`/`_watch_worker_end`/
+  `_watch_problem_signals`/`_session_problem_summary`/`_ui_fault`/`_on_callback_error`/`_save_cfg`)
+  con soglie `CAPTURE_STALL_S` 8 s, `TEXT_STALL_S` 60 s, `LOST_NOTE_MIN` 3, `PROBLEM_REPEAT_S` 60 s
+  e stile `StatusBad.TLabel`; `_pump_ui` reso un battito che un'eccezione non ferma;
+  `report_callback_exception` e dialog di crash in `__main__` (con `pythonw` non c'è console);
+  `_reason(exc)` per dire *perché* il filesystem ha detto no senza percorsi; `config.save()`
+  restituisce l'`OSError`. Ogni sito silente convertito: filo morto, OGG, header/append del file di
+  sessione, probe, isolatore, livella, motore per blocco, controllo lingua, traduttore, coda finale,
+  perdite del driver, config non salvato, copia della rifinitura. Due bug reali trovati: lo scambio
+  della rifinitura **avveniva anche se la copia `-dal-vivo.txt` falliva** (testo dal vivo perso) e
+  le righe in coda di una sessione fermata **finivano nel testo/file di quella successiva** (ora
+  `("line", session_stamp, …)` e scarto + `dropped`). Nuovo `devtest/problems_test.py` (17 casi),
+  caso 9 in `refine_test`, corsa di `integration.py` stabilizzata; suite **23/23 rc=0** e
+  `config.json` reale ripristinato + protetto da `atexit` nei test che lo scrivono. Documentato in
+  README (**Se qualcosa non va: gli avvisi in finestra**), `timeline.md` e nella sezione v1.0.25.
+
 
 - 2026-12-06 15:25: **rifinitura a fine sessione (non ancora rilasciata, sarà la v1.0.25)**.
   L'utente: «io non voglio più che succeda che il programma funziona male live, poi faccio

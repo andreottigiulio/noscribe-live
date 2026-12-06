@@ -7,6 +7,7 @@ annullamento, finestra quando la sessione e' piu' lunga del buffer).
 
 Uso: ./runtime/python/python.exe devtest/refine_test.py
 """
+import atexit
 import os
 import sys
 import time
@@ -23,6 +24,20 @@ sys.path.insert(0, os.path.join(ROOT, "app"))
 os.environ.setdefault("HF_HOME", os.path.join(ROOT, "models"))
 
 import main  # noqa: E402
+
+# l'App costruita qui sotto scrive il config: quello dell'utente torna reale a
+# fine test, anche se il test si ferma a un assert
+CFG_PATH = os.path.join(ROOT, "config.json")
+CFG_BACKUP = open(CFG_PATH, "rb").read() if os.path.exists(CFG_PATH) else None
+
+
+def _restore_cfg():
+    if CFG_BACKUP is not None:
+        open(CFG_PATH, "wb").write(CFG_BACKUP)
+        print("config.json ripristinato com'era all'ingresso")
+
+
+atexit.register(_restore_cfg)
 
 main.update_mod.check = lambda current=None: None
 errors = []
@@ -314,6 +329,28 @@ assert asked == [], "con il motore rotto non si chiede nulla"
 assert str(app.btn_toggle.cget("state")) == "normal"
 assert str(app.btn_file.cget("state")) == "normal"
 print("errore motore: gestito")
+
+# 9) copia dal vivo impossibile: lo scambio viene rifiutato, il testo resta suo
+app.engine = FakeEng()
+prime(60.0)
+app._reset_content()
+live_lines()
+kept_text = list(app.transcript)
+copy_spy = app._save_live_copy
+app._save_live_copy = lambda path: None
+asked.clear()
+answer[0] = True
+app._refine(auto=False, verdict=None)
+pump(until=lambda: app.refine_stop is None)
+app._save_live_copy = copy_spy
+assert asked, "la domanda deve arrivare comunque"
+assert list(app.transcript) == kept_text, app.transcript
+assert "Rifinitura non applicata" in app.text.get("1.0", "end"), app.text.get("1.0", "end")
+assert app.status_var.get() == "Rifinitura non applicata: testo dal vivo non copiato", \
+    app.status_var.get()
+assert [t for _ts, t, _tr in app.transcript] == ["dal vivo 0", "dal vivo 1", "dal vivo 2"], \
+    app.transcript
+print("copia non riuscita: testo dal vivo intatto")
 
 assert not errors, errors
 app.destroy()
