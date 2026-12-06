@@ -162,8 +162,11 @@ def run_session(label, seconds, wall):
     return user_max, user_pause, seen, said, app.auto_lang, trials
 
 
-# parlato: il tetto resta quello dell'utente, cambia al massimo la pausa
+# parlato: il profilo non deve toccare l'Isolatore, nemmeno se acceso
+main.voice_isolator_mod.model_present = lambda: False
+app.cfg["voice_isolation"] = True
 user_max, user_pause, seen, lines, _lang, trials = run_session("parlato", 30.0, 20.0)
+assert app.iso_bypass is False, "sul parlato l'isolatore non si tocca"
 assert seen and seen[0]["max"] == user_max, seen
 assert any(s["verdict"] == "parlato" for s in seen), seen
 final = seen[-1]
@@ -173,13 +176,16 @@ assert any("tetto tuo" in t for t in lines), lines
 # sul parlato la prova col motore non si fa: il tetto non viene mai usato
 assert trials == [], trials
 
-# musica: 6 s dal profilo, poi la prova col motore conferma (o cambia con margine)
+# musica: il tetto del profilo, poi la prova col motore conferma (o cambia con
+# margine) restando nella lista CAPS
 _user_max, _user_pause, seen, lines, auto_lang, trials = run_session("musica", 40.0, 90.0)
+print("tetti in lista:", pre.CAPS, "| finestra prova", pre.TRIAL_S, "s")
 assert any(s["verdict"] in ("musica", "continuo") for s in seen), seen
 assert any(s["max"] == 6 * SR for s in seen), ("il profilo non ha portato a 6 s", seen)
 assert any("blocco 6s" in t for t in lines), lines
 assert trials, "la prova col motore non e' mai partita"
-assert trials[-1][0] in (4.0, 6.0, 8.0), trials
+assert trials[-1][0] in pre.CAPS, trials
+assert app.iso_bypass is True, "su musica l'isolatore andava lasciato perdere"
 print("lingua dopo il profilo:", auto_lang)
 
 assert not errors, errors

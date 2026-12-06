@@ -48,7 +48,10 @@ DEFAULTS = {
     "save_session_text": False,
     "save_session_audio": False,
     "save_audio_diag": False,
-    "auto_profile": False,
+    # il profilo auto sui blocchi e' cio' che avvicina il live al percorso file
+    # sul cantato (Nekron: 4s 37,7% contro 12s 54,4% di sovrapposizione) e sul
+    # parlato non tocca il tetto scelto dall'utente
+    "auto_profile": True,
     "voice_isolation": False,
     "auto_level": False,
     "perf_panel": False,

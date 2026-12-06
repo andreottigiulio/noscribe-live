@@ -22,7 +22,7 @@ print("engine:", eng.describe())
 results = []
 def on_segment(chunk, end_ts):
     t0 = time.time()
-    text, lang = eng.transcribe(chunk, language="en", prompt="")
+    text, lang = eng.transcribe(chunk, language="en")
     results.append((end_ts, len(chunk) / 16000.0, time.time() - t0, text, lang))
 
 seg = Segmenter(on_segment, sample_rate=sr)

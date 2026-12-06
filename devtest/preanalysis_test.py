@@ -135,15 +135,16 @@ class CutEng:
         return ("", "en") if len(b) / SR < 5.5 else ("word " * 10, "en")
 
 
-x24 = music_like(24.0)
-flat = pre.trial(FlatEng(), x24, None, prefer=6.0)
+# la finestra della prova deve contenere 3 blocchi del tetto piu' largo
+x36 = music_like(36.0)
+flat = pre.trial(FlatEng(), x36, None, prefer=6.0)
 print("trial piatto:", flat["cap"], "cambiato", flat["changed"])
 assert flat["cap"] == 6.0 and flat["changed"] is False, flat
-cut = pre.trial(CutEng(), x24, None, prefer=4.0)
+cut = pre.trial(CutEng(), x36, None, prefer=4.0)
 print("trial tagliato:", cut["cap"], "cambiato", cut["changed"], cut["scores"])
 assert cut["cap"] == 6.0 and cut["changed"] is True, cut
 # senza prefer il trial sceglie da solo, e con pochi blocchi non decide niente
-solo = pre.trial(FlatEng(), x24, None)
+solo = pre.trial(FlatEng(), x36, None)
 assert solo["cap"] == min(pre.CAPS), solo
 assert pre.trial(FlatEng(), music_like(12.0), None) is None
 
@@ -152,7 +153,7 @@ try:
     import engine as engine_mod
     if engine_mod.model_downloaded("small"):
         eng = engine_mod.Engine("small", device="cpu")
-        best = pre.trial(eng, music_like(24.0), None, prefer=6.0)
+        best = pre.trial(eng, music_like(36.0), None, prefer=6.0)
         print("trial musica:", best["cap"], "cambiato", best["changed"], best["scores"])
         assert best["cap"] in pre.CAPS and best["blocks"] >= pre.MIN_BLOCKS, best
         speech = np.asarray(speech_like(), dtype=np.float32)

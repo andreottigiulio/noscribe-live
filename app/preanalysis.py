@@ -20,14 +20,18 @@ log = logging.getLogger("preanalysis")
 SR = 16000
 FRAME = 320          # 20 ms a 16 kHz
 WINDOW_S = 12.0      # finestra del profilo acustico
-# la prova col motore vuole piu' audio del profilo: su 12 s il tetto a 8 s sforna
-# un blocco solo e il verdetto del trial sarebbe rumore, non una misura
-TRIAL_S = 24.0
+# la prova col motore vuole piu' audio del profilo: la finestra deve contenere
+# almeno MIN_BLOCKS blocchi del tetto piu' largo in lista, altrimenti quel tetto
+# viene scartato e il confronto non si fa
+TRIAL_S = 36.0
 MIN_BLOCKS = 3   # sotto questi blocchi per tetto il confronto non ha valore
 # il parlato resta sul tetto dell'utente: qui si decide fra i tetti che sulle prove
 # hanno battuto il 4 s (6 s = 84%, 8 s = 71% su Essence), ma il 4 resta in lista
-# perche' e' li' che il profilo acustico sbaglia se scambia un talk show per musica
-CAPS = (4.0, 6.0, 8.0)
+# perche' e' li' che il profilo acustico sbaglia se scambia un talk show per musica.
+# Il 12 s entra dopo la misura su Nekron (cantato denso): senza prompt-trascina
+# vale 54,4% contro il 40,3% del 6 s, e la prova lo sceglie da solo (1 blocco vuoto
+# contro 3-4); il 20 s varrebbe 71,8% ma sono 20 s di testo in ritardo.
+CAPS = (4.0, 6.0, 8.0, 12.0)
 
 # soglie del verdetto, misurate su parlato (JFK) e cantato (Essence):
 # over4 = quota di voce dentro sequenze continue da >= 4 s

@@ -206,7 +206,7 @@ class Engine:
             return f"{self.model_name} · {self.compute_type} · GPU"
         return f"{self.model_name} · {self.compute_type} · CPU ×{self.cpu_threads}"
 
-    def transcribe(self, audio, language=None, prompt=None, vad_filter=True,
+    def transcribe(self, audio, language=None, vad_filter=True,
                    vad_threshold=0.5):
         kwargs = dict(
             beam_size=self.beam_size,
@@ -222,8 +222,6 @@ class Engine:
         )
         if language and language != "auto":
             kwargs["language"] = language
-        if prompt:
-            kwargs["initial_prompt"] = prompt
         segments, info = self.model.transcribe(audio, **kwargs)
         parts = [seg.text.strip() for seg in segments if seg.text and seg.text.strip()]
         text = re.sub(r"\s+", " ", " ".join(parts)).strip()
@@ -242,7 +240,7 @@ class Engine:
             log.warning("rilevamento lingua fallito: %s", exc)
             return "", 0.0
 
-    def transcribe_file(self, audio, language=None, prompt=None, vad_filter=True,
+    def transcribe_file(self, audio, language=None, vad_filter=True,
                         vad_threshold=0.5, total_duration=0.0, progress=None, stop=None):
         """Trascrivere un file intero restituendo segmenti (start, end, text)."""
         kwargs = dict(
@@ -259,8 +257,6 @@ class Engine:
         )
         if language and language != "auto":
             kwargs["language"] = language
-        if prompt:
-            kwargs["initial_prompt"] = prompt
         segments, info = self.model.transcribe(audio, **kwargs)
         out = []
         for seg in segments:

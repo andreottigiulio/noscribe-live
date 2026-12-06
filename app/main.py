@@ -190,6 +190,9 @@ class App(tk.Tk):
         self.auto_lang = None
         self.auto_cuts = None
         self.auto_verdict = None
+        # l'Isolatore voce va saltato solo per la sessione giudicata musica:
+        # il tick dell'utente resta dov'e'
+        self.iso_bypass = False
         self.audio_diag = None
         self.diag_path = None
         self.diag_stop = None
@@ -1458,6 +1461,9 @@ class App(tk.Tk):
         self.auto_lang = None
         self.auto_cuts = None
         self.auto_verdict = None
+        # l'Isolatore voce va saltato solo per la sessione giudicata musica:
+        # il tick dell'utente resta dov'e'
+        self.iso_bypass = False
         secs = self._segment_seconds()
         stamp = time.strftime("%Y%m%d-%H%M%S")
         self._begin_audio_diag(stamp)
@@ -1643,6 +1649,9 @@ class App(tk.Tk):
                     elif auto_state == 1 and probe.trial_ready:
                         auto_state = 2
                         self._start_trial(probe, eng)
+                if sep is not None and self.iso_bypass:
+                    sep = None
+                    log.info("profilo auto: musica, isolatore voce saltato")
                 if len(audio) < 4000:
                     diag.add("worker_short", len(audio))
                     continue
@@ -1795,8 +1804,12 @@ class App(tk.Tk):
                            "uso le tue impostazioni." % int(probe.window_s)))
             return
         if v["music"] and self.cfg.get("voice_isolation"):
+            # misurato: sul cantante l'MDX-Net porta via parole vere (e costa),
+            # quindi per questa sessione il blocco va al motore com'e'
+            self.iso_bypass = True
             self.ui_q.put(("audio_warn", "Profilo auto: sembra musica e non parlato; "
-                           "su un brano l'Isolatore voce peggiora la trascrizione."))
+                           "su un brano l'Isolatore voce peggiora la trascrizione, "
+                           "lo lascio spento per questa sessione."))
         self.auto_verdict = v
         self._set_cuts(v["segment_seconds"], v["pause_seconds"], v["profile"])
 
