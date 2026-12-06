@@ -125,9 +125,10 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
         dur = len(b) / 16000.0
         feed = sep.process(b) if sep is not None else b
         feed = np.asarray(feed, dtype=np.float32)
-        if direct:
-            # Engine.transcribe fissa pad e soglie: per le varianti si va
-            # direttamente al modello, con gli stessi keyword di LIVE_KW
+        if direct or prompt_on:
+            # Engine.transcribe fissa pad e soglie e non accetta prompt (l'app
+            # non lo usa piu'): per le varianti e per il confronto col prompt
+            # si va direttamente al modello, con gli stessi keyword di LIVE_KW
             use_kw = dict(kw)
             if prompt_on and dur >= PROMPT_MIN_DURATION and prompt:
                 use_kw["initial_prompt"] = prompt
@@ -136,8 +137,7 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
             segs, _l = eng.model.transcribe(feed, **use_kw)
             text = " ".join(s.text.strip() for s in segs if s.text and s.text.strip())
         else:
-            text, _l = eng.transcribe(feed, language=language,
-                                      prompt=prompt if dur >= PROMPT_MIN_DURATION else None)
+            text, _l = eng.transcribe(feed, language=language)
         text = clean(text, dur)
         LAST_BLOCKS.append({"dur": dur,
                             "rms": float(np.sqrt(np.mean(np.square(b, dtype=np.float64)))),
@@ -292,7 +292,7 @@ if __name__ == "__main__":
         sys.exit(0)
 
     if "--auto" in sys.argv:
-        # ricalca il filo di lavoro: Probe sui primi 24 s, verdetto acustico a 12 s,
+        # ricalca il filo di lavoro: Probe sui primi 36 s, verdetto acustico a 12 s,
         # prova col motore alla fine del buffer, e poi la sessione intera coi tagli scelti
         import preanalysis as pre_mod
         probe = pre_mod.Probe()
@@ -312,10 +312,13 @@ if __name__ == "__main__":
                 if v["profile"] == "parlato":
                     break
             if probe.trial_ready:
+                t_trial = time.time()
                 best = pre_mod.trial(eng, probe.audio, lingua, pause_s=pause, prefer=cap)
-                print("  prova motore: cap %s (cambiato %s) | %s"
+                # il costo reale della prova: 4 tetti x 36 s di audio, e dal vivo
+                # gira in un thread aparte quindi la coda si allunga
+                print("  prova motore: cap %s (cambiato %s) | %.0f s di CPU | %s"
                       % (best and best["cap"], best and best["changed"],
-                         best and best["scores"]))
+                         time.time() - t_trial, best and best["scores"]))
                 if best and best["changed"]:
                     cap = best["cap"]
                 # come fa il filo di lavoro: se Lingua e' Auto il profilo la inchioda

@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 12:03
+Ultimo aggiornamento: 2026-12-06 14:25
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -164,6 +164,41 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   modello **traduce da sé** anche con Traduzione=`Nessuna`. Decisione dell'utente: comportamento
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
+
+**v1.0.25 (release 2026-12-06)** — **il live non insegue più il prompt, e il tetto lo decide la prova fino a 12 s**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
+- **Causa numero uno: il prompt di contenuto sul filo.** `app/main.py` `_transcribe_feed` passava
+  le ultime 120 battute del blocco precedente come `initial_prompt`. Su un brano cantato il motore
+  ripeteva la frase: blocchi 12-24 s e 24-36 s → entrambi «I'm gonna be a great guy.» con audio
+  pieno (rms 0,13-0,15, quindi parole vere buttate via). Con il prompt **0/10 blocchi vuoti**, senza
+  **2/10** e testo diverso blocco per blocco — il prompt inventava dove non c'era nulla. È l'anti-pattern
+  documentato di Whisper (prompt di contenuto → loop), non un difetto dell'app.
+- **Rimosso**: `PROMPT_CHARS`, `PROMPT_MIN_DURATION`, `trim_prompt`, `self.prompt_tail` da
+  `app/main.py`; il parametro `prompt` (morto) da `Engine.transcribe`/`transcribe_file` in
+  `app/engine.py`. Brano intero, riferimento = percorso file: **6 s 28,2% → 40,3%**,
+  **12 s 40,9% → 54,4%**. Parlato (`devtest/samples/jfk.wav`, 11 s): 4 s **77,3% → 86,4%**,
+  6 s 90,9% invariato — togliere il prompt non costa nulla sul parlato.
+- **Causa numero due: il tetto dei blocchi**, che sul cantato denso vale più di 6 s (senza prompt:
+  4 s 30,6% · 6 s 40,3% · 8 s 37,4% · 12 s 54,4%). `app/preanalysis.py`: `CAPS` **(4, 6, 8, 12)**
+  e `TRIAL_S` **24 → 36 s**, perché con 24 s il 12 s produce 2 blocchi < `MIN_BLOCKS` 3 e la prova
+  **rientrava senza decidere** (misurato con `devtest/out/trial_12.py`: con la lista vecchia resta
+  6 s; con 12 s in lista sceglie 12, `cambiato True`, punteggi 4 s 9 blocchi/4 vuoti, 12 s 3/1).
+- **`auto_profile` acceso di default** (`app/config.py`): sul parlato il tetto dell'utente resta
+  quello scelto, quindi la casella non tocca niente; è il cantato che ne guadagna.
+- **Isolatore voce saltato sulla sessione *musica*** (`self.iso_bypass`, `app/main.py`): prima
+  compariva solo l'avviso, ora il blocco va al motore com'è (56,6% e 25/48 vuoti con MDX-Net contro
+  61,7% senza). La casella **non** viene modificata e vale dalla sessione successiva.
+- **Curva completa dei tetti, senza prompt** (brano intero, riferimento = file): 4 s 30,6% ·
+  6 s 40,3% · 8 s 37,4% · **12 s 54,4%** · 15 s 42,1% · **20 s 71,8%** (352 parole contro 340 del
+  file; `devtest/out/nekron_big.log`, rieseguito dopo la rimozione del prompt e il 12 s riprodotto
+  identico a 54,4%). Il 20 s resta **fuori** da `CAPS`: con `TRIAL_S` 36 dà 1 blocco (< `MIN_BLOCKS`
+  3), quindi la prova non può confrontarlo, e sono 20 s di testo in ritardo.
+- **Asse scartati con i numeri** (213 s, senza prompt): lingua fissata `en` = 54,4% come auto;
+  anteporre il blocco precedente come **contesto audio** peggiora (6 s: 0 s di contesto 36,5% ·
+  6 s 32,4% · 12 s 27,9%); `min_segment_s` nel `Segmenter` non cambia il punteggio ed è stato
+  **revertito**.
+- **Test**: `devtest/smoke_ui.py` asserisce che il motore **non riceve** un kwarg `prompt`;
+  `devtest/preanalysis_test.py` prova la finestra da 36 s e il margine con motori finti;
+  `devtest/profile_live_test.py` asserisce `iso_bypass` False sul parlato e True sulla musica.
 
 **v1.0.24 (RILASCIATA 2026-12-06 11:42 — `noscribe-live-20261206-1140.zip`, 740.759 byte, tag `v1.0.24`/`f9827d0` su `b3a0b02`, asset riverificato sha256 `5f12aad001f81a98…`)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
 - **Causa**: `app/translate.py` mandava `auth_key` nei campi POST. DeepL ora risponde
@@ -982,6 +1017,14 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-06 14:20, su `2feeb76` + modifiche ai soli commenti/documenti** (profilo auto,
+  tetti a 12 s, isolatore bypass): rieseguiti uno per uno con output su file, tutti **OK** —
+  `profile_live_test` (parlato: `iso_bypass` False; musica: tetto in `pre.CAPS` e `iso_bypass`
+  True), `smoke_ui` (**nessun kwarg `prompt`** arriva al motore), `preanalysis_test`
+  (`preanalysis OK`, finestre e margine del trial su 36 s), `engine_flags_test`,
+  `segmenter_test`, `file_mode_test`, `integration`, `pipeline`. Log in `devtest/out/`.
+
+
 - **2026-12-06 12:02, su HEAD `902a892`** (nessun cambiamento da rilasciare: `git diff
   --name-only v1.0.24..HEAD` → **solo `handoff.md`**, `app/` identico alla zip pubblicata):
   `translate_test` · `preanalysis_test` · `segmenter_test` · `engine_flags_test` · `smoke_ui` = **OK**;
@@ -1479,6 +1522,15 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-06 14:25: **release v1.0.25 — il divario live/file sul cantato**. L'utente: «da file
+  risultati quasi perfetti, in live PESSIMI» su `Nekron (feat. Bigg Jus).mp4` sul Desktop.
+  Riprodotto con `devtest/live_vs_file.py` (213 s, riferimento = percorso file proprio dell'app):
+  live a 6 s **28,2%**, a 12 s **40,9%**, contro 100% del file. Due leve, entrambe misurate:
+  (1) il **prompt di contenuto** del filo — rimosso (dettagli e numeri in *Stato*); (2) il
+  **tetto dei blocchi** — la prova del profilo ora arriva a 12 s su una finestra di 36 s.
+  Aggiunta la rete sull'**Isolatore voce** (saltato quando il verdetto è *musica*).
+  `APP_VERSION` = **1.0.25**.
 
 - 2026-12-06 11:42: **release v1.0.24 — DeepL**. L'utente riporta «ho la apikey di deepl … ma non
   funziona». Riprodotto: la sua chiave, chiamata dal client dell'app → `TranslationError chiave API

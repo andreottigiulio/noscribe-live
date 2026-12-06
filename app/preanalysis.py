@@ -28,9 +28,10 @@ MIN_BLOCKS = 3   # sotto questi blocchi per tetto il confronto non ha valore
 # il parlato resta sul tetto dell'utente: qui si decide fra i tetti che sulle prove
 # hanno battuto il 4 s (6 s = 84%, 8 s = 71% su Essence), ma il 4 resta in lista
 # perche' e' li' che il profilo acustico sbaglia se scambia un talk show per musica.
-# Il 12 s entra dopo la misura su Nekron (cantato denso): senza prompt-trascina
-# vale 54,4% contro il 40,3% del 6 s, e la prova lo sceglie da solo (1 blocco vuoto
-# contro 3-4); il 20 s varrebbe 71,8% ma sono 20 s di testo in ritardo.
+# Il 12 s entra dopo la misura su Nekron (cantato denso, brano intero, senza
+# prompt): 4s 30,6% - 6s 40,3% - 8s 37,4% - 12s 54,4% - 15s 42,1% - 20s 71,8%.
+# Il 20 s e' il migliore ma la prova non puo' vederselo (36 s di finestra = 1
+# blocco, servano MIN_BLOCKS 3) e sono 20 s di testo in ritardo: resta fuori.
 CAPS = (4.0, 6.0, 8.0, 12.0)
 
 # soglie del verdetto, misurate su parlato (JFK) e cantato (Essence):

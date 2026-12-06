@@ -296,3 +296,20 @@ Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscr
 - **Motivo negli avvisi**: negli errori di traduzione compare ora anche il testo restituito da
   DeepL (troncato), così chiavi errate, quota esaurita (HTTP 456) e problemi di rete si
   distinguono a colpo d'occhio.
+
+## v1.0.25 — 2026-12-06
+
+- **Live senza prompt di contenuto**: le ultime 120 battute del blocco precedente, passate
+  come `initial_prompt`, facevano ripetere la stessa frase ai blocchi successivi su
+  materiale cantato — due blocchi da 12 s con audio pieno (rms 0,13-0,15) uscivano identici.
+  Rimosso in `app/main.py` e nell'API di `app/engine.py`. Su *Nekron* (213 s, riferimento =
+  percorso file): 6 s **28,2% → 40,3%**, 12 s **40,9% → 54,4%**. Su parlato (jfk 11 s) non
+  regredisce: 4 s **77,3% → 86,4%**, 6 s invariato.
+- **Profilo auto acceso di default**: sui blocchi è la leva che chiude il divario col file,
+  e sul parlato non tocca il tetto scelto dall'utente.
+- **Prova dei tetti fino a 12 s**: `CAPS` 4-6-8-12 e finestra della prova 24 → 36 s, perché la
+  finestra deve contenere almeno 3 blocchi del tetto più largo (con 24 s il 12 s veniva scartato
+  e restava il 6).
+- **Isolatore voce saltato sulla sessione giudicata musica** (con la casella attiva): 56,6% e
+  25/48 blocchi vuoti contro 61,7% senza separazione. L'avviso resta, ma ora il blocco va al
+  motore com'è; la casella non cambia e vale dalla sessione successiva.
