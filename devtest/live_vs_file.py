@@ -343,10 +343,12 @@ if __name__ == "__main__":
             print("  modello MDX non presente")
             sys.exit(0)
         sep = vi_mod.VoiceIsolator()
+        np_on = "--noprompt" in sys.argv
         for clean_key, isolated in (("pulito", False), ("isolato", True)):
             key = "iso%g_%s" % (iso_at, clean_key)
             lines, nblocks, nempty, dt = run_blocked(
-                eng, x, lingua, max_segment_s=iso_at, sep=sep if isolated else None)
+                eng, x, lingua, max_segment_s=iso_at, sep=sep if isolated else None,
+                prompt_on=not np_on)
             report(ref, key, lines)
             print("     blocchi %d, vuoti %d, isolatore RTF %.2f, %.1f s di CPU"
                   % (nblocks, nempty, sep.rtf(), dt))
