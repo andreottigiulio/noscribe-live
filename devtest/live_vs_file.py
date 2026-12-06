@@ -18,6 +18,9 @@ si discosta dal file, non quale dei due sia corretto.
 Uso: ./runtime/python/python.exe devtest/live_vs_file.py <file> [modello] [start] [dur]
        [--isolatore] [--lingua=en] [--sweep=4,6,8] [--var=nivad:vad=0] [--iso=6] [--map=4]
        [--cuts]            solo il Segmenter: come chiudono i blocchi
+       --var accetta: vad=0/1, pad=N, pause=S, no_speech=S, min=S (blocco minimo),
+                     prompt=0 (niente prompt-trascina), ts=0 (con timestamps),
+                     cond=0/1 (condition_on_previous_text)
 """
 import difflib
 import os
@@ -69,8 +72,13 @@ LAST_BLOCKS = []
 
 
 def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=True,
-                file_kw=False, sep=None, vad=True, pad=80, no_speech=0.6):
-    """Ricalca _worker: Segmenter a blocchi, un transcribe per blocco."""
+                file_kw=False, sep=None, vad=True, pad=80, no_speech=0.6,
+                min_segment_s=0.0, ts=None, cond=None):
+    """Ricalca _worker: Segmenter a blocchi, un transcribe per blocco.
+
+    ts/cond, se dati, scavalcano LIVE_KW senza toccare il resto (sono le due
+    differenze fixe tra percorso file e percorso live).
+    """
     blocks = []          # blocchi emessi dal Segmenter, in ordine
     LAST_BLOCKS.clear()  # per blocco: durata, rms, testo pulito ("" = scartato)
     tail = {"t": 0.0}
@@ -79,10 +87,17 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
         blocks.append(np.asarray(chunk, dtype=np.float32))
 
     seg = streaming_mod.Segmenter(on_segment, sample_rate=16000, pause_s=pause_s,
-                                 max_segment_s=max_segment_s)
+                                 max_segment_s=max_segment_s,
+                                 min_segment_s=min_segment_s)
     kw = dict(FILE_KW if file_kw else LIVE_KW)
     kw.update(vad_filter=vad, no_speech_threshold=no_speech)
     kw["vad_parameters"] = dict(kw["vad_parameters"], speech_pad_ms=pad)
+    if ts is not None:
+        kw["without_timestamps"] = not ts
+    if cond is not None:
+        kw["condition_on_previous_text"] = bool(cond)
+    direct = bool(file_kw or not vad or pad != 80 or no_speech != 0.6
+                  or ts is not None or cond is not None)
     step = 1600
     t0 = time.time()
     for i in range(0, len(audio), step):
@@ -95,7 +110,7 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
         dur = len(b) / 16000.0
         feed = sep.process(b) if sep is not None else b
         feed = np.asarray(feed, dtype=np.float32)
-        if file_kw or (not vad or pad != 80 or no_speech != 0.6):
+        if direct:
             # Engine.transcribe fissa pad e soglie: per le varianti si va
             # direttamente al modello, con gli stessi keyword di LIVE_KW
             use_kw = dict(kw)
@@ -173,6 +188,8 @@ if __name__ == "__main__":
             name, _, rest = arg.split("=", 1)[1].partition(":")
             opts = {}
             for kv in rest.split(","):
+                if not kv.strip():
+                    continue
                 k, _, v = kv.partition("=")
                 opts[k.strip()] = (v.strip() == "1") if k.strip() == "vad" else (
                     float(v) if "." in v else int(v))
@@ -213,6 +230,10 @@ if __name__ == "__main__":
                 lines, nblocks, nempty, dt = run_blocked(
                     eng, x, lingua, max_segment_s=secs,
                     pause_s=float(opts.get("pause", 0.4)),
+                    min_segment_s=float(opts.get("min", 0.0)),
+                    prompt_on=bool(opts.get("prompt", 1)),
+                    ts=(None if opts.get("ts") is None else int(opts.get("ts"))),
+                    cond=(None if opts.get("cond") is None else int(opts.get("cond"))),
                     vad=bool(opts.get("vad", True)), pad=int(opts.get("pad", 80)),
                     no_speech=float(opts.get("no_speech", 0.6)))
                 report(ref, key, lines)

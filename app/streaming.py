@@ -8,6 +8,10 @@ class Segmenter:
     speaker never pauses it is emitted at max_segment_s. The last
     pre_roll_s of pre-speech audio is kept at the start of the next chunk
     so its onset is not clipped; already emitted audio is never repeated.
+
+    min_segment_s keeps a block open across short pauses until it holds that
+    much audio: on music (or dense speech) a 1-3 s chunk reaches the engine as
+    noise-like garbage, while the same words inside a longer block decode fine.
     """
 
     def __init__(
@@ -18,6 +22,7 @@ class Segmenter:
         min_speech_s=0.3,
         pause_s=0.4,
         max_segment_s=4.0,
+        min_segment_s=0.0,
         min_threshold=0.0035,
         max_threshold=0.05,
         stats=None,
@@ -29,6 +34,7 @@ class Segmenter:
         self.min_speech = int(min_speech_s * sample_rate)
         self.pause_limit = int(pause_s * sample_rate)
         self.max_segment = int(max_segment_s * sample_rate)
+        self.min_segment = int(min_segment_s * sample_rate)
         self.min_thr = min_threshold
         self.max_thr = max_threshold
 
@@ -90,7 +96,8 @@ class Segmenter:
         else:
             self.silence_n += n
 
-        if self.silence_n >= self.pause_limit and self.voiced_n >= self.min_speech:
+        if self.silence_n >= self.pause_limit and self.voiced_n >= self.min_speech \
+                and self.cur_n >= self.min_segment:
             drop_tail = max(0, self.silence_n - int(0.12 * self.sr))
             self._emit(end_time - drop_tail / self.sr, drop_tail)
         elif self.cur_n >= self.max_segment:
