@@ -19,7 +19,7 @@ Uso: ./runtime/python/python.exe devtest/live_vs_file.py <file> [modello] [start
        [--isolatore] [--lingua=en] [--sweep=4,6,8] [--var=nivad:vad=0] [--iso=6] [--map=4]
        [--cuts]            solo il Segmenter: come chiudono i blocchi
        --var accetta: vad=0/1, pad=N, pause=S, no_speech=S, min=S (blocco minimo),
-                     prompt=0 (niente prompt-trascina), ts=0 (con timestamps),
+                     prompt=0 (niente prompt-trascina), ts=1 (con i timestamp),
                      cond=0/1 (condition_on_previous_text)
 """
 import difflib
@@ -71,13 +71,29 @@ def run_file(eng, audio, language):
 LAST_BLOCKS = []
 
 
+VOC_WORDS = 24
+
+
+def vocab_prompt(lines, limit=VOC_WORDS):
+    """Parole distinte delle ultime righe: vocabolario senza frasi da ripetere."""
+    seen = []
+    for line in lines[-4:]:
+        for word in line.split():
+            w = word.strip(",.!?;:\"'")
+            if w and w.lower() not in {s.lower() for s in seen}:
+                seen.append(w)
+    return " ".join(seen[-limit:])
+
+
 def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=True,
                 file_kw=False, sep=None, vad=True, pad=80, no_speech=0.6,
-                min_segment_s=0.0, ts=None, cond=None):
+                min_segment_s=0.0, ts=None, cond=None, pk="tail"):
     """Ricalca _worker: Segmenter a blocchi, un transcribe per blocco.
 
     ts/cond, se dati, scavalcano LIVE_KW senza toccare il resto (sono le due
-    differenze fixe tra percorso file e percorso live).
+    differenze fixe tra percorso file e percorso live). pk e' la forma del
+    prompt: tail = ultime 120 caratteri (com'e' oggi), off = nessuno,
+    voc = vocabolario di parole distinte (aiuta i termini senza ripetere frasi).
     """
     blocks = []          # blocchi emessi dal Segmenter, in ordine
     LAST_BLOCKS.clear()  # per blocco: durata, rms, testo pulito ("" = scartato)
@@ -97,7 +113,7 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
     if cond is not None:
         kw["condition_on_previous_text"] = bool(cond)
     direct = bool(file_kw or not vad or pad != 80 or no_speech != 0.6
-                  or ts is not None or cond is not None)
+                  or ts is not None or cond is not None or pk != "tail")
     step = 1600
     t0 = time.time()
     for i in range(0, len(audio), step):
@@ -131,8 +147,10 @@ def run_blocked(eng, audio, language, max_segment_s=4.0, pause_s=0.4, prompt_on=
             n_empty += 1
         else:
             out.append(text)
-            if prompt_on:
+            if prompt_on and pk == "tail":
                 prompt = trim_prompt((prompt or "") + " " + text)
+            elif prompt_on and pk == "voc":
+                prompt = vocab_prompt(out)
     return out, len(blocks), n_empty, time.time() - t0
 
 
@@ -191,8 +209,12 @@ if __name__ == "__main__":
                 if not kv.strip():
                     continue
                 k, _, v = kv.partition("=")
-                opts[k.strip()] = (v.strip() == "1") if k.strip() == "vad" else (
-                    float(v) if "." in v else int(v))
+                k = k.strip()
+                if k == "pk":
+                    opts[k] = v.strip()
+                else:
+                    opts[k] = (v.strip() == "1") if k == "vad" else (
+                        float(v) if "." in v else int(v))
             variants.append((name, opts))
 
     if "--cuts" in sys.argv:
@@ -232,6 +254,7 @@ if __name__ == "__main__":
                     pause_s=float(opts.get("pause", 0.4)),
                     min_segment_s=float(opts.get("min", 0.0)),
                     prompt_on=bool(opts.get("prompt", 1)),
+                    pk=str(opts.get("pk", "tail")),
                     ts=(None if opts.get("ts") is None else int(opts.get("ts"))),
                     cond=(None if opts.get("cond") is None else int(opts.get("cond"))),
                     vad=bool(opts.get("vad", True)), pad=int(opts.get("pad", 80)),
