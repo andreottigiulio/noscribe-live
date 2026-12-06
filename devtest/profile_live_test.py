@@ -97,7 +97,7 @@ app.cfg["save_session_audio"] = False
 app.cfg["auto_profile"] = True
 
 
-def run_session(label, seconds, wall):
+def run_session(label, seconds, wall, wait_trials=0.0):
     app.cfg["segment_seconds"] = 8
     app.cfg["pause_seconds"] = 0.4
     user_max = 8 * SR
@@ -148,6 +148,15 @@ def run_session(label, seconds, wall):
                 seen.append(s)
                 if label == "musica" and s["cuts"] and len(seen) > 1:
                     break
+    deadline = time.time() + wait_trials
+    while wait_trials and time.time() < deadline:
+        app.update()
+        time.sleep(0.05)
+        s = snap()
+        if s and s not in seen:
+            seen.append(s)
+        if trials:
+            break
     app._stop()
     deadline = time.time() + 120
     while time.time() < deadline and app.worker is not None and app.worker.is_alive():
@@ -178,7 +187,8 @@ assert trials == [], trials
 
 # musica: il tetto del profilo, poi la prova col motore conferma (o cambia con
 # margine) restando nella lista CAPS
-_user_max, _user_pause, seen, lines, auto_lang, trials = run_session("musica", 40.0, 90.0)
+_user_max, _user_pause, seen, lines, auto_lang, trials = run_session(
+    "musica", 60.0, 90.0, wait_trials=300.0)
 print("tetti in lista:", pre.CAPS, "| finestra prova", pre.TRIAL_S, "s")
 assert any(s["verdict"] in ("musica", "continuo") for s in seen), seen
 assert any(s["max"] == 6 * SR for s in seen), ("il profilo non ha portato a 6 s", seen)
@@ -186,6 +196,9 @@ assert any("blocco 6s" in t for t in lines), lines
 assert trials, "la prova col motore non e' mai partita"
 assert trials[-1][0] in pre.CAPS, trials
 assert app.iso_bypass is True, "su musica l'isolatore andava lasciato perdere"
+# se la prova ha cambiato tetto, il Segmenter vivo deve averlo ricevuto
+if trials[-1][1]:
+    assert seen[-1]["max"] == int(trials[-1][0] * SR), (seen[-1], trials)
 print("lingua dopo il profilo:", auto_lang)
 
 assert not errors, errors

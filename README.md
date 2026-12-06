@@ -275,7 +275,9 @@ percorso file sul brano intero):
   (brano intero, live senza prompt): **4 s 30,6% · 6 s 40,3% · 8 s 37,4% · 12 s 54,4% ·
   15 s 42,1% · 20 s 71,8%**. L'auto arriva a provare **12 s**, che è il tetto più alto che la
   finestra di 36 s contiene con i 3 blocchi che servono; il 20 s è il numero migliore del
-  brano ma sono 20 s di testo in ritardo, quindi resta una scelta tua. Il 4 s resta in lista
+  brano ma sono 20 s di testo in ritardo, quindi resta una scelta tua. Su un altro tratto
+  dello stesso brano il vantaggio del 12 s non si ripete (25,9% contro 29,7% del 6 s), quindi
+  non è un nuovo default: resta la prova col motore a decidere, sui primi 36 s. Il 4 s resta in lista
   perché è lì che il profilo sbaglia se scambia un talk show per musica: in quel caso la prova
   lo riporta giù.
 - **Su un brano l'Isolatore voce non aiuta**: l'audio è già tutto "voce + musica" insieme, e

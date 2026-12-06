@@ -187,6 +187,14 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
 - **Isolatore voce saltato sulla sessione *musica*** (`self.iso_bypass`, `app/main.py`): prima
   compariva solo l'avviso, ora il blocco va al motore com'è (56,6% e 25/48 vuoti con MDX-Net contro
   61,7% senza). La casella **non** viene modificata e vale dalla sessione successiva.
+- **Replica su un altro tratto** (`… small 60 153 --sweep=6,12,20 --var=np:prompt=0`, riferimento
+  proprio 286 parole, `devtest/out/nekron_slice.log`): 6 s 15,0% con prompt → **29,7%** senza ·
+  12 s 32,5% → **25,9%** · 20 s 28,3% → **38,8%**. Quindi togliere il prompt è una vittoria su
+  2 tetti su 3 su entrambi i tratti, ma **il 12 s non replica**: sulla media dei due tratti
+  6 s 35,0% · 12 s 40,2% · **20 s 55,3%**. Il 20 s è l'unico tetto che vince in entrambe, e resta
+  fuori dall'auto per la finestra di prova: allargarla a 60 s costerebbe ~180 s di CPU all'inizio
+  della sessione e regalerebbe 20 s di ritardo. **Da rivedere con un secondo brano**, non con la
+  testa di questo.
 - **Curva completa dei tetti, senza prompt** (brano intero, riferimento = file): 4 s 30,6% ·
   6 s 40,3% · 8 s 37,4% · **12 s 54,4%** · 15 s 42,1% · **20 s 71,8%** (352 parole contro 340 del
   file; `devtest/out/nekron_big.log`, rieseguito dopo la rimozione del prompt e il 12 s riprodotto
