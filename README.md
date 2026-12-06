@@ -82,6 +82,11 @@ build.cmd
   anti-pattern. Misurato su *Nekron (feat. Bigg Jus)*, brano intero, percorso file come
   riferimento: **tetto 6 s 28,2% → 40,3%** e **tetto 12 s 40,9% → 54,4%** di sovrapposizione
   col file. Sul parlato non costa nulla, semmai migliora (jfk, 4 s: **77,3% → 86,4%**).
+- **Menu Blocchi fino a 20 s** e **il Profilo auto non abbassa mai il tetto che hai scelto**:
+  se metti 20 s l'auto lascia 20 s (e salta la prova, che tanto non avrebbe i blocchi per
+  confrontarlo). Su *Nekron* 20 s vale **71,8%** di sovrapposizione col file contro il 54,4% di
+  12 s e il 30,6% di 4 s — è il prezzo in latenza (fino a 20 s di ritardo) che l'auto non decide
+  per te.
 - **Profilo auto acceso di default** (casella *Blocchi / Pausa*): prima era spento e sul
   cantato restava il tetto dell'utente, cioè il taglio che fa più danno. La prova col motore
   ora considera anche **12 s** (finestra di ascolto 24 → 36 s), perché sul cantato denso è il
@@ -210,7 +215,7 @@ Le novità di ogni versione, dalla 1.0.0 a oggi, sono in **[timeline.md](timelin
    di destinazione. La traduzione appare sotto ogni frase.
 6. **Avvia**. La trascrizione appare a **blocchi variabili**: il motore chiude il blocco
    quando rileva una pausa nel parlato (**Pausa**, 0,2–2,0 s, default 0,4) e altrimenti al
-   raggiungimento del limite massimo (**Blocchi**, 2–15 s, default 4). Una pausa più lunga
+   raggiungimento del limite massimo (**Blocchi**, 2–20 s, default 4). Una pausa più lunga
    raggruppa frasi più complete ma ritarda l'uscita; valori bassi sono più reattivi. Se cambi
    spesso tipo di audio (parlato, canzoni, lecture) lascia decidere a **Profilo auto** (vedi sotto).
    Il VAD interno di Whisper scarta silenzio e tratti di sola musica; per rimuovere la musica

@@ -56,7 +56,7 @@ def _size_text(num_bytes):
     return "%.0f MB" % (num_bytes / 1024.0 ** 2)
 
 
-SEGMENT_CHOICES = (2, 3, 4, 5, 6, 8, 10, 12, 15)
+SEGMENT_CHOICES = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20)
 PAUSE_CHOICES = (0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.0)
 SOURCE_MODES = [
     ("Periferica di input", "device"),
@@ -1811,6 +1811,11 @@ class App(tk.Tk):
                            "su un brano l'Isolatore voce peggiora la trascrizione, "
                            "lo lascio spento per questa sessione."))
         self.auto_verdict = v
+        user = self._segment_seconds()
+        if v["segment_seconds"] and user > v["segment_seconds"]:
+            # sui brani densi il tetto alto E' la qualita' (20 s = 71,8% contro
+            # 54,4% di 12 e 30,6% di 4): chi l'ha scelto non viene riportato giu'
+            self.auto_verdict = v = dict(v, segment_seconds=None)
         self._set_cuts(v["segment_seconds"], v["pause_seconds"], v["profile"])
 
     def _start_trial(self, probe, eng):
@@ -1818,6 +1823,12 @@ class App(tk.Tk):
         v = self.auto_verdict
         if v is None or v["profile"] == "parlato":
             return  # sul parlato chiude la pausa, il tetto non viene mai usato
+        if not v["segment_seconds"]:
+            # niente da allargare: il tetto dell'utente e' gia' sopra quelli che
+            # la prova sa confrontare (36 s di finestra = 3 blocchi da 12)
+            log.info("profilo auto: tetto tuo %gs, prova del motore saltata",
+                     self._segment_seconds())
+            return
         threading.Thread(target=self._profile_trial, args=(probe, eng, v),
                          daemon=True).start()
 

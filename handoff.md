@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 14:25
+Ultimo aggiornamento: 2026-12-06 15:12
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -187,6 +187,11 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
 - **Isolatore voce saltato sulla sessione *musica*** (`self.iso_bypass`, `app/main.py`): prima
   compariva solo l'avviso, ora il blocco va al motore com'è (56,6% e 25/48 vuoti con MDX-Net contro
   61,7% senza). La casella **non** viene modificata e vale dalla sessione successiva.
+- **`Blocchi` arriva a 20 s e il profilo non abbassa il tuo tetto** (`SEGMENT_CHOICES` +
+  `App._apply_profile`/`_start_trial`): se il tetto dell'utente e' sopra la proposta dell'auto,
+  `segment_seconds` diventa `None` (riga «tetto tuo») e la prova col motore non parte proprio,
+  perche' con 36 s di finestra il 20 s avrebbe 1 blocco su `MIN_BLOCKS` 3 e la prova lo porterebbe
+  giu' per sbaglio. Su Nekron e' la scelta che vale piu' punti: 20 s 71,8% contro 54,4% di 12 s.
 - **Replica su un altro tratto** (`… small 60 153 --sweep=6,12,20 --var=np:prompt=0`, riferimento
   proprio 286 parole, `devtest/out/nekron_slice.log`): 6 s 15,0% con prompt → **29,7%** senza ·
   12 s 32,5% → **25,9%** · 20 s 28,3% → **38,8%**. Quindi togliere il prompt è una vittoria su
@@ -536,13 +541,13 @@ blocchi brevi (~4 s, max 6 s, taglio alla prima pausa), **non scarta più l'audi
 coda è piena (la barra mostra `coda N · ritardo ~Xs` e un avviso oltre 15 s), segnala overflow
 del microfono e interruzioni del loopback, e se la GPU non parte ripiega su un **modello adatto
 alla CPU** invece di usare quello scelto per la GPU. Incluso nella v1.0.7.
-Il limite dei blocchi è ora scegliibile in UI (**Blocchi**, 2–15 s, default 4) e il VAD di
+Il limite dei blocchi è ora scegliibile in UI (**Blocchi**, 2–20 s, default 4) e il VAD di
 Whisper era disattivabile con **Filtro voce** + slider **Soglia** (v1.0.7; **rimossi in
 v1.0.20** perché il VAD non separa la voce dalla musica: al loro posto **Isola voce**).
 **Blocchi variabili guidati dalla pausa** (incluso nella v1.0.9): il
 segmenter chiude il blocco quando la pausa nel parlato raggiunge **Pausa** (0,2–2,0 s,
 default 0,4, salvata in `pause_seconds`) e altrimenti al limite massimo **Blocchi**
-(2–15 s, ora tetto rigido, niente più 1,5×); niente tagli sui cali di energia a metà frase.
+(2–20 s, ora tetto rigido, niente più 1,5×); niente tagli sui cali di energia a metà frase.
 Primo avvio e modelli: il launcher non apre più una console PowerShell; mostra una finestra
 WinForms con l'elenco dei componenti da scaricare (Python, dipendenze, CUDA, modello Whisper,
 NLLB, ffmpeg) con dimensioni e totale, e chiede «Procedi?». `setup.ps1` emette marker di
@@ -590,7 +595,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | Percorso | Contenuto |
 |---|---|
 | `launcher/launcher.cs` | launcher C# WinForms (.NET Framework, `System.Windows.Forms` + `System.Drawing`): al primo avvio (o se esiste `.setup-failed`) esegue `setup.ps1 -Plan -Gui` e mostra la lista dei download con dimensione/totale e conferma; poi `setup.ps1 -Gui` con barra generale + barra del passo, log e Annulla; a fine setup avvia `pythonw app\main.py` senza console; messagebox su errore |
-| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–15 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) e **Livella voce** (compressore/limiter, default spento) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, pannello Prestazioni opzionale (contatori per fase + forma d'onda), chiusura in tray opzionale, installazione/rimozione modello locale |
+| `app/main.py` | UI Tkinter, thread UI/worker, sessioni, export, pannello Video (ffmpeg), Pulisci (Ctrl+L), **pannello Modelli…** (stato/dimensione, Scarica con avanzamento, Usa, Rimuovi) e consenso con dimensione se si avvia con un modello mancante, **avviso nuova versione** con pulsante Aggiorna e applicazione a caldo, coda audio senza scarti con `coda`/`ritardo` e avviso, fallback CPU con modello consigliato, **Blocchi** 2–20 s (massimo) e **Pausa** 0,2–2,0 s configurabili, **Isola voce** (separazione MDX-Net, default spenta) e **Livella voce** (compressore/limiter, default spento) configurabili, **trascrizione file** (`File…`, avanzamento e Annulla), **audio di sessione in OGG**, finestra sovrapposta opzionale, pannello Prestazioni opzionale (contatori per fase + forma d'onda), chiusura in tray opzionale, installazione/rimozione modello locale |
 | `app/media.py` | decodifica file audio/video con PyAV in PCM float32 mono 16 kHz (`decode_media`, cancellabile) e `speech_only` che replica il VAD Silero di faster-whisper (stessi parametri: threshold, min_silence 300 ms, pad 80 ms) per salvare l'audio effettivamente trascritto |
 | `app/session_audio.py` | `OggRecorder`: OGG/Opus mono con i chunk PCM inviati al motore (frame `fltp` 16 kHz, pts cumulativi, flush alla chiusura) |
 | `app/export.py` | builder puri SRT/WebVTT/testo con tempi (cue `start`/`end`/`text`/`translation`) |
@@ -604,7 +609,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con `app/resample.py` (FIR prima del decimatore), flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
 | `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" **e** formato piatto `"nome" (audio)` dei ffmpeg recenti; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
 | `app/preanalysis.py` | profilo automatico dai primi secondi, **senza motore**: `features()` (voce %, `over4` = quota di voce in sequenze ≥4 s, banda 60-150 Hz, pause ≥0,4 s, rms/picco; 0,03 s su 12 s), `verdict()` (parlato/continuo/musica/silenzio → tetto 6 s o **nessuno** sul parlato, pausa 0,4/0,6), `Probe` (12 s di verdetto, 24 s di buffer per la prova), `trial()` che **conferma** il tetto: 4/6/8 a confronto, cambio solo con un blocco vuoto in meno o 1,5x le parole, e niente confronto se un tetto dà <3 blocchi |
-| `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–15 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
+| `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–20 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
 | `app/voice_isolator.py` | separazione voce **MDX-Net** streaming (`UVR-MDX-NET-Voc_FT` via onnxruntime, sessione condivisa): STFT/ISTFT numpy, finestre 261120/passaggio 253440 a 44,1 kHz, cucitura mediata, up/down-sample 16k↔44,1k con FIR antialias, `ensure_model` con SHA256, `rtf()` |
 | `app/volume_level.py` | `VolumeLeveler`: compressore/limiter streaming a frame da 20 ms (target −20 dBFS, gain 0,25–12x, attacco 0,5 / rilascio 0,08, tetto 0,95) senza look-ahead né perdita di campioni; `describe()` e contatori gain/limiter per il log |
 | `app/perf.py` | contabilità del tempo per fase (`cattura`/`segmenter`/`isola`/`livella`/`motore`/`traduci`/`ogg`) con l'audio elaborato per fase, snapshot thread-safe e context manager `stage()` che non cronometra quando il pannello è chiuso |
@@ -670,7 +675,7 @@ per sessione) e l'interruzione del loopback (errore fatale: la sessione viene fe
 
 Il segmenter emette un blocco quando rileva una pausa nel parlato lunga `pause_seconds`
 (**Pausa**, 0,2–2,0 s, default 0,4) e, se il parlato non si ferma, al raggiungimento del
-limite **Blocchi** (2–15 s, default 4, tetto rigido). Una pausa più lunga raggruppa frasi
+limite **Blocchi** (2–20 s, default 4, tetto rigido). Una pausa più lunga raggruppa frasi
 più complete ma ritarda l'uscita; valori bassi sono più reattivi. I cali di energia a metà
 frase non tagliano più il blocco (prima c'era un taglio morbido dopo il target). La coda di
 silenzio oltre 0,12 s viene tagliata; il blocco conserva fino a 0,5 s di audio *precedente
@@ -1025,6 +1030,12 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-06 15:10, dopo `Blocchi` a 20 s e il tetto dell'utente che non viene abbassato**:
+  `profile_live_test` **OK** con la sessione nuova (musica con `Blocchi`=20 → Segmenter
+  `max 320000` = 20 s, riga «musica, tetto tuo · blocco 20s», **nessuna prova motore**), e
+  `smoke_ui` · `segmenter_test` · `engine_flags_test` · `file_mode_test` · `preanalysis_test`
+  tutti **OK** (log in `devtest/out/`).
+
 - **2026-12-06 14:20, su `2feeb76` + modifiche ai soli commenti/documenti** (profilo auto,
   tetti a 12 s, isolatore bypass): rieseguiti uno per uno con output su file, tutti **OK** —
   `profile_live_test` (parlato: `iso_bypass` False; musica: tetto in `pre.CAPS` e `iso_bypass`
@@ -1257,7 +1268,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
   `ritardo ~Ns` e oltre 15 s compare un avviso; rimedio: `small` su CPU o la GPU. Se la GPU non
   si inizializza il fallback usa il modello consigliato per la CPU, non quello scelto per la GPU.
 - Whisper non produce ipotesi parziali: la UI mostra blocchi variabili (fine alla pausa
-  configurata 0,2–2,0 s, default 0,4; tetto `Blocchi` 2–15 s, default 4). Con pause più lunghe
+  configurata 0,2–2,0 s, default 0,4; tetto `Blocchi` 2–20 s, default 4). Con pause più lunghe
   il blocco è più completo ma arriva più tardi; un taglio al tetto `Blocchi` (parlato senza
   pause) può spezzare una parola: il blocco conserva fino a 0,5 s di audio precedente
   all'inizio del parlato ma non ripete audio già trascritto, e il `prompt_tail` dà continuità.

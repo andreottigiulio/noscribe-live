@@ -97,10 +97,10 @@ app.cfg["save_session_audio"] = False
 app.cfg["auto_profile"] = True
 
 
-def run_session(label, seconds, wall, wait_trials=0.0):
-    app.cfg["segment_seconds"] = 8
+def run_session(label, seconds, wall, wait_trials=0.0, cap=8):
+    app.cfg["segment_seconds"] = cap
     app.cfg["pause_seconds"] = 0.4
-    user_max = 8 * SR
+    user_max = cap * SR
     user_pause = int(0.4 * SR)
     FakeSource.data = (song if label == "musica" else jfk)(seconds)
     # le righe del profilo finiscono nel testo come "meta", non in transcript
@@ -185,13 +185,13 @@ assert any("tetto tuo" in t for t in lines), lines
 # sul parlato la prova col motore non si fa: il tetto non viene mai usato
 assert trials == [], trials
 
-# musica: il tetto del profilo, poi la prova col motore conferma (o cambia con
-# margine) restando nella lista CAPS
+# musica: il tetto del profilo (4s dell'utente sale a 6s), poi la prova col motore
+# conferma o cambia con margine restando nella lista CAPS
 _user_max, _user_pause, seen, lines, auto_lang, trials = run_session(
-    "musica", 60.0, 90.0, wait_trials=300.0)
+    "musica", 60.0, 90.0, wait_trials=300.0, cap=4)
 print("tetti in lista:", pre.CAPS, "| finestra prova", pre.TRIAL_S, "s")
 assert any(s["verdict"] in ("musica", "continuo") for s in seen), seen
-assert any(s["max"] == 6 * SR for s in seen), ("il profilo non ha portato a 6 s", seen)
+assert any(s["max"] == 6 * SR for s in seen), ("il profilo non ha portato 4 s -> 6 s", seen)
 assert any("blocco 6s" in t for t in lines), lines
 assert trials, "la prova col motore non e' mai partita"
 assert trials[-1][0] in pre.CAPS, trials
@@ -200,6 +200,13 @@ assert app.iso_bypass is True, "su musica l'isolatore andava lasciato perdere"
 if trials[-1][1]:
     assert seen[-1]["max"] == int(trials[-1][0] * SR), (seen[-1], trials)
 print("lingua dopo il profilo:", auto_lang)
+
+# chi ha scelto un blocco piu' largo della proposta resta sul suo, e la prova
+# col motore non si fa proprio (non avrebbe i blocchi per confrontare il 20 s)
+_user_max, _user_pause, seen, lines, _lang, trials = run_session("musica", 30.0, 45.0, cap=20)
+assert any(s["max"] == 20 * SR for s in seen), ("il profilo ha abbassato il tetto suo", seen)
+assert not trials, ("prova col motore inutile sopra il tetto massimo", trials)
+assert any("tetto tuo" in t for t in lines), lines
 
 assert not errors, errors
 app.destroy()
