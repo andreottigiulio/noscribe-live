@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.25 (pronta, NON ancora pubblicata — l'ultima release su GitHub resta v1.0.24, verificato via API 2026-12-06 15:20)** — **il live non insegue più il prompt, il tetto lo decide la prova fino a 12 s, e nessun guaio resta silenzioso**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
+**v1.0.25 (RILASCIATA 2026-12-06 17:48 — `noscribe-live-20261206-1748.zip`, 755.777 byte, 44 file, tag `v1.0.25` oggetto `740c404` su commit `1dc19ee`, sha256 `5b1f27a5bffb0ea418c0c740a968c58422c35639411b782260b2b704107a6493` riverificato ridownloadando l'asset, release https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.25)** — **il live non insegue più il prompt, il tetto lo decide la prova fino a 12 s, e nessun guaio resta silenzioso**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
 - **Causa numero uno: il prompt di contenuto sul filo.** `app/main.py` `_transcribe_feed` passava
   le ultime 120 battute del blocco precedente come `initial_prompt`. Su un brano cantato il motore
   ripeteva la frase: blocchi 12-24 s e 24-36 s → entrambi «I'm gonna be a great guy.» con audio
@@ -1130,6 +1130,22 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-06 17:48, release v1.0.25**: HEAD `1dc19ee` (albero pulito, già spinto) →
+  `powershell -File build.ps1` → sintassi OK, `noScribeLive.exe` compilato,
+  `dist\noscribe-live-20261206-1748.zip` (**755.777 byte**). Gate privacy
+  `./runtime/python/python.exe devtest/zip_scan.py dist/noscribe-live-20261206-1748.zip` →
+  `44 file`, radici `README.md app launcher noScribeLive.exe requirements*.txt setup.ps1
+  start.cmd timeline.md vendor`, `elementi vietati: nessuno`, `occorrenze sporche: nessuna`,
+  **SCAN OK**. Tag `v1.0.25` (oggetto `740c404` → commit `1dc19ee`) spinto. Release creata via
+  REST (token da `git credential fill`, mai stampato; id 471360741) e asset caricato: il primo
+  `POST` su `uploads.github.com` è caduto con `curl` exit 56 lasciando un asset in stato
+  `starter`, **cancellato** (`DELETE /releases/assets/<id>` → 204) e ricaricato con `--http1.1`
+  → `201`, stato `uploaded`, id 841745905. **Riverifica**: ridownload da
+  `github.com/.../releases/download/v1.0.25/noscribe-live-20261206-1748.zip` → sha256
+  `5b1f27a5bffb0ea418c0c740a968c58422c35639411b782260b2b704107a6493` **identico** allo zip di
+  build, `zip_scan` sul file scaricato = **SCAN OK**, 44 file. Suite verde la stessa ora
+  (23/23 rc=0, vedi la voce 16:00-16:20 qui sotto).
+
 - **2026-12-06 16:00-16:20, «il programma non può avere problemi senza avvisare»**: suite completa
   **23/23 OK** eseguita di seguito con `./runtime/python/python.exe -u` (log in `devtest/out/`):
   `problems_test` · `refine_test` · `smoke_ui` · `integration` · `pipeline` · `profile_live_test` ·
@@ -1455,7 +1471,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- **v1.0.25 (pronta, non pubblicata) — validare gli avvisi sul suo PC**: la macchina di sviluppo
+- **v1.0.25 (RILASCIATA 2026-12-06 17:48) — validare gli avvisi sul suo PC**: la macchina di sviluppo
   **non ha scheda audio**, quindi `sorgente muta`, `audio perso` e `trascrizione ferma` qui sono
   validati solo con fili e sorgenti finti (`devtest/problems_test.py`). Serve **un artifact vero**
   dalla sua sessione: una sessione di 1-2 minuti con musica in play, poi **Ferma**, e leggere
@@ -1687,6 +1703,19 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-06 17:48: **rilasciata la v1.0.25** — `noscribe-live-20261206-1748.zip` (755.777 byte,
+  44 file, sha256 `5b1f27a5…6493` riverificato dal download), tag `v1.0.25` (`740c404` su
+  `1dc19ee`), release <https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.25>.
+  Dentro: la **rifinitura a fine sessione** (domanda prima dello scambio, copia `-dal-vivo.txt`,
+  rifiuto dello scambio se la copia fallisce), **nessun guaio nascosto** (riga `⚠`/`✕`, barra
+  ambra, **Resoconto di questa sessione**, pump che sopravvive alle eccezioni, dialog di crash,
+  `_reason()` del filesystem), il live **senza `initial_prompt`**, `Blocchi` fino a 20 s col tetto
+  dell'utente rispettato, Profilo auto di default con prova fino a 12 s, isolatore saltato sulla
+  sessione giudicata musica, righe timbrate per sessione. `zip_scan` **SCAN OK** su zip di build e
+  sul ridownload; suite **23/23 rc=0**. Caveat dichiarati nella release: stalli e perdite validati
+  con sorgenti/fili finti (qui non c'è scheda audio) e rifinitura provata con motore finto + un
+  passaggio reale timed su file.
 
 - 2026-12-06 16:20: **nessun problema può restare nascosto (non ancora rilasciato, è la v1.0.25)**.
   Seconda correzione dell'utente al lavoro sulla rifinitura: *«"la rifinitura non deve toccare
