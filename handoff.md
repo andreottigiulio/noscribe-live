@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 11:45
+Ultimo aggiornamento: 2026-12-06 11:55
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.24 (RILASCIATA 2026-12-06 11:45)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
+**v1.0.24 (RILASCIATA 2026-12-06 11:52 — `noscribe-live-20261206-1140.zip`, 740.759 byte, tag `v1.0.24`/`f9827d0` su `b3a0b02`, asset riverificato sha256 `5f12aad001f81a98…`)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
 - **Causa**: `app/translate.py` mandava `auth_key` nei campi POST. DeepL ora risponde
   `403 {"message":"Missing Authorization header, expected 'Authorization: DeepL-Auth-Key <API key>'"}`
   → **tutte** le frasi uscivano con «Traduzione non riuscita: chiave API DeepL non valida», anche
@@ -982,6 +982,14 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **Gate di rilascio**: `./runtime/python/python.exe devtest/zip_scan.py dist/<zip>` →
+  `radici`, `elementi vietati` (config.json, handoff, devtest, runtime/models, `*.pyc`, `__pycache__`),
+  e ricerca di `Users\`, percorsi `C:/Users`, share `\\`, **più i valori del `config.json` locale**
+  (chiave DeepL, `loopback_index`, `dshow_device`) e il nome utente **a parola isolata** — la prima
+  versione dava 2 falsi positivi perché «labor» è dentro «elaborazione»/«collaborato».
+  Esito 2026-12-06 su `noscribe-live-20261206-1140.zip`: `44 file`, `nessuno` vietato,
+  `occorrenze sporche: nessuna`, `SCAN OK`.
+
 - **2026-12-06 11:40 (v1.0.24, DeepL)** → `devtest/translate_test.py` verde: header
   `authorization == "DeepL-Auth-Key abc:fx"` su `api-free.deepl.com` e `DeepL-Auth-Key plain-key`
   su `api.deepl.com`, **`auth_key` assente nel corpo**, `403` → `TranslationError` con il messaggio
@@ -1243,6 +1251,15 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **v1.0.24 (RILASCIATA 2026-12-06 11:52)**: da provare su un altro PC con la **sua** chiave DeepL
+  (già salvata nel `config.json` locale di questa macchina, non in git): Traduzione=**DeepL**,
+  una sessione con frasi brevi → la colonna traduzione deve popolarsi e **non** deve comparire
+  «chiave API DeepL non valida». Se compare, l'avviso ora dice anche il motivo del server:
+  «quota DeepL esaurita» = HTTP 456 (la sua chiave gratuita risulta `0 / 1.000.000` caratteri
+  usati al `/v2/usage`), «chiave non valida» + testo del server = chiave o piano sbagliato.
+  Nota: la chiave **gratuita** finisce con `:fx` e l'app usa da sola `api-free.deepl.com`;
+  una chiave PRO senza `:fx` va su `api.deepl.com`.
+
 - **v1.0.23 (RILASCIATA 2026-12-05 01:05, da validare sul PC principale)**: il profilo è stato
   misurato **solo nel percorso file** (`devtest/live_vs_file.py --auto`), non con cattura reale;
   il **filo** invece è verificato (`devtest/profile_live_test.py`: valori nel `Segmenter` vivo,
@@ -1341,11 +1358,14 @@ Autenticazione: GitHub CLI portatile in `C:\Users\User\.qoder\bin\gh_dl\bin\gh.e
 (account `andreottigiulio`, token nel keyring, protocol https).
 Ignorati: `runtime/`, `models/`, `transcripts/`, `logs/`, `config.json`, `dist/`, `updates/`, `__pycache__/`, `*.pyc`.
 Tracciati: app, launcher, script, devtest (incluso `devtest/samples/jfk.wav`), README, handoff.
-Ultimo commit pubblicato: `b4b5986` (head di `main`, **senza tag**: dal tag `v1.0.23` in poi sono
-cambiati solo `devtest/` e `handoff.md`, `app/` è identico → nessuna release da fare).
-Test del filo nuovo: `77a56df` (`devtest/profile_live_test.py`: il profilo muta davvero il
-`Segmenter` della sessione), `269eaf7`/`b4b5986` handoff, `4565782` fix `band_audit.py`.
-Ultimo commit **con tag**: `65c799f` (tag `v1.0.23`, release con asset
+Ultimo commit pubblicato: `b3a0b02` (head di `main`, tag **`v1.0.24`** = oggetto `f9827d0`).
+Sotto il tag: `35cbd52` fix DeepL + README/timeline/handoff, `b3a0b02` `devtest/zip_scan.py`.
+Prima ancora (dopo il tag `v1.0.23`, solo `devtest/` + `handoff.md`, `app/` invariato):
+`77a56df` `devtest/profile_live_test.py`, `269eaf7`/`b4b5986`/`c5116d2` handoff,
+`4565782` fix `band_audit.py`.
+Ultimo commit **con tag**: `b3a0b02` (tag `v1.0.24`, release con asset
+`noscribe-live-20261206-1140.zip`, 740.759 byte, sha256 `5f12aad001f81a98…` verificato
+ridownloadando da `browser_download_url` → identico alla zip locale) e, precedente, `65c799f` (tag `v1.0.23`, release con asset
 `noscribe-live-20261205-0104.zip`, 739.795 byte, sha256 `a5f9de1d11881d59…` verificato
 ridownloadando da `releases/latest`; commit `4dcc535` modulo + UI del profilo,
 `db454f5` trial che conferma il tetto e cap `None` sul parlato,
@@ -1454,6 +1474,22 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-06 11:52: **release v1.0.24 — DeepL**. L'utente riporta «ho la apikey di deepl … ma non
+  funziona». Riprodotto: la sua chiave, chiamata dal client dell'app → `TranslationError chiave API
+  DeepL non valida`; la stessa chiave con curl → `200` + `{"character_count":0,"character_limit":1000000}`.
+  Diff esatto: chiave **nel corpo** → `HTTP 403` «Missing Authorization header, expected
+  'Authorization: DeepL-Auth-Key <API key>'»; chiave **nell'header** → `HTTP 200` «Ciao mondo».
+  Fix in `app/translate.py` (header `Authorization: DeepL-Auth-Key`, nel corpo solo `text`/
+  `target_lang`) + `_http_message()` che porta il motivo del server nell'avviso.
+  `devtest/translate_test.py` **asseriva la richiesta vecchia** (`auth_key` nel corpo) ed era verde
+  contro un'API che rispondeva 403 → ora asserisce header, assenza di `auth_key` dal corpo, 403 e 456.
+  Prove dal vivo con la sua chiave: EN→IT «E così, miei concittadini americani…», IT→EN «Excuse me,
+  where's the station?», vuoto → `""`, chiave inventata → «chiave API DeepL non valida (Forbidden…)».
+  `integration OK` + `UI smoke OK` + `translate OK` rieseguiti dopo il fix. Zip
+  `noscribe-live-20261206-1140.zip` (740.759 byte, 44 file, sha256 `5f12aad001f81a98…`) scansionata
+  con il nuovo `devtest/zip_scan.py` (nessun percorso/nome utente/chiave) e **riverificata
+  ridownloadandola**: identica. Release <https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.24>.
 
 - 2026-12-05 09:07: **riesame post-rilascio, nessuna nuova release**. `app/` è identico al tag
   `v1.0.23` (`git diff --name-only 65c799f..HEAD -- app` vuoto: i 4 commit dopo il tag sono
