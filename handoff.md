@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 11:58
+Ultimo aggiornamento: 2026-12-06 12:03
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -981,6 +981,11 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - Il build esegue `py_compile` su `app\*.py` prima di impacchettare.
 
 ## Test (ultima esecuzione: tutti OK)
+
+- **2026-12-06 12:02, su HEAD `902a892`** (nessun cambiamento da rilasciare: `git diff
+  --name-only v1.0.24..HEAD` → **solo `handoff.md`**, `app/` identico alla zip pubblicata):
+  `translate_test` · `preanalysis_test` · `segmenter_test` · `engine_flags_test` · `smoke_ui` = **OK**;
+  `devtest/zip_scan.py dist/noscribe-live-20261206-1140.zip` = **SCAN OK**.
 
 - **Gate di rilascio**: `./runtime/python/python.exe devtest/zip_scan.py dist/<zip>` →
   `radici`, `elementi vietati` (config.json, handoff, devtest, runtime/models, `*.pyc`, `__pycache__`),
