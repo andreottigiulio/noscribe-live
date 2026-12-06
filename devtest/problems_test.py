@@ -268,6 +268,23 @@ print("battito vivo dopo l'eccezione: %d giri, avviso: %s" % (ticks[0], app.stat
 app._handle_ui_msg = real_handler
 app._bad_line = real_bad
 
+# 12b) a riposo non ci sono stalli inventati: senza filo e senza campioni il
+# contatore parte da 0 e la finestra racconterebbe un'assenza di audio da ore
+start_session()
+app.worker.kill()
+app.worker.join(5)
+app.worker = None
+app.state = "running"
+app._cap_last_t = 0.0
+app._engine_last_t = 0.0
+app._watch_last = 0.0
+pump(1.6)
+assert "capture_stall" not in app._problems, app._problems
+assert "engine_stall" not in app._problems, app._problems
+assert not any("Nessun campione" in ln for ln in win_text().split("\n")), win_text()
+print("a riposo: nessuno stallo dichiarato (worker=%s, cap_last_t=%s)"
+      % (app.worker, app._cap_last_t))
+
 # 13) anche un comando dei controlli che esplode deve comparire
 before = win_text()
 app.report_callback_exception(RuntimeError, RuntimeError("bot"), None)

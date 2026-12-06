@@ -31,6 +31,7 @@ import preanalysis as preanalysis_mod
 import session_audio as session_audio_mod
 import translate as translate_mod
 import tray as tray_mod
+import tooltip as tooltip_mod
 import update as update_mod
 import waveview as wave_mod
 import voice_isolator as voice_isolator_mod
@@ -49,6 +50,16 @@ MODEL_BYTES = {
     "large-v3": 3100 * 1024 ** 2,
     "large-v3-turbo": 1650 * 1024 ** 2,
 }
+
+
+def _dur_text(secs):
+    """Una durata in parole: nessun utente legge "1796577674 s" senza perdersi."""
+    secs = max(0, int(secs))
+    if secs < 90:
+        return "%d s" % secs
+    if secs < 5400:
+        return "%d,%d min" % (secs // 60, (secs % 60) * 10 // 60)
+    return "%d h %d min" % (secs // 3600, (secs % 3600) // 60)
 
 
 def _reason(exc):
@@ -337,7 +348,7 @@ class App(tk.Tk):
         self._init_engine_choices()
         self.bind("<Control-l>", lambda _event: self._clear())
         self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.after(100, self._pump_ui)
+        self._pump_after = self.after(100, self._pump_ui)
         self.after(1500, self._check_updates_async)
         if self.overlay_var.get():
             self.after(400, self._open_overlay)
@@ -371,12 +382,16 @@ class App(tk.Tk):
         ttk.Label(header, text="v" + update_mod.APP_VERSION,
                   style="Hint.TLabel").pack(side="left", padx=(10, 0), pady=(8, 0))
         self.on_top_var = tk.BooleanVar(value=bool(self.cfg.get("always_on_top")))
-        ttk.Checkbutton(header, text="In primo piano", variable=self.on_top_var,
-                        command=self._toggle_topmost).pack(side="right")
-        ttk.Checkbutton(header, text="Testo sovrapposto", variable=self.overlay_var,
-                        command=self._toggle_overlay).pack(side="right", padx=(0, 10))
-        ttk.Checkbutton(header, text="Prestazioni", variable=self.perf_var,
-                        command=self._toggle_perf).pack(side="right", padx=(0, 10))
+        self.on_top_check = ttk.Checkbutton(header, text="In primo piano", variable=self.on_top_var,
+                                           command=self._toggle_topmost)
+        self.on_top_check.pack(side="right")
+        self.overlay_check = ttk.Checkbutton(header, text="Testo sovrapposto",
+                                             variable=self.overlay_var,
+                                             command=self._toggle_overlay)
+        self.overlay_check.pack(side="right", padx=(0, 10))
+        self.perf_check = ttk.Checkbutton(header, text="Prestazioni", variable=self.perf_var,
+                                          command=self._toggle_perf)
+        self.perf_check.pack(side="right", padx=(0, 10))
         if self.on_top_var.get():
             self.attributes("-topmost", True)
 
@@ -580,11 +595,16 @@ class App(tk.Tk):
         statusbar = ttk.Frame(self)
         statusbar.pack(fill="x", padx=14, pady=(4, 8))
         self.engine_lbl = tk.StringVar(value="Pronto · CPU")
-        ttk.Label(statusbar, textvariable=self.engine_lbl, style="Status.TLabel").pack(side="left")
+        self.engine_lbl_widget = ttk.Label(statusbar, textvariable=self.engine_lbl,
+                                           style="Status.TLabel")
+        self.engine_lbl_widget.pack(side="left")
         self.session_lbl = tk.StringVar(value="")
-        ttk.Label(statusbar, textvariable=self.session_lbl, style="Status.TLabel").pack(side="right")
-        ttk.Checkbutton(statusbar, text="Chiudi in tray", variable=self.tray_var,
-                        command=self._toggle_close_to_tray).pack(side="right", padx=(0, 12))
+        self.session_lbl_widget = ttk.Label(statusbar, textvariable=self.session_lbl,
+                                            style="Status.TLabel")
+        self.session_lbl_widget.pack(side="right")
+        self.tray_check = ttk.Checkbutton(statusbar, text="Chiudi in tray", variable=self.tray_var,
+                                          command=self._toggle_close_to_tray)
+        self.tray_check.pack(side="right", padx=(0, 12))
 
         provider = self.cfg.get("translate_provider") or "none"
         pcodes = [code for _, code in TRANSLATE_PROVIDERS]
@@ -605,6 +625,170 @@ class App(tk.Tk):
             self.trans_provider_combo, self.trans_target_combo, self.btn_key,
             self.btn_model,
         ]
+        self._attach_help()
+
+    def _attach_help(self):
+        """I palloncini: il mouse fermo sopra un controllo ne spiega il mestiere.
+
+        I testi sono gli stessi del README, in breve: chi non ha voglia di
+        cercarli deve solo posarci il puntatore sopra.
+        """
+        items = (
+            (self.on_top_check,
+             "Tiene questa finestra sopra le altre, cosi' il testo resta visibile mentre lavori "
+             "altrove."),
+            (self.overlay_check,
+             "Apre una seconda finestra trasparente sempre in primo piano con il testo che scorre "
+             "(traduzione inclusa).\nTrascinala per spostarla, trascina un bordo per "
+             "ridimensionarla, tasto destro per opacita' e chiusura, Ctrl+rotella per "
+             "l'opacita'."),
+            (self.perf_check,
+             "Pannello con CPU, RAM, GPU/VRAM e quanto tempo impiega ogni stadio (cattura, "
+             "isolamento, livellamento, motore, traduzione).\nServe a capire se il PC non tiene "
+             "il passo."),
+            (self.mode_combo,
+             "Cosa deve ascoltare.\n"
+             "- Periferica di input: microfono o cavo virtuale (VB-Audio CABLE Output, lo stesso "
+             "di ShareX).\n"
+             "- Audio di sistema (loopback): quello che il PC riproduce, senza installare nulla.\n"
+             "- Audio di sistema (DirectShow): stessa cosa via ffmpeg + virtual-audio-capturer, "
+             "utile quando il loopback perde parole."),
+            (self.dev_combo,
+             "Il dispositivo scelto tra quelli che Windows elenca. Se non vedi l'uscita o il "
+             "microfono che ti serve, premi RiCarica dopo aver collegato qualcosa."),
+            (self.btn_refresh,
+             "Rilegge l'elenco dei dispositivi audio: da premere dopo aver collegato o "
+             "scollegato qualcosa, installato il cavo virtuale o registrato il filtro DirectShow."),
+            (self.model_combo,
+             "Quanto e' grande Whisper: tiny -> large-v3-turbo. Piu' grande = piu' preciso e piu' "
+             "lento.\nAll'avvio viene scelto in base all'hardware; se il modello non e' gia' nel "
+             "PC viene scaricato al primo uso, con la dimensione mostrata prima di partire."),
+            (self.lang_combo,
+             "La lingua di USCITA del modello, non solo quella parlata.\n"
+             "- Auto: testo nella lingua originale.\n"
+             "- Lingua fissa: se il parlato e' un'altra lingua, il modello traduce da se' anche "
+             "con Traduzione = Nessuna. Con lingua fissa l'app controlla i primi ~6 s e avvisa "
+             "se il parlato e' diverso."),
+            (self.rb_cpu,
+             "Il modello gira sulla CPU: sempre disponibile, un core riservato all'audio resta "
+             "libero."),
+            (self.rb_gpu,
+             "Il modello gira sulla GPU NVIDIA (CUDA). Se la scheda non e' supportata o mancano "
+             "le librerie, l'app ripiega da sola sulla CPU e lo scrive in finestra."),
+            (self.btn_models,
+             "Modelli installati, spazio occupato, download con avanzamento, rimozione e «Usa».\n"
+             "Utile per passare a small quando il PC non tiene il tempo reale."),
+            (self.btn_update,
+             "Scarica la release piu' recente, sostituisce i file del programma e riapre l'app. "
+             "models\\, runtime\\, config.json, transcripts\\ e logs\\ non vengono toccati."),
+            (self.seg_combo,
+             "Il tetto massimo di un blocco: il motore chiude prima se sente una pausa, altrimenti "
+             "arriva fin qui.\nSu un brano cantato denso il tetto alto recupera molto (213 s "
+             "misurati: 4 s 30,6% - 12 s 54,4% - 20 s 71,8% di sovrapposizione col testo del "
+             "file), pero' il testo arriva piu' tardi.\nIl Profilo auto non scende sotto il valore "
+             "che scegli tu."),
+            (self.pause_combo,
+             "Quanto silenzio chiude un blocco prima del tetto. Basso = frasi corte e reattive, "
+             "alto = frasi piu' complete ma in ritardo."),
+            (self.auto_profile_check,
+             "Nei primi secondi capisce se stai ascoltando parlato, audio continuo o musica e "
+             "sceglie Blocchi e Pausa al posto tuo, provandoli anche col motore.\nSul parlato "
+             "lascia il tuo tetto, sul cantato lo alza. Il verdetto compare in una riga in "
+             "finestra."),
+            (self.refine_check,
+             "Quando fermi una sessione giudicata musica o continuo (con almeno 45 s di audio), "
+             "l'audio catturato viene riascoltato tutto insieme con lo stesso codice del pulsante "
+             "File..., cosi' il testo finale non puo' restare peggio del file.\nChiede il "
+             "permesso prima di sostituire: con No resta quello dal vivo, con Si' quello dal vivo "
+             "viene salvato in transcripts\\...-dal-vivo.txt.\nCosta CPU dopo la diretta "
+             "(~mezzo minuto per 3 minuti di brano)."),
+            (self.overlay_alpha_scale,
+             "Opacita' del testo nella finestra sovrapposta, dal 30 al 100%. Funziona anche a "
+             "trascrizione avviata e vale anche per il testo di questa finestra."),
+            (self.save_text_check,
+             "Scrive la sessione in transcripts\\sessione-<data>.txt, con l'intestazione e "
+             "l'orario di ogni frase."),
+            (self.save_audio_check,
+             "Salva l'audio passato al motore in transcripts\\sessione-<data>.ogg (Opus "
+             "128 kbps).\nServe a capire se un pezzo mancante se n'era andato nella cattura o "
+             "nella trascrizione: contiene solo i blocchi dopo il VAD, quindi e' piu' corto della "
+             "sessione reale."),
+            (self.save_diag_check,
+             "Scrive in logs\\audio-<data>.txt un riepilogo al secondo dell'audio: campioni "
+             "catturati, buchi, blocchi persi dal driver, blocchi identici ripetuti, campioni "
+             "scartati dal segmentatore e quanti ne arrivano al motore.\nE' lo strumento per "
+             "capire dove si perde il parlato."),
+            (self.voice_iso_check,
+             "Separa la voce dallo strumentale prima di trascrivere (MDX-Net). Serve sulla musica, "
+             "costa ~0,6x del tempo reale e ~6 s di coda iniziale.\nSu una sessione giudicata "
+             "musica viene saltato da se', perche' sul cantato peggiora il testo."),
+            (self.auto_level_check,
+             "Porta il parlato al livello giusto quando la sorgente arriva molto bassa (sotto "
+             "~ -70 dBFS il filtro del silenzio scarta tutto e non esce testo). Se il volume c'e' "
+             "gia', non serve."),
+            (self.trans_provider_combo,
+             "Cosa traduce ogni frase dopo la trascrizione.\n"
+             "- Nessuna: resta il testo originale.\n"
+             "- Locale (NLLB-200): gratis e offline, modello da ~650 MB.\n"
+             "- DeepL: piu' naturale, serve la tua chiave e la connessione."),
+            (self.trans_target_combo,
+             "La lingua della traduzione. Non c'entra con Lingua, che invece e' la lingua di "
+             "uscita di Whisper."),
+            (self.btn_key,
+             "Inserisci la chiave DeepL. Viene salvata solo nel config.json di questa cartella e "
+             "spedita solo ai server DeepL; non compare nei log."),
+            (self.btn_model,
+             "Scarica (o rimuove) il modello di traduzione locale NLLB-200, ~650 MB. Serve solo "
+             "con Traduzione = Locale."),
+            (self.btn_toggle, lambda: (
+                "Ferma la sessione. Il testo resta in finestra e nel file di sessione, e se la "
+                "sessione era musica o continuo parte la rifinitura, che chiede il permesso prima "
+                "di sostituire."
+                if self.state == "running" else
+                "Avvia la trascrizione dalla sorgente scelta. Durante una sessione i controlli che "
+                "cambiano il filo restano bloccati fino al fermo.")),
+            (self.btn_file,
+             "Trascrive un file audio o video gia' sul PC (mp3, wav, m4a, flac, ogg, mp4, mkv, "
+             "mov...): l'audio viene decodificato in locale, non serve convertirlo.\nUsa Modello, "
+             "Lingua e Traduzione scelti qui ed e' il percorso piu' preciso, perche' il motore ha "
+             "tutto l'audio davanti."),
+            (self.btn_refine,
+             "Riascolta l'audio di questa sessione con lo stesso codice del pulsante File... e "
+             "propone di sostituire il testo. Chiede il permesso: con No non cambia niente, e se "
+             "la copia del testo dal vivo non si salva lo scambio non avviene proprio."),
+            (self.btn_copy, "Copia tutta la trascrizione negli appunti, traduzione inclusa."),
+            (self.btn_save, "Salva il testo in un file che scegli tu (UTF-8)."),
+            (self.btn_clear,
+             "Svuota la finestra (anche Ctrl+L), chiedendo conferma. La sessione in corso "
+             "continua e il file di sessione resta com'era."),
+            (self.btn_export,
+             "Salva la sessione con i tempi in SRT, WebVTT o testo con timestamp, con un offset di "
+             "sincronizzazione se la sessione non inizia a 0 del video."),
+            (self.btn_video,
+             "Sottotitola un video con ffmpeg portatile: scritte bruciate nell'immagine (ricodifica) "
+             "o traccia di sottotitoli senza ricodificare. Chiede l'offset e, se ffmpeg manca, "
+             "propone di scaricarlo."),
+            (self.status_lbl,
+             "Lo stato della sessione. Se resta colorato di ambra con «⚠ ...» c'e' un problema "
+             "ancora aperto (es. ⚠ sorgente muta, ⚠ traduzione ferma, ⚠ testo non salvato) e lo "
+             "rivedi elencato nel Resoconto quando fermi.\nIl rosso RITARDO ~Ns invece non e' un "
+             "guasto: la coda non scarta audio, recupera quando la CPU respira."),
+            (self.hint_lbl,
+             "La riga che dice cosa manca per partire (dispositivo assente, modello da scaricare, "
+             "ffmpeg...). Non e' un errore: quelli stanno in finestra con ⚠ o ✕."),
+            (self.engine_lbl_widget,
+             "Quale motore sta lavorando adesso: CPU o GPU e il modello in uso."),
+            (self.session_lbl_widget,
+             "Il file in cui sta finendo questa sessione (testo e audio, se le caselle di salvare "
+             "sono accese)."),
+            (self.tray_check,
+             "La X nasconde la finestra e la trascrizione continua; dal menu destro dell'icona in "
+             "basso a destra la richiami o la chiudi per davvero. Serve la libreria pystray: se "
+             "manca, l'opzione avvisa e resta spenta."),
+        )
+        for widget, text in items:
+            tooltip_mod.attach(widget, text)
+        self._help_widgets = [widget for widget, _ in items]
 
     def _set_hint(self, text, warn=False):
         self.hint_var.set(text)
@@ -2189,16 +2373,20 @@ class App(tk.Tk):
                           "trascrizione ferma", "bad")
             self._session_open = False
             return
+        if self.worker is None or not self._cap_last_t:
+            # nessun filo = nessun silenzio da misurare: senza questa guardia il
+            # primo giro con state="running" racconterebbe uno stallo da ore
+            return
         cap_s = now - self._cap_last_t
         stalled = cap_s > CAPTURE_STALL_S
         if stalled != self._stall_cap:
             self._stall_cap = stalled
             if stalled:
                 self._problem("capture_stall",
-                              "Nessun campione dalla sorgente da %d s: il dispositivo ha "
+                              "Nessun campione dalla sorgente da %s: il dispositivo ha "
                               "smesso di consegnare audio. Controlla che la riproduzione "
                               "cada e che la sorgente scelta sia ancora collegata."
-                              % int(cap_s), "sorgente muta", "bad")
+                              % _dur_text(cap_s), "sorgente muta", "bad")
             else:
                 self._drop_problem("capture_stall")
         if stalled:
@@ -2211,9 +2399,9 @@ class App(tk.Tk):
             self._stall_engine = quiet
             if quiet:
                 self._problem("engine_stall",
-                              "L'audio arriva e la coda e' vuota, ma da %d s il motore non "
+                              "L'audio arriva e la coda e' vuota, ma da %s il motore non "
                               "porta a termine un blocco: la trascrizione e' ferma."
-                              % int(now - self._engine_last_t), "motore fermo", "bad")
+                              % _dur_text(now - self._engine_last_t), "motore fermo", "bad")
             else:
                 self._drop_problem("engine_stall")
         lost = self._diag_lost()
@@ -3566,7 +3754,7 @@ class App(tk.Tk):
         if self.state == "running":
             self._watch_problem_signals()
             self._bad_line()
-        self.after(100, self._pump_ui)
+        self._pump_after = self.after(100, self._pump_ui)
 
     def _handle_ui_msg(self, msg):
         kind = msg[0]
@@ -4164,6 +4352,11 @@ class App(tk.Tk):
         finally:
             self._stop_tray()
             self._save_cfg()
+            try:
+                self.after_cancel(self._pump_after)
+            except (tk.TclError, ValueError):
+                pass
+            tooltip_mod.hide_all()
             self.destroy()
 
 

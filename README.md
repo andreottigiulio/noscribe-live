@@ -73,6 +73,16 @@ build.cmd
 `build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
 (`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
 
+## Novità v1.0.26
+
+- **Palloncini d'aiuto su tutti i controlli**: il mouse fermo mezzo secondo sopra una casella, un menu,
+  un pulsante o lo slider spiega cosa fa, quando conviene e quanto costa (vedi **Aiuto sui controlli
+  (palloncini)**). Funzionano anche sui controlli spenti durante una sessione, che è il punto in cui
+  serve di più, e il testo segue lo stato: **Avvia** e **Ferma** dicono cose diverse.
+- **Tutti i numeri di durata si leggono**: gli avvisi di stallo scrivevano «da 42 s», ma con un valore
+  non ancora partito usciva fuori «da 1796577674 s». Ora le durate vanno a minuti/ore («da 3,5 min»,
+  «da 1 h 5 min») e un controllo senza sessione in corso non può per niente dichiarare stalli.
+
 ## Novità v1.0.25
 
 - **Il live non riceve più le parole precedenti come prompt**: l'ultimo pezzo di testo del
@@ -477,6 +487,27 @@ viene buttato via niente e il testo recupera quando la CPU respira.
 
 Se l'app si chiude per un errore imprevisto, ora compare una finestra che lo dice con i
 dettagli in `logs\crash.log` — non sparisce e basta.
+
+### Aiuto sui controlli (palloncini)
+
+**Ferma il puntatore su un controllo** (casella, menu a tendina, pulsante, slider, anche la riga di
+stato in basso) e dopo mezzo secondo compare un palloncino che dice cosa fa, quando conviene e quanto
+costa. Sparisce appena muovi il mouse altrove o clicchi.
+
+- funziona **anche sui controlli bloccati**: durante una sessione molte impostazioni sono spente, e
+  il palloncino è il posto dove leggere *perché* sono spente e quando si sbloccano;
+- il testo è **vivo**: sullo stesso pulsante cambia — **Avvia** spiega che cosa parte, **Ferma**
+  spiega che cosa resta salvato e che dopo parte la rifinitura;
+- non è una finestra di dialogo: non ruba il foco, non serve cliccarci sopra, non resta in mezzo;
+- copre tutta la finestra principale: sorgente, dispositivo, **Ricarica**, modello, lingua,
+  **CPU/GPU**, **Modelli…**, **Aggiorna**, **Blocchi**, **Pausa**, **Profilo auto**, **Rifinisci alla
+  fine**, **Opacità testo**, **Salva log testo**, **Salva audio**, **Log audio**, **Isola voce**,
+  **Livella voce**, traduzione, lingua di destinazione, **Chiave API…**, **Scarica**, **File…**,
+  **Rifinisci**, **Copia**, **Salva**, **Pulisci**, **Esporta…**, **Video…**, **In primo piano**,
+  **Testo sovrapposto**, **Prestazioni**, **Chiudi in tray**, la riga di stato e la riga di suggerimento.
+
+Per i dettagli completi di ogni controllo c'è il resto di questo file: il palloncino è la versione
+da una riga.
 
 ### Aggiornamenti
 

@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 16:20
+Ultimo aggiornamento: 2026-12-06 18:40
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -164,6 +164,58 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   modello **traduce da sé** anche con Traduzione=`Nessuna`. Decisione dell'utente: comportamento
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
+
+**v1.0.26 (NON ancora rilasciata — `APP_VERSION` gia' a `1.0.26` in `app/update.py`, sopra il tag `v1.0.25`)** — **i controlli si spiegano da soli**. Richiesta dell'utente: «aggiungimi i palloncini di help come una volta: se vado col mouse su un flag e mi fermo dovrebbe apparire un palloncino che dice cosa fa quel controllo».
+- **`app/tooltip.py` (nuovo, Tkinter puro, nessuna dipendenza)**: `ToolTip(widget, testo)` lega
+  `<Enter>` (parte un `after` da **420 ms**), `<Leave>`, `ButtonPress` e rotella (piu` `<Button-4/5>`
+  per il Linux) → il palloncino compare vicino al puntatore e sparisce appena il mouse si muove o si
+  clicca; `Toplevel` `overrideredirect` + `topmost`, cornice `#d0b054` su fondo `#fffbe6`,
+  `wraplength` **340 px**, `_place()` **tiene il palloncino dentro lo schermo** (a destra se non c'e'
+  spazio si ribalta sopra il puntatore). `_visible` garantisce **un palloncino alla volta**;
+  `attach(widget, testo)` registra in `_tips`, `tip_for(widget)` lo ride, `hide_all()` va chiamato
+  prima di chiudere la finestra (una `Toplevel` orfana resterebbe come rettangolino grigio).
+- **Testo vivo**: se `text` e' una `callable` viene chiamato a ogni comparsa, cosi' **Avvia/Ferma**
+  spiega sempre quello che il pulsante fa *adesso* (Avvia: motore, lingua, traduzione, salvataggi;
+  Ferma: chiusura in anticipo, testo e audio gia' salvati, poi rifinitura).
+- **`App._attach_help()` (`app/main.py`, in coda a `_build_ui`)**: **39 agganci** dichiarati come
+  lista `(widget, testo)` — sorgente, dispositivo, **Ricarica**, modello, lingua, **CPU/GPU**,
+  **Modelli…**, **Aggiorna**, **Blocchi**, **Pausa**, **Profilo auto**, **Rifinisci alla fine**,
+  **Opacità testo**, **Salva log testo**, **Salva audio**, **Log audio**, **Isola voce**,
+  **Livella voce**, traduzione, lingua di destinazione, **Chiave API…**, **Scarica**, **Rimuovi**,
+  **File…**, **Annulla**, **Rifinisci**, **Copia**, **Salva**, **Pulisci**, **Esporta…**, **Video…**,
+  **In primo piano**, **Testo sovrapposto**, **Prestazioni**, **Chiudi in tray**, la **riga di stato**
+  (dice che li restano gli avvisi aperti e il `RITARDO`) e la riga di suggerimento. I testi sono
+  ripresi dal README (una riga ciascuno, con i valori di default e i costi).
+- Per agganciarli è stato necessario **dare un nome ai widget anonimi** (`self.on_top_check`,
+  `self.overlay_check`, `self.perf_check`, `self.tray_check`, `self.engine_lbl_widget`,
+  `self.session_lbl_widget`) e registrare tutto in `self._help_widgets`; `_quit()` chiama
+  `tooltip_mod.hide_all()` e **annulla il pump** (`after_cancel(self._pump_after)`, ora memorizzato),
+  perche' un `after` in volo su una finestra distrutta solleva `TclError`.
+- **Gia` funziona sui controlli spenti**: il palloncino e' legato al mouse, non allo stato del
+  controllo, quindi e' leggibile *durante* una sessione — il momento in cui serve sapere perche' una
+  casella e' grigia e quando si sblocca.
+- **Durate leggibili negli avvisi** (`_dur_text(secs)` in `app/main.py`, usato da `capture_stall` e
+  `engine_stall`): `< 90 s` → «42 s», `< 5400 s` → «**3,5 min**», oltre → «1 h 5 min». Il decimale e'
+  calcolato a mano (`secs // 60`, `(secs % 60) * 10 // 60`) perche' `%.1f` a 3599 s stampa «60.0 min»:
+  sotto l'ora si leggevano minuti con il punto e virgola, ora con l'apostrofo italiano e la soglia
+  dell'ora scatta **prima** dei 60 minuti.
+- **Bug reale trovato dal test**: `capture_stall` **partiva a riposo**. `_cap_last_t` vale `0.0` fin
+  che non arriva un campione, quindi con `self.state = "running"` senza un filo vivo (il caso testato,
+  ma anche un `state` incoerente dopo un errore) l'avviso usciva come
+  «Nessun campione dalla sorgente da **1796577674 s**». Ora la guardia
+  `if self.worker is None or not self._cap_last_t: return` (main.py:2376) **non dichiara stalli senza
+  un filo e un campione reale**; `problems_test` ha il caso 12b che lo verifica.
+- **Test `devtest/tooltip_test.py` (nuovo, 15 casi, App vera)**: 39 palloncini agganciati e **copertura
+  di tutti i controlli della finestra** (ogni `ttk` figlio di `root` e' agganciato o' genitore di un
+  agganciato), testi senza percorsi ne` chiavi, ritardo di 420 ms e posizione dentro lo schermo,
+  chiusura su `Leave`/clic, due passaggi rapidi senza sovrapposizioni, **uno solo alla volta**, testo
+  dinamico su Avvia/Ferma, palloncini attivi **con i controlli bloccati**, riga di stato con il suo
+  aiuto, **battito vivo con il palloncino aperto** (10 giri), `hide_all()` senza orfani, uscita pulita
+  (`after_cancel(self._pump_after)` + palloncini chiusi, verificato sul sorgente di `_quit`).
+- **Documentato**: README **Novità v1.0.26** + sezione **Aiuto sui controlli (palloncini)** (con
+  l'elenco dei controlli coperti), `timeline.md` v1.0.26 (palloncini + durate).
+- `APP_VERSION` e' gia' `1.0.26`: la build di rilascio non richiede altre modifiche, serve solo
+  l'ok dell'utente per tag + release.
 
 **v1.0.25 (RILASCIATA 2026-12-06 17:48 — `noscribe-live-20261206-1748.zip`, 755.777 byte, 44 file, tag `v1.0.25` oggetto `740c404` su commit `1dc19ee`, sha256 `5b1f27a5bffb0ea418c0c740a968c58422c35639411b782260b2b704107a6493` riverificato ridownloadando l'asset, release https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.25)** — **il live non insegue più il prompt, il tetto lo decide la prova fino a 12 s, e nessun guaio resta silenzioso**. Lamentela dell'utente: «da file quasi perfetto, in live PESSIMO» su `Nekron (feat. Bigg Jus).mp4` (213 s):
 - **Causa numero uno: il prompt di contenuto sul filo.** `app/main.py` `_transcribe_feed` passava
@@ -702,6 +754,7 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/download.py` | download file con catena `wget` (ripresa `-c`, retry) → `curl.exe` (`-C -`, `--retry 3`) → `urllib`; progresso via polling della dimensione del file |
 | `app/update.py` | `APP_VERSION`, controllo `releases/latest` (asset `noscribe-live-*.zip`), confronto versioni, validazione/estrazione zip in `updates\staging-X`, script `apply_update.cmd` (attende il PID, robocopy con esclusioni, riavvio), pulizia zip/staging |
 | `app/tray.py` | icona tray opzionale (pystray + Pillow): icona generata, menu Mostra/Esci, thread demone, `available()` per degradare senza la dipendenza |
+| `app/tooltip.py` | palloncini d'aiuto sui controlli (Tkinter puro): `ToolTip` senza dipendenze — `<Enter>`/`<Leave>`/clic/rotella, ritardo 420 ms, `Toplevel` senza bordi topmost accanto al puntatore con testo wrapped a 340 px e clamp ai bordi schermo; `attach(widget, testo)` con testo anche **dinamico** (funzione, per i pulsanti che cambiano stato), `tip_for(widget)`, `hide_all()` prima di chiudere la finestra; una sola finestra alla volta (`_visible`) |
 | `app/ffmpeg.py` | ffmpeg portatile: `ffmpeg_path`, download `BtbN/FFmpeg-Builds` in `tools\ffmpeg`, rimozione, `build_command` (burn/soft), `render` con progresso |
 | `app/engine.py` | wrapper faster-whisper, rilevamento CUDA/VRAM/RAM/core, modello consigliato, fallback compute; `transcribe(..., vad_filter=..., vad_threshold=...)` per attivare/disattivare e regolare il VAD; `transcribe_file(...)` per file interi con segmenti `(start, end, text)`, `condition_on_previous_text=True`, progresso e stop; `model_cache_dir`/`model_downloaded`/`ensure_model`/`remove_model` per gestire i modelli Whisper in cache |
 | `app/resample.py` | decimatore con FIR passa-basso (sinc di Hann, 96 tap, cutoff 0,45 * dst) applicato **prima** del ricampionamento: banda 0-6 kHz piatta entro 1 dB, >8 kHz respinta oltre 35 dB, 0,22 ms per blocco da 100 ms a 48 kHz; kernel in cache, bordi replicati (nessuna latenza aggiunta) |
@@ -1130,6 +1183,25 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-06 18:35, palloncini d'aiuto (v1.0.26)**: suite **24/24 rc=0** (i 23 della v1.0.25 + il
+  nuovo `tooltip_test`) con `./runtime/python/python.exe -u`, log in `devtest/out/`.
+  `devtest/tooltip_test.py` **nuovo, 15 casi**: `palloncini agganciati: 39`, **copertura** (ogni
+  `ttk` della finestra e' agganciato o suo genitore), **testi puliti** (nessun percorso
+  locale e nessuna chiave nei 39 testi), comparsa dopo 420 ms con posizione dentro lo schermo
+  (`1564,22 348x153`), chiusura su `Leave` e su clic, due passaggi rapidi = nessun palloncino residuo,
+  **uno solo alla volta**, **testo dinamico** Avvia/Ferma, palloncini attivi con i controlli bloccati
+  (`_set_inputs_enabled(False)`), riga di stato con aiuto, **battito vivo col palloncino aperto**
+  (10 giri), `hide_all()` = nessuna finestra orfana, uscita = palloncini chiusi +
+  `after_cancel(self._pump_after)` (verificato sul testo di `_quit`). Dopo il fix di `_dur_text` e
+  della guardia `capture_stall` risono **`problems_test`** (ora **18 casi**, incluso il 12b «a riposo
+  non ci sono stalli inventati»: `cap==0`, `worker is None`, `state` a `running`) **e `smoke_ui`** —
+  `grep -c "Nessun campione" devtest/out/problems_test.log` = **0** e **0** anche in
+  `devtest/out/tooltip_test.log` (prima il caso 10 di tooltip_test, con `state="running"` senza filo,
+  stampa va «Nessun campione dalla sorgente da 1796577674 s» in finestra).
+  `./runtime/python/python.exe -c` su `main._dur_text`:
+  `0 s · 8 s · 89 s · 1,5 min · 3,5 min · 59,9 min · 1 h 30 min` (il `%.1f` iniziale dava
+  «60.0 min» a 3599 s, ora l'ora scatta prima dei 60 minuti).
+
 - **2026-12-06 17:48, release v1.0.25**: HEAD `1dc19ee` (albero pulito, già spinto) →
   `powershell -File build.ps1` → sintassi OK, `noScribeLive.exe` compilato,
   `dist\noscribe-live-20261206-1748.zip` (**755.777 byte**). Gate privacy
@@ -1471,6 +1543,12 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **v1.0.26 (pronta, non rilasciata) — i palloncini**: `app/tooltip.py` + 39 agganci +
+  `devtest/tooltip_test.py`, suite **24/24 rc=0** alle 18:35, README e `timeline.md` aggiornati,
+  `APP_VERSION` già `1.0.26`. Serve solo la sua parola per il rituale di rilascio (`build.ps1` →
+  `zip_scan` → tag → release). Dopo l'installazione, la verifica è a occhio: mouse fermo mezzo
+  secondo su **Profilo auto**, su un controllo grigio **durante** una sessione e su **Avvia/Ferma**;
+  se un palloncino resta appeso dopo aver chiuso la finestra è il bug da riportare (`hide_all()`).
 - **v1.0.25 (RILASCIATA 2026-12-06 17:48) — validare gli avvisi sul suo PC**: la macchina di sviluppo
   **non ha scheda audio**, quindi `sorgente muta`, `audio perso` e `trascrizione ferma` qui sono
   validati solo con fili e sorgenti finti (`devtest/problems_test.py`). Serve **un artifact vero**
@@ -1703,6 +1781,26 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-06 18:35: **palloncini d'aiuto su tutta la finestra (non ancora rilasciata, è la v1.0.26)**.
+  L'utente: «aggiungimi i palloncini di help come una volta: se vado col mouse su un flag e mi fermo
+  deve apparire un palloncino che dice cosa fa quel controllo». Nuovo `app/tooltip.py` (Tkinter puro:
+  `after` da 420 ms su `<Enter>`, chiusura su `<Leave>`/clic/rotella, `Toplevel` senza bordi topmost,
+  `wraplength` 340 px, clamp ai bordi schermo, `_visible` = uno alla volta, `hide_all()`); testo anche
+  **dinamico** (funzione) così **Avvia/Ferma** spiegano quello che fanno adesso; `App._attach_help()`
+  aggancia **39 controlli** (compresi modello, lingua, **CPU/GPU**, **Modelli…**, **Aggiorna**,
+  **Blocchi**, **Pausa**, **Profilo auto**, **Rifinisci alla fine**, **Opacità testo**, **Salva log
+  testo**, traduzioni, **File…**, **Rifinisci**, **Copia/Salva/Pulisci**, **Esporta…**, **Video…**,
+  **In primo piano**, **Testo sovrapposto**, **Prestazioni**, **Chiudi in tray**, la **riga di stato**)
+  e per questo i widget anonimi hanno ricevuto un nome; `_quit()` chiude i palloncini e **annulla il
+  pump**. Nome di famiglia trovato dal test: `capture_stall` partiva **a riposo** (`_cap_last_t` a 0.0
+  → «Nessun campione dalla sorgente da 1796577674 s») — ora la guardia `worker is None or not
+  _cap_last_t` blocca il conteggio, e `_dur_text()` rende le durate in «42 s / 3,5 min / 1 h 5 min».
+  Nuovo `devtest/tooltip_test.py` (15 casi, **39 agganci**, copertura, 420 ms, uno-solo-alla-volta,
+  controlli bloccati, battito vivo, uscita pulita), `problems_test` sale a **18 casi** (12b = nessuno
+  stallo inventato). Suite **24/24 rc=0** 18:35, config reale intatto (30 chiavi, `deepl`,
+  `auto_profile` vero). README (**Novità v1.0.26** + **Aiuto sui controlli (palloncini)**), `timeline.md`
+  v1.0.26 e blocco v1.0.26 in **Stato**. `APP_VERSION` già `1.0.26`: al via per la build.
 
 - 2026-12-06 17:48: **rilasciata la v1.0.25** — `noscribe-live-20261206-1748.zip` (755.777 byte,
   44 file, sha256 `5b1f27a5…6493` riverificato dal download), tag `v1.0.25` (`740c404` su

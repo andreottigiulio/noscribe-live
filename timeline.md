@@ -340,3 +340,15 @@ Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscr
   scambio viene rifiutato e in finestra resta quello dal vivo.
 - **Righe timbrate per sessione**: i blocchi in coda di una sessione fermata mentre ne partiva
   un'altra non finiscono più nel testo (e nel file) della nuova sessione.
+
+## v1.0.26 — 2026-12-06
+
+- **Palloncini d'aiuto**: il puntatore fermo mezzo secondo su un controllo (casella, menu, pulsante,
+  slider, riga di stato) ne spiega uso, convenienza e costo. 39 controlli coperti, testi in italiano
+  ripresi dal manuale, funzionamento anche sui controlli spenti durante una sessione e testo che segue
+  lo stato (**Avvia** e **Ferma** dicono cose diverse). Nessuna dipendenza nuova: finestra senza bordi
+  accanto al puntatore, che si chiude da sola quando il mouse si muove o si clicca.
+- **Durate leggibili negli avvisi**: gli avvisi di stallo espongono la durata in forma umana
+  («da 8 s», «da 3,5 min», «da 1 h 5 min») invece di secondi greggi, e senza una sessione in corso
+  lo stallo non viene proprio dichiarato: prima, con il filo mai partito, comparivano righe tipo
+  «Nessun campione dalla sorgente da 1796577674 s».
