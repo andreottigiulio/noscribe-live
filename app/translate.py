@@ -49,6 +49,15 @@ class TranslationError(RuntimeError):
     pass
 
 
+def _http_message(exc, limit=140):
+    """Il testo che DeepL manda insieme al codice, per non diagnosi alla cieca."""
+    try:
+        body = json.loads(exc.read().decode("utf-8")).get("message", "")
+    except Exception:
+        body = ""
+    return (body or "nessun dettaglio").replace("\n", " ")[:limit]
+
+
 class DeepLTranslator:
     """Minimal DeepL v2 client (stdlib only, free and pro endpoints)."""
 
@@ -68,13 +77,14 @@ class DeepLTranslator:
         if not text:
             return ""
         data = urllib.parse.urlencode(
-            {"auth_key": self.api_key, "text": text, "target_lang": self.target_lang}
+            {"text": text, "target_lang": self.target_lang}
         ).encode("utf-8")
         request = urllib.request.Request(
             self.endpoint + "/v2/translate",
             data=data,
             headers={
                 "Content-Type": "application/x-www-form-urlencoded",
+                "Authorization": "DeepL-Auth-Key " + self.api_key,
                 "User-Agent": "noScribeLive/1.0",
             },
         )
@@ -82,11 +92,12 @@ class DeepLTranslator:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            why = _http_message(exc)
             if exc.code == 403:
-                raise TranslationError("chiave API DeepL non valida") from exc
+                raise TranslationError("chiave API DeepL non valida (%s)" % why) from exc
             if exc.code == 456:
                 raise TranslationError("quota DeepL esaurita") from exc
-            raise TranslationError("HTTP %s da DeepL" % exc.code) from exc
+            raise TranslationError("HTTP %s da DeepL (%s)" % (exc.code, why)) from exc
         except Exception as exc:
             raise TranslationError("rete non disponibile: %s" % exc) from exc
         try:

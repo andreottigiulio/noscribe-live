@@ -27,6 +27,7 @@ class FakeResponse:
 def fake_urlopen(request, timeout=None):
     captured["url"] = request.full_url
     captured["body"] = request.data.decode("utf-8")
+    captured["headers"] = {k.lower(): v for k, v in request.header_items()}
     return FakeResponse({"translations": [{"detected_source_language": "EN", "text": "Ciao mondo"}]})
 
 
@@ -39,11 +40,48 @@ out = free.translate("Hello world")
 assert out == "Ciao mondo", out
 assert captured["url"] == "https://api-free.deepl.com/v2/translate"
 assert "target_lang=IT" in captured["body"]
-assert "auth_key=abc%3Afx" in captured["body"], captured["body"]
+# DeepL dal 2024 ignora auth_key nel corpo e risponde 403 "Missing Authorization
+# header": la chiave deve andare nell'header, e mai nel corpo (che finisce nei log)
+assert captured["headers"].get("authorization") == "DeepL-Auth-Key abc:fx", captured["headers"]
+assert "auth_key" not in captured["body"], captured["body"]
 
 pro = tr.DeepLTranslator("plain-key", "EN-US")
 assert pro.endpoint == "https://api.deepl.com", pro.endpoint
 pro.translate("Ciao", src_lang="it")
+assert captured["headers"].get("authorization") == "DeepL-Auth-Key plain-key", captured["headers"]
+
+
+class HttpError(tr.urllib.error.HTTPError):
+    def __init__(self, code, payload):
+        self.code = code
+        self._payload = payload
+
+    def read(self):
+        return json.dumps(self._payload).encode("utf-8")
+
+
+def denied(request, timeout=None):
+    raise HttpError(403, {"message": "Authorization required, bad or missing key"})
+
+
+tr.urllib.request.urlopen = denied
+try:
+    free.translate("Hello")
+    raise AssertionError("il 403 deve sollevare TranslationError")
+except tr.TranslationError as exc:
+    assert "bad or missing key" in str(exc), str(exc)
+
+
+def quota(request, timeout=None):
+    raise HttpError(456, {"message": "Quota limit reached"})
+
+
+tr.urllib.request.urlopen = quota
+try:
+    free.translate("Hello")
+    raise AssertionError("il 456 deve sollevare TranslationError")
+except tr.TranslationError as exc:
+    assert "quota DeepL esaurita" in str(exc), str(exc)
 
 tr.urllib.request.urlopen = original
 

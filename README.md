@@ -73,6 +73,21 @@ build.cmd
 `build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
 (`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
 
+## Novità v1.0.24
+
+- **Traduzione DeepL di nuovo funzionante**: DeepL non accetta più la chiave nel corpo della
+  richiesta e risponde `403` con «Missing Authorization header». La chiave viene ora inviata
+  nell'header `Authorization: DeepL-Auth-Key <chiave>`, come richiesto dalla documentazione
+  attuale. Sintomo precedente: ogni frase usciva con «Traduzione non riuscita: chiave API DeepL
+  non valida», **anche con la chiave giusta**. Verificato con una chiave reale (piano gratuito,
+  suffisso `:fx`, endpoint `api-free.deepl.com`): EN→IT «E così, miei concittadini americani, non
+  chiedetevi cosa il vostro Paese possa fare per voi.» e IT→EN «Excuse me, where's the station?».
+- **Il motivo vero negli avvisi**: quando DeepL rifiuta una richiesta, nell'avviso compare anche
+  il testo che il server manda (troncato a 140 caratteri), così «chiave non valida», «quota
+  esaurita» (HTTP 456) e un errore di rete si distinguono senza aprire i log.
+- La chiave non viaggia più nell'URL né nel corpo della richiesta, quindi non può finire nei log
+  di diagnostica HTTP.
+
 ## Novità v1.0.23
 
 - **Profilo auto** (casella nuova nella riga *Blocchi / Pausa*, **spenta di default**): nei

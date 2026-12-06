@@ -285,3 +285,14 @@ Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscr
   `setup.cmd`, `diagnostica.cmd`, `start-debug.cmd` e `handoff.md` restano nel repository
   per lo sviluppo. I messaggi che citavano `setup.cmd` ora rimandano a `setup.ps1` o ai
   pulsanti della UI.
+
+## v1.0.24 — 2026-12-06
+
+- **Traduzione DeepL sistemata**: DeepL ha dismesso l'autenticazione con `auth_key` nel corpo
+  della richiesta (risponde `403 — Missing Authorization header`), quindi **ogni** frase usciva
+  con «chiave API DeepL non valida» anche con la chiave corretta. La chiave passa nell'header
+  `Authorization: DeepL-Auth-Key <chiave>`; endpoint invariato (`api-free.deepl.com` per le
+  chiavi `…:fx`, `api.deepl.com` per le altre).
+- **Motivo negli avvisi**: negli errori di traduzione compare ora anche il testo restituito da
+  DeepL (troncato), così chiavi errate, quota esaurita (HTTP 456) e problemi di rete si
+  distinguono a colpo d'occhio.

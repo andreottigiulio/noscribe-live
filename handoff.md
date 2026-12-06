@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-05 09:10
+Ultimo aggiornamento: 2026-12-06 11:45
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -164,6 +164,26 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   modello **traduce da sé** anche con Traduzione=`Nessuna`. Decisione dell'utente: comportamento
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
+
+**v1.0.24 (RILASCIATA 2026-12-06 11:45)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
+- **Causa**: `app/translate.py` mandava `auth_key` nei campi POST. DeepL ora risponde
+  `403 {"message":"Missing Authorization header, expected 'Authorization: DeepL-Auth-Key <API key>'"}`
+  → **tutte** le frasi uscivano con «Traduzione non riuscita: chiave API DeepL non valida», anche
+  con la chiave corretta. Verificato sullo stesso PC, stessa chiave, stessa ora: corpo → `403`,
+  header → `200` + «Ciao mondo».
+- **Fix**: header `Authorization: DeepL-Auth-Key <chiave>`; nel corpo restano solo `text` e
+  `target_lang`. Endpoint invariato (`api-free.deepl.com` per le chiavi `…:fx`, `api.deepl.com`
+  per le altre) e la chiave non compare più nell'URL/corpo, quindi non può finire nei log.
+- **Diagnosi**: `_http_message()` aggiunge il testo che DeepL manda (troncato a 140 caratteri)
+  nell'avviso, così chiave errata / quota esaurita (456) / rete rotta si distinguono senza log.
+- **Test irrobustito**: `devtest/translate_test.py` (mock HTTP) **asseriva il comportamento
+  vecchio** (`assert "auth_key=abc%3Afx" in body`) e restava verde mentre l'API reale dava 403.
+  Ora verifica l'header `DeepL-Auth-Key` su entrambi gli endpoint, che la chiave **non** sia nel
+  corpo, e i percorsi `403`/`456` → `TranslationError` con il motivo del server.
+- **Prova dal vivo con la chiave dell'utente** (piano gratuito, 0/1.000.000 caratteri usati):
+  EN→IT «E così, miei concittadini americani, non chiedetevi cosa il vostro Paese possa fare per
+  voi.» · IT→EN «Excuse me, where's the station?» · stringa vuota → `""` senza richiesta.
+- Nessun cambiamento al Profilo auto (v1.0.23): release solo di fix.
 
 **v1.0.23 (RILASCIATA 2026-12-05 01:05)** — **Profilo auto**: i tagli li decide l'audio dei primi secondi, non la finestra di avvio:
 - `app/preanalysis.py` (nuovo): `features()` misura il flusso su 12 s **senza motore**
@@ -961,6 +981,19 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - Il build esegue `py_compile` su `app\*.py` prima di impacchettare.
 
 ## Test (ultima esecuzione: tutti OK)
+
+- **2026-12-06 11:40 (v1.0.24, DeepL)** → `devtest/translate_test.py` verde: header
+  `authorization == "DeepL-Auth-Key abc:fx"` su `api-free.deepl.com` e `DeepL-Auth-Key plain-key`
+  su `api.deepl.com`, **`auth_key` assente nel corpo**, `403` → `TranslationError` con il messaggio
+  del server («bad or missing key») e `456` → «quota DeepL esaurita».
+  **Prova con l'API reale** (chiave gratuita `…:fx` dell'utente, endpoint `api-free`):
+  `POST` con la chiave **nel corpo** → `HTTP 403` + «Missing Authorization header»; **nell'header**
+  → `HTTP 200` «Ciao mondo», `/v2/usage` → `character_count 0 / limit 1000000`. Chamata la classe:
+  EN→IT e IT→EN corretti, testo vuoto → `""`, chiave inventata →
+  «chiave API DeepL non valida (Forbidden. You can find more info in our docs…)».
+  ⚠️ Lezione: il mock HTTP era verde con l'assert vecchio, quindi dimostrava solo che il codice
+  faceva ciò che l'assert diceva. I contratti con servizi esterni vanno ri-provati dal vivo, non
+  solo col mock.
 
 - **2026-12-05 09:07 (riesame post-rilascio, stesso HEAD di `b4b5986`)**: `integration.py` verde
   (`integration OK`, 4 sessioni, `errori dialog: []`) e `profile_live_test.py` verde con **output
