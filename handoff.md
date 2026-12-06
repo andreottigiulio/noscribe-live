@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 11:55
+Ultimo aggiornamento: 2026-12-06 11:58
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.24 (RILASCIATA 2026-12-06 11:52 — `noscribe-live-20261206-1140.zip`, 740.759 byte, tag `v1.0.24`/`f9827d0` su `b3a0b02`, asset riverificato sha256 `5f12aad001f81a98…`)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
+**v1.0.24 (RILASCIATA 2026-12-06 11:42 — `noscribe-live-20261206-1140.zip`, 740.759 byte, tag `v1.0.24`/`f9827d0` su `b3a0b02`, asset riverificato sha256 `5f12aad001f81a98…`)** — **DeepL di nuovo vivo**: la chiave non va più nel corpo della richiesta:
 - **Causa**: `app/translate.py` mandava `auth_key` nei campi POST. DeepL ora risponde
   `403 {"message":"Missing Authorization header, expected 'Authorization: DeepL-Auth-Key <API key>'"}`
   → **tutte** le frasi uscivano con «Traduzione non riuscita: chiave API DeepL non valida», anche
@@ -1251,7 +1251,7 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
-- **v1.0.24 (RILASCIATA 2026-12-06 11:52)**: da provare su un altro PC con la **sua** chiave DeepL
+- **v1.0.24 (RILASCIATA 2026-12-06 11:42)**: da provare su un altro PC con la **sua** chiave DeepL
   (già salvata nel `config.json` locale di questa macchina, non in git): Traduzione=**DeepL**,
   una sessione con frasi brevi → la colonna traduzione deve popolarsi e **non** deve comparire
   «chiave API DeepL non valida». Se compare, l'avviso ora dice anche il motivo del server:
@@ -1475,7 +1475,7 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
 
-- 2026-12-06 11:52: **release v1.0.24 — DeepL**. L'utente riporta «ho la apikey di deepl … ma non
+- 2026-12-06 11:42: **release v1.0.24 — DeepL**. L'utente riporta «ho la apikey di deepl … ma non
   funziona». Riprodotto: la sua chiave, chiamata dal client dell'app → `TranslationError chiave API
   DeepL non valida`; la stessa chiave con curl → `200` + `{"character_count":0,"character_limit":1000000}`.
   Diff esatto: chiave **nel corpo** → `HTTP 403` «Missing Authorization header, expected
