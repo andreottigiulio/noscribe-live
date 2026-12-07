@@ -165,6 +165,78 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
+**v1.0.27 (NON ancora rilasciata — `APP_VERSION` = `1.0.27` in `app/update.py`, sopra il tag `v1.0.26`)** — **il volume di riproduzione non decide più se l'audio arriva al motore, e ogni sessione ha il suo registro**. Lamentela dell'utente: «ho cercato di trascrivere un pezzo, l'audio è arrivato al motore 10 secondi su 3 minuti. non ha trascritto una ceppa. devi farmi una modalità tipo log con le statistiche da inviarti».
+- **Diagnosi dal suo `logs/app.log`** (sessione 19:48:09→19:49:45, large-v3 · cuda, loopback nativo):
+  `95.8s catturati 95.6s (956 blocchi) · buchi 0 · persi dal driver 0 · segmenter out 22.8s
+  (pre 69.4s) · al motore 22.8s · motore 12 chunk (6 senza testo)`. **La cattura è perfetta**: i
+  70 s li butta il `Segmenter` nel ramo `seg_drop_pre`. Nelle altre tre sessioni della stessa sera:
+  `pre 59,8` su 82,7 e `pre 60,7` su 90,2. Il `preanalysis` misurava sullo stesso audio `voiced 82-88%`,
+  quindi i due moduli erano in disaccordo sul medesimo segnale.
+- **Causa (`app/streaming.py`)**: la soglia di voce era `thr = min(max_thr, max(min_thr, noise*3))`
+  con `noise = 0.97*noise + 0.03*min(rms, max_thr)` aggiornata **solo mentre è fuori dalla voce**, cioè
+  sui blocchi che ha già giudicato silenzio. Su materiale continuo il `noise` sale al livello del
+  materiale stesso, `noise*3` si schianta sul tetto 0,05 e la porta — che chiede `speech_hits >= 2`,
+  due blocchi da 100 ms consecutivi sopra 0,05 — non si riapre più. **Dipendeva dal volume di
+  Windows**, non dall'audio: sotto ~0,05 rms di blocco il flusso veniva cancellato intero.
+- **Fix**: `noise` = **10° percentile** e `loud` = **90° percentile** della finestra scorrevole di 30 s
+  di **tutti** i blocchi (`floor_window_s`), soglia = `noise + range_fraction*(loud-noise)` con
+  `range_fraction` **0,35**, sempre stretta tra `min_threshold` (il silenzio vero resta silenzio) e
+  `max_threshold`. Ricalcolo ogni ~1 s (10 blocchi), costo ~2.500 confronti al secondo.
+- **Rete di sicurezza**: se la soglia resta chiusa per `idle_flush_s` (**20 s**) **e il segnale c'è**
+  (`noise >= min_threshold/2`) il buffer viene mandato al motore (`seg_out`, `seg_chunks`, nuovi
+  `seg_idle_flush`/`seg_idle_flush_samples`) invece di essere buttato: il VAD del motore sbaglia meno
+  di una soglia sul livello. Il silenzio puro non la innesca (`noise` sotto la metà di 0,0035).
+- **Identità dei contatori preservata**: `capture_samples = seg_out + seg_drop_pre + seg_drop_tail +
+  seg_drop_short`, con `seg_out` che ora include i secondi salvati dalla rete (verificato nel test).
+- **Numeri (stesso segnale simulato, 120 s, pause da 60 ms come `gap_p50=0.06` misurato sul suo PC)**:
+  rms **0,004/0,01/0,02/0,03/0,04/0,05/0,08/0,15 → 99/99/99/99/99/95/100/100%** al motore **prima
+  erano 25% sotto 0,05**; 0 s passati dalla rete di sicurezza (è la soglia che apre, non il forcing);
+  **silenzio 120 s → 0 chunk, 0 flush**; **tono continuo senza dinamica → 4 flush, 80 s su 90 passati**
+  (prima andavano persi).
+- **Registro per sessione (`app/session_log.py`, nuovo)**: ogni Avvia apre
+  `logs\sessione-<timbro>.log` (stesso timbro di `transcripts\sessione-<timbro>.*`) e ci scrive **i
+  messaggi di tutti i moduli** (aggancio al logger root: `app`, `engine`, `wasapi`, `preanalysis`,
+  `faster_whisper`), con intestazione (versione, OS, core/RAM/GPU, modello, sorgente, tagli, opzioni,
+  traduzione) e pie' di pagina (durata, righe, secondi al segmenter/scartati/al motore, tempi per
+  stadio, avvisi ancora aperti). `SessionLogHandler.emit` non solleva mai: un registro rotto non ferma
+  la trascrizione, e `_begin_session_log` segnala **`registro spento`** se la cartella non si può
+  scrivere. `prune()` tiene **20** registri. Il resoconto in finestra nomina il file
+  (`· registro completo: logs\sessione-….log`), `_quit()` e `_finish_file_ui()` lo chiudono, e il
+  `finally` del worker lo chiude **dopo** la riga `diag audio:` così il riepilogo c'è sempre.
+- **`redact()`** prima di scrivere: i percorsi con ≥2 cartelle diventano `…\nome.ext` (niente
+  `C:\Users\<utente>\…`) e le chiavi spariscono (`auth_key=`, `api key`, `token`, `secret`,
+  `Authorization: …` → tutto il resto della riga, `DeepL-Auth-Key`/`Bearer`, uuid `…:fx`, `ghp_…`).
+- **Tempi per stadio sempre raccolti**: `self.perf = Perf()` nasce con la sessione (prima esisteva solo
+  col pannello **Prestazioni** aperto, ~1 µs a chiamata), `_open_perf` **riusa** il contatore della
+  sessione (`self.perf = self.perf or Perf()`) e `_close_perf` lo azzera **solo** a sessione ferma —
+  prima aprire il pannello a metà sessione cancellava i numeri già misurati.
+- **`app/audio_diag.py`**: due campi nuovi `seg_idle_flush` / `seg_idle_flush_samples` (**devono**
+  essere in `FIELDS`, `add()` non crea chiavi al volo), `summary()` aggiunge
+  `· soglia chiusa per X s, mandati al motore lo stesso`, `line()` la colonna
+  `%d silenzio_forzato`, e `quiet()` per il conteggio in secondi.
+- **Test**: nuovo `devtest/session_log_test.py` (**11 casi**, App vera, `config.LOGS_DIR` puntato a
+  `devtest/out/logs-test` + pulizia a fine corsa via `atexit`): intestazione, messaggi degli altri
+  moduli nello stesso file, **privacy** (`Paperino`/chiavi/token assenti, `auth_key=••••` presente,
+  nome file conservato), pie' di pagina coi conteggi e i tempi per stadio, chiusura idempotente e
+  **handler staccato** (una riga dopo non finisce nel file vecchio), seconda sessione su file nuovo,
+  resoconto che nomina il registro, cartella bloccata → `session_log` in `_problems` e nessun handler
+  agganciato, rotazione a 20, `redact()` da sola, contatori sempre attivi col pannello chiuso.
+  `devtest/segmenter_test.py` **+4 casi**: scansione di 8 livelli (assert ≥85% passato, chunk ≤6,3 s,
+  identità dei contatori), silenzio 120 s → 0 chunk e 0 flush, tono continuo → flush di sicurezza,
+  stesso materiale a 0,2×/1×/3×. Suite **25/25 rc=0** 20:39-20:49 (`segmenter_test` · `session_log_test`
+  · `tooltip_test` · `problems_test` · `refine_test` · `smoke_ui` · `integration` · `pipeline` ·
+  `profile_live_test` · `preanalysis_test` · `export_test` · `file_mode_test` · `translate_test` ·
+  `stdio_test` · `audio_fallback_test` · `dshow_test` · `wave_test` · `volume_level_test` ·
+  `resample_test` · `media_test` · `perf_test` · `tray_test` · `update_test` · `engine_flags_test` ·
+  `voice_isolator_test`), config reale intatto (30 chiavi, `deepl`, `auto_profile` vero, coda `436:fx`).
+- **Documentato**: README (**Novità v1.0.27** + sezione **Il registro di ogni sessione**, con l'esempio
+  del file e la nota che 20 registri restano e che è il file da allegare alle segnalazioni) e
+  `timeline.md` v1.0.27.
+- **Caveat da dire all'utente**: la correzione è misurata su materiale **simulato** (stesso livello e
+  stesse pause del suo log), non sul suo brano; e ora il motore vede **più** audio, quindi su un PC
+  senza GPU la coda può crescere (il `RITARDO` in barra lo dice). Il prossimo passo naturale è il
+  pulsante **Diagnostica…** (fascicolo + issue GitHub) che era già stato concordato.
+
 **v1.0.26 (RILASCIATA 2026-12-06 19:27 — `noscribe-live-20261206-1926.zip`, 762.719 byte, 45 file, tag `v1.0.26` oggetto `c10f611` su commit `d177d12`, sha256 `57f78c7c8c2edb33d75a3563936033f1d1d28e1d6fda30d22da1f2d13bcb1301` riverificato ridownloadando l'asset, release https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.26)** — **i controlli si spiegano da soli**. Richiesta dell'utente: «aggiungimi i palloncini di help come una volta: se vado col mouse su un flag e mi fermo dovrebbe apparire un palloncino che dice cosa fa quel controllo».
 - **`app/tooltip.py` (nuovo, Tkinter puro, nessuna dipendenza)**: `ToolTip(widget, testo)` lega
   `<Enter>` (parte un `after` da **420 ms**), `<Leave>`, `ButtonPress` e rotella (piu` `<Button-4/5>`
@@ -772,7 +844,8 @@ l'icona di Windows), stato salvato in `config.json`.
 | `app/wasapi.py` | loopback WASAPI in ctypes puro (zero dipendenze): enumerazione uscite (`list_render_devices`/`default_render_id`, nomi da PKEY_Device_FriendlyName), `WasapiLoopback` (buffer kernel 3 s, AUTOCONVERTPCM a 16 kHz float32, retry su formato nativo con `app/resample.py` (FIR prima del decimatore), flag SILENT/DATA_DISCONTINUITY come `soundcard`, thread dedicato a priorità HIGHEST, `on_error`/`on_lost`) |
 | `app/dshow.py` | cattura audio di sistema via DirectShow/ffmpeg: `parse_devices`/`list_devices` (sezione "DirectShow audio devices" **e** formato piatto `"nome" (audio)` dei ffmpeg recenti; `last_list_error`/`list_error_text`/`list_output_tail` per il motivo della lista vuota, ignorando l'input fittizio `dummy`), `guess_device` (preferisce `virtual-audio-capturer`/Stereo Mix), `DShowCapture` (processo ffmpeg `-f dshow -ac 1 -ar 16000 -f s16le`, `rtbufsize` 64 MB, lettura 100 ms in thread a priorità alta, stop con terminate/kill, errori con coda stderr); installer del filtro: `installer_path`/`installer_ready` (SHA-256 pinnato), `ensure_installer` (download verificato in `tools/`), `filter_dlls`, `install_script` (exit 3 = DLL non trovate, 4 = regsvr32 fallito), `register_script`/`register_filters` (sola registrazione, esiti 3/4), `run_installer` (un solo comando elevato UAC: setup Inno `/SILENT` + re-registrazione `audio_sniffer`/`audio_sniffer-x64` con regsvr32 SysWOW64/System32) |
 | `app/preanalysis.py` | profilo automatico dai primi secondi, **senza motore**: `features()` (voce %, `over4` = quota di voce in sequenze ≥4 s, banda 60-150 Hz, pause ≥0,4 s, rms/picco; 0,03 s su 12 s), `verdict()` (parlato/continuo/musica/silenzio → tetto 6 s o **nessuno** sul parlato, pausa 0,4/0,6), `Probe` (12 s di verdetto, 24 s di buffer per la prova), `trial()` che **conferma** il tetto: 4/6/8 a confronto, cambio solo con un blocco vuoto in meno o 1,5x le parole, e niente confronto se un tetto dà <3 blocchi |
-| `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–20 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s |
+| `app/streaming.py` | Segmenter VAD a energia per blocchi variabili: chiude alla pausa configurata (default 0,4 s, opzione `Pausa`), altrimenti al limite massimo scelto in UI (`Blocchi`, 2–20 s, default 4); nessun taglio sui cali di energia; pre-roll 0,5 s. **Soglia relativa al materiale** (10° percentile + 35% dell'escursione sul 90°, finestra 30 s, sempre tra `min_threshold` e `max_threshold`): non dipende più dal volume di riproduzione. Se resta chiusa per `idle_flush_s` (20 s) su segnale presente il buffer va al motore invece di essere scartato (`seg_idle_flush`) |
+| `app/session_log.py` | un registro per sessione: `start(logs_dir, timbro, header)` apre `logs\sessione-<timbro>.log`, aggancia un `SessionLogHandler` al logger root (quindi cattura anche `engine`/`wasapi`/`preanalysis`/`faster_whisper`) e `stop(handler, footer)` scrive il pie' di pagina e stacca; `redact()` toglie percorsi (resta il nome file) e chiavi (`auth_key=`/`api key`/`token`/`secret`/`Authorization:`/uuid `…:fx`/`ghp_…`); `prune()` tiene 20 file; `emit()` non solleva mai eccezioni |
 | `app/voice_isolator.py` | separazione voce **MDX-Net** streaming (`UVR-MDX-NET-Voc_FT` via onnxruntime, sessione condivisa): STFT/ISTFT numpy, finestre 261120/passaggio 253440 a 44,1 kHz, cucitura mediata, up/down-sample 16k↔44,1k con FIR antialias, `ensure_model` con SHA256, `rtf()` |
 | `app/volume_level.py` | `VolumeLeveler`: compressore/limiter streaming a frame da 20 ms (target −20 dBFS, gain 0,25–12x, attacco 0,5 / rilascio 0,08, tetto 0,95) senza look-ahead né perdita di campioni; `describe()` e contatori gain/limiter per il log |
 | `app/perf.py` | contabilità del tempo per fase (`cattura`/`segmenter`/`isola`/`livella`/`motore`/`traduci`/`ogg`) con l'audio elaborato per fase, snapshot thread-safe e context manager `stage()` che non cronometra quando il pannello è chiuso |
@@ -1192,6 +1265,23 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 - Il build esegue `py_compile` su `app\*.py` prima di impacchettare.
 
 ## Test (ultima esecuzione: tutti OK)
+
+- **2026-12-07 20:39-20:49, soglia del segmenter + registro per sessione (v1.0.27)**: suite
+  **25/25 rc=0** (le 24 della v1.0.26 + il nuovo `session_log_test`) eseguita **in fila** con
+  `./runtime/python/python.exe -u` (`OMP_NUM_THREADS=4`), log in `devtest/out/`. Sensibili al
+  cambiamento e verdi: `segmenter_test` (**+4 casi**: 8 livelli → ≥85% passato, chunk ≤6,3 s,
+  identità `seg_samples = out+pre+tail+short`, silenzio 120 s → 0 chunk **e** 0 flush, tono continuo →
+  flush di sicurezza, stesso materiale a 0,2×/1×/3×), `pipeline`, `integration`, `profile_live_test`
+  (la prova dei tetti col motore vero usa il `Segmenter`: stessi verdetti `parlato/musica`),
+  `preanalysis_test`, `perf_test`, `smoke_ui`, `problems_test`. `session_log_test` **nuovo, 11 casi**
+  (script di test in `devtest/out/` rimosso a fine corsa, `LOGS_DIR` deviato su
+  `devtest/out/logs-test`).
+  Prima/dopo sul bug, misurato (`speech_like` = 120 s, rms target, picchi 0,15, pause da 60 ms):
+  `rms 0.004/0.01/0.02/0.03/0.04 → 25% al motore prima, 98-99% adesso · rms 0.08/0.15 invariati al
+  100% · silenzio 0.0005 per 120 s → 0 chunk (non 6 flush da 20 s: la rete si sveglia solo se il
+  segnale c'è)`.
+  Verifica rapida della formattazione: `_perf_line()` →
+  `tempi per stadio: cattura audio 0.2s (0.00x rt, 1) · motore di trascrizione 3.5s (0.17x rt, 1)`.
 
 - **2026-12-06 19:27, release v1.0.26**: HEAD `d177d12` (albero pulito, già spinto) →
   `powershell -File build.ps1` → sintassi OK, `noScribeLive.exe` compilato,

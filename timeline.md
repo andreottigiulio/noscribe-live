@@ -352,3 +352,22 @@ Pubblicata su GitHub: [release v1.0.21](https://github.com/andreottigiulio/noscr
   («da 8 s», «da 3,5 min», «da 1 h 5 min») invece di secondi greggi, e senza una sessione in corso
   lo stallo non viene proprio dichiarato: prima, con il filo mai partito, comparivano righe tipo
   «Nessun campione dalla sorgente da 1796577674 s».
+
+## v1.0.27 — 2026-12-07
+
+- **Il volume di riproduzione non decide più se l'audio arriva al motore**. Il rilevatore di pause
+  apriva la soglia a `pavimento × 3`: con l'audio tenuto basso (rms sotto ~0,05) la soglia finiva
+  sopra ogni blocco, restava chiusa e scartava minuti di cattura come "attesa prima della voce" — si
+  vedeva nel log come `pre 69,4 s` a fronte di `95,6 s catturati`. Ora la soglia è relativa
+  all'escursione del materiale (pavimento al 10° percentile + 35% della distanza dal 90°) e, se resta
+  chiusa per 20 s su un segnale presente, i secondi passano comunque al motore invece di essere
+  buttati. Misurato sullo stesso segnale simulato: **25% → 98-100% al motore** a volumi 0,2×,
+  1×, 3×; il silenzio vero continua a produrre zero blocchi.
+- **Un registro per sessione**: `logs\sessione-<timbro>.log`, con lo stesso timbro dei file in
+  `transcripts\`. Dentro: PC e scelte al momento dell'Avvia, ogni messaggio di motore/sorgente/
+  profilo/chunk, gli avvisi e in fondo i conteggi (durata, righe, secondi al segmenter, secondi
+  scartati, secondi al motore, tempi per stadio). Percorsi ridotti al nome file e chiavi API
+  mascherate: il file si può mandare così com'è. Si tengono gli ultimi 20.
+- **Tempi per stadio sempre misurati** (cattura, isolatore, livella, motore, traduzione, OGG) anche
+  senza aprire la finestra **Prestazioni**: finiscono nel registro. Riaprire il pannello a sessione in
+  corso non azzera più i contatori.

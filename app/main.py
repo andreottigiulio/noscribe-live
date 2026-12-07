@@ -2,6 +2,7 @@ import errno
 import logging
 import math
 import os
+import platform
 import queue
 import re
 import subprocess
@@ -29,6 +30,7 @@ import meters as meters_mod
 import perf as perf_mod
 import preanalysis as preanalysis_mod
 import session_audio as session_audio_mod
+import session_log as session_log_mod
 import translate as translate_mod
 import tray as tray_mod
 import tooltip as tooltip_mod
@@ -231,6 +233,7 @@ class App(tk.Tk):
         self.iso_bypass = False
         self.audio_diag = None
         self.diag_path = None
+        self.session_log = None
         self.diag_stop = None
         self._diag_lost0 = 0
         self._cap_n = 0
@@ -1540,6 +1543,8 @@ class App(tk.Tk):
         ).start()
 
     def _file_worker(self, stop_event, device, model, path, tr_cfg):
+        self._begin_session_log("file", model, device, tr_cfg=tr_cfg, audio_file=path,
+                                stamp=time.strftime("%Y%m%d-%H%M%S"))
         if not self._ensure_model_ui(model):
             return
         eng = self._create_engine(model, device)
@@ -1618,6 +1623,7 @@ class App(tk.Tk):
         self.state = "idle"
         self.btn_toggle.configure(text="Avvia", state="normal", bg="#1a73e8")
         self._set_inputs_enabled(True)
+        self._end_session_log("trascrizione file conclusa")
 
     def _translate_config(self, device):
         provider = self.cfg.get("translate_provider")
@@ -1692,7 +1698,11 @@ class App(tk.Tk):
         return True
 
     def _start_worker(self, stop_event, device, model, audio_index, source_mode, tr_cfg):
+        # il timbro nasce qui: e' lo stesso del file di log e dei file di transcript
+        self.session_stamp = time.strftime("%Y%m%d-%H%M%S")
+        self._begin_session_log("diretta", model, device, audio_index, source_mode, tr_cfg)
         if not self._ensure_model_ui(model):
+            self._end_session_log()
             return
         if device == "cpu" and model in ("medium", "large-v3", "large-v3-turbo"):
             self.ui_q.put(
@@ -1702,6 +1712,7 @@ class App(tk.Tk):
             )
         eng = self._create_engine(model, device)
         if eng is None:
+            self._end_session_log()
             return
         translator = self._build_translator(tr_cfg)
 
@@ -1715,9 +1726,12 @@ class App(tk.Tk):
         # il tick dell'utente resta dov'e'
         self.iso_bypass = False
         secs = self._segment_seconds()
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        self.session_stamp = stamp
+        stamp = self.session_stamp
         self._begin_audio_diag(stamp)
+        # i tempi per stadio si raccolgono sempre: costano ~1 us a chiamata e senza
+        # di loro un registro non dice dove il PC ha sprecato il secondo
+        self.perf = perf_mod.Perf()
+        self._perf_prev = self.perf.snapshot()
         self.segmenter = Segmenter(
             lambda audio, ts: self._enqueue(session_queue, audio, ts),
             pause_s=self._pause_seconds(),
@@ -1800,6 +1814,7 @@ class App(tk.Tk):
                 except Exception:
                     log.warning("chiusura audio sessione fallita", exc_info=True)
             self._end_audio_diag()
+            self._end_session_log("avvio della sorgente audio fallito")
             self.ui_q.put(("failed", str(exc)))
             return
         self.worker = threading.Thread(
@@ -1833,6 +1848,113 @@ class App(tk.Tk):
         stop, self.diag_stop = self.diag_stop, None
         if stop is not None:
             stop.set()
+
+    def _perf_line(self):
+        """Tempi per stadio in una riga: vanno nel registro anche a pannello chiuso."""
+        snap = self.perf.snapshot() if self.perf is not None else None
+        if snap is None:
+            return None
+        parts = []
+        for stage in perf_mod.STAGES:
+            if not snap["n"][stage]:
+                continue
+            ratio = snap["sec"][stage] / max(1e-6, snap["audio"][stage])
+            parts.append("%s %.1fs (%.2fx rt, %d)"
+                         % (perf_mod.LABELS[stage].lower(), snap["sec"][stage],
+                            ratio, snap["n"][stage]))
+        return "tempi per stadio: " + (" · ".join(parts) if parts else "nessuno stage misurato")
+
+    def _begin_session_log(self, kind, model, device, audio_index=None,
+                           source_mode=None, tr_cfg=None, audio_file=None, stamp=None):
+        """logs\\sessione-<timbro>.log: tutto quello che il programma dice ora."""
+        self.session_log = None
+        stamp = stamp or self.session_stamp
+        cfg = self.cfg
+        try:
+            prof = engine_mod.hardware_profile()
+        except Exception:
+            prof = {}
+        hardware = "%d core fisici / %d logici" % (
+            prof.get("physical_cores") or 0, prof.get("logical_cores") or 0)
+        if prof.get("ram_gb"):
+            hardware += " · %.1f GB RAM" % prof["ram_gb"]
+        if prof.get("cuda"):
+            hardware += " · GPU CUDA: %s (%d MB)" % (prof.get("gpu") or "?",
+                                                     int(prof.get("vram_mb") or 0))
+        else:
+            hardware += " · nessuna GPU CUDA utilizzabile"
+        lines = [
+            "=== noScribe Live v%s · registro sessione (%s) ==="
+            % (update_mod.APP_VERSION, kind),
+            "avvio: %s · PC: %s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                       platform.platform(), hardware),
+            "motore: modello %s · %s" % (model, device),
+            "sorgente: %s%s" % (source_mode or kind,
+                                "" if audio_index is None else " · indice %s" % audio_index),
+            "ritaglio: blocco max %.1fs · pausa %.1fs · lingua %s"
+            % (float(cfg.get("segment_seconds", 4)), float(cfg.get("pause_seconds", 0.4)),
+               cfg.get("language") or "auto"),
+            "opzioni: profilo auto %s · rifinisci alla fine %s · isola voce %s · "
+            "livella voce %s · salva testo %s · salva audio %s · log audio %s"
+            % tuple("acceso" if cfg.get(k) else "spento" for k in (
+                "auto_profile", "refine_final", "voice_isolation", "auto_level",
+                "save_session_text", "save_session_audio", "save_audio_diag")),
+            "traduzione: %s" % ("nessuna" if not tr_cfg else "%s → %s · chiave %s" % (
+                tr_cfg.get("provider"), tr_cfg.get("target"),
+                "presente" if tr_cfg.get("key") else "assente")),
+        ]
+        if audio_file:
+            lines.append("file: %s" % os.path.basename(audio_file))
+        try:
+            handler = session_log_mod.start(config.LOGS_DIR, stamp, lines)
+        except Exception:
+            log.exception("registro di sessione non avviato")
+            return
+        self.session_log = handler
+        if handler.error is not None:
+            log.warning("registro di sessione non scrivibile: %s", handler.error)
+            self._problem("session_log", "Il registro di questa sessione non si puo' "
+                          "scrivere in «logs\\»: %s. La trascrizione continua, ma alla "
+                          "fine non avrai il file da mandarmi." % _reason(handler.error),
+                          "registro spento", "warn")
+
+    def _end_session_log(self, note=None):
+        """Chiude il registro col riepilogo: e' la prima cosa che leggo."""
+        handler, self.session_log = self.session_log, None
+        if handler is None:
+            return None
+        ran = time.time() - self.session_start if self.session_start else 0.0
+        snap = self.audio_diag.snapshot() if self.audio_diag is not None else None
+        lines = ["--- fine del registro ---"]
+        if note:
+            lines.append("nota: %s" % note)
+        counts = [
+            "durata %.1f s" % ran,
+            "%d righe di testo" % len(self.transcript),
+            "%d blocchi al motore" % (snap or {}).get("engine_chunks", 0),
+            "%.1f s di audio al segmenter" % ((snap or {}).get("seg_samples", 0) / 16000.0),
+            "%.1f s scartati come pre-roll" % ((snap or {}).get("seg_drop_pre", 0) / 16000.0),
+            "%.1f s dati al motore" % ((snap or {}).get("engine_in", 0) / 16000.0),
+        ]
+        if snap and snap.get("seg_idle_flush"):
+            counts.append("soglia mai aperta: %.1f s mandati lo stesso"
+                          % (snap["seg_idle_flush_samples"] / 16000.0))
+        lines.append("conteggi: " + " · ".join(counts))
+        perf_line = self._perf_line()
+        if perf_line:
+            lines.append(perf_line)
+        if self._problems:
+            lines.append("avvisi aperti alla fine:")
+            for key in self._problem_order:
+                p = self._problems[key]
+                lines.append("  · %s%s" % (p["text"],
+                                           " (%d volte)" % p["count"] if p["count"] > 1 else ""))
+        else:
+            lines.append("avvisi aperti alla fine: nessuno")
+        path = session_log_mod.stop(handler, lines)
+        if path:
+            log.info("registro sessione: %s", os.path.basename(path))
+        return path
 
     def _diag_lost(self):
         return audio_mod.capture_losses() - self._diag_lost0
@@ -2055,6 +2177,7 @@ class App(tk.Tk):
                                   "audio non salvato", "warn")
             log.info(diag.summary(self._diag_lost(), self._diag_recorded()))
             self._end_audio_diag()
+            self._end_session_log()
 
     def _transcribe_feed(self, eng, translator, feed, end_ts, diag, stamp=None):
         """Trascrive un blocco e lo emette; restituisce il traduttore aggiornato."""
@@ -2433,6 +2556,10 @@ class App(tk.Tk):
             self._insert(None, "· %s%s" % (p["text"], extra),
                          "warn" if p["level"] == "warn" else "err")
         count = len(problems) + (1 if no_lines else 0)
+        if self.session_stamp:
+            self._insert(None, "· registro completo: logs\\%s%s%s (serve a me per capire "
+                               "il perche')" % (session_log_mod.PREFIX, self.session_stamp,
+                                                session_log_mod.SUFFIX), "meta")
         self.status_lbl.configure(style="StatusBad.TLabel")
         self.status_var.set("Sessione conclusa · %d avvis%s in finestra"
                             % (count, "o" if count == 1 else "i"))
@@ -3163,7 +3290,9 @@ class App(tk.Tk):
         if self.perf_win is not None and self.perf_win.winfo_exists():
             self.perf_win.lift()
             return
-        self.perf = perf_mod.Perf()
+        # i contatori della sessione in corso restano: aprire il pannello a meta'
+        # sessione non deve cancellare quello che ha gia' misurato
+        self.perf = self.perf or perf_mod.Perf()
         self._perf_prev = self.perf.snapshot()
         self._perf_ema = {}
         win = tk.Toplevel(self)
@@ -3252,7 +3381,8 @@ class App(tk.Tk):
             self.perf_win.destroy()
         self.perf_win = None
         self.perf_vars = {}
-        self.perf = None          # gli stage tornano a costo zero
+        if self.state not in ("running", "stopping"):
+            self.perf = None     # a sessione ferma gli stage tornano a costo zero
         self.wave = None          # e la forma d'onda smette di essere calcolata
         self.wave_lanes = {}
         self.perf_session = {}
@@ -4352,6 +4482,7 @@ class App(tk.Tk):
         finally:
             self._stop_tray()
             self._save_cfg()
+            self._end_session_log("programma chiuso durante la sessione")
             try:
                 self.after_cancel(self._pump_after)
             except (tk.TclError, ValueError):

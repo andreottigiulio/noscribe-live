@@ -73,6 +73,28 @@ build.cmd
 `build.cmd` su un clone pulito scarica da solo runtime, dipendenze e modello
 (`-Model tiny` per un test veloce con poco spazio) e crea il pacchetto in `dist\`.
 
+## Novità v1.0.27
+
+- **L'audio non si perde più per colpa del volume**: il rilevatore di pause decideva quando inizia la
+  voce con una soglia legata al **livello assoluto** dell'ingresso (`pavimento × 3`), quindi con la
+  riproduzione bassa — rms sotto ~0,05, cioè volume di Windows tenuto basso come con molte
+  playlist/brani —
+  la porta non si apriva più e **minuti di audio venivano buttati via come "attesa"**, con il motore
+  che vedeva dieci secondi su tre minuti. Ora la soglia è **relativa al materiale** (pavimento +
+  frazione dell'escursione, come già fa il Profilo auto) e in più, se resta chiusa per 20 secondi su
+  un segnale che comunque c'è, i secondi **vanno al motore** invece di essere cancellati: il suo
+  rilevatore di voce sbaglia meno di una soglia sul volume. Misurato: stesso brano simulato a
+  volume 0,2× / 1× / 3× → **98-100% dell'audio arriva al motore** prima era il 25%; il silenzio vero
+  (nessun audio in riproduzione) continua a non produrre nemmeno un blocco.
+- **Un file di log per sessione**: ogni Avvia scrive `logs\sessione-<timbro>.log` con il timbro degli
+  stessi file di `transcripts\`, l'intestazione del PC e delle scelte, ogni blocco lavorato, gli avvisi
+  e il riepilogo finale con i conteggi (vedi **Il registro di ogni sessione**). È il file da allegare
+  quando riporti un problema. Percorsi e chiavi API non ci finiscono.
+- **Tempi per stadio sempre raccolti**: cattura, isolatore, livella, motore, traduzione e OGG vengono
+  misurati a ogni sessione anche se la finestra **Prestazioni** è chiusa (costo ~1 microsecondo per
+  chiamata); i numeri compaiono nel registro di sessione. Aprire il pannello a metà sessione non
+  azzera più quello che ha già misurato.
+
 ## Novità v1.0.26
 
 - **Palloncini d'aiuto su tutti i controlli**: il mouse fermo mezzo secondo sopra una casella, un menu,
@@ -487,6 +509,45 @@ viene buttato via niente e il testo recupera quando la CPU respira.
 
 Se l'app si chiude per un errore imprevisto, ora compare una finestra che lo dice con i
 dettagli in `logs\crash.log` — non sparisce e basta.
+
+### Il registro di ogni sessione
+
+Ogni **Avvia** scrive un file proprio: **`logs\sessione-<timbro>.log`**, lo stesso timbro dei
+`transcripts\sessione-<timbro>.txt` e `.ogg`. Dentro ci sono **tutti** i messaggi di quella sessione —
+motore, sorgente, dispositivo, profilo automatico, ogni blocco lavorato, gli avvisi, e in fondo il
+riepilogo con i conteggi:
+
+```
+=== noScribe Live v1.0.27 · registro sessione (diretta) ===
+avvio: 2026-12-07 19:48:09 · PC: Windows 11 · 8 core fisici / 16 logici · 32,0 GB RAM · GPU CUDA: NVIDIA …
+motore: modello large-v3-turbo · cuda
+sorgente: loopback · indice 4
+ritaglio: blocco max 6,0s · pausa 0,6s · lingua auto
+opzioni: profilo auto acceso · rifinisci alla fine acceso · isola voce spento · …
+20:38:45 INFO app: chunk 5.7s: infer 0.99s (0.18x) coda 0.8s
+…
+--- fine del registro ---
+conteggi: durata 95.6 s · 14 righe di testo · 12 blocchi al motore · 95.6 s di audio al segmenter ·
+          3.1 s scartati come pre-roll · 92.5 s dati al motore
+tempi per stadio: cattura audio 0.4s · motore di trascrizione 11.2s (0.12x rt, 12)
+avvisi aperti alla fine: nessuno
+— registro chiuso 19:49:45 · 84 righe
+```
+
+**A cosa serve**: se una sessione va male, il file dice **dove** si è perso l'audio (cattura →
+segmenter → motore) senza doverci ragionare sopra. Quando riporti un problema, allega **l'ultimo
+`sessione-*.log`**: è il pezzo che manca sempre.
+
+- **`logs\app.log`** resta il registro continuo di tutto (utile per vedere le sessioni di giorni fa);
+- il **resoconto di fine sessione** in finestra nomina il file di quella sessione;
+- vengono tenuti gli **ultimi 20** registri, così la cartella non cresce all'infinito;
+- **percorsi e chiavi non finiscono nel file**: le cartelle vengono ridotte al solo nome del file e
+  le chiavi API (DeepL, token) sono mascherate, quindi puoi mandarlo così com'è;
+- se la cartella `logs\` non è scrivibile l'app lo dice (**`registro spento`**) e la trascrizione
+  continua.
+
+Il nome completo lo trovi anche in fondo al **Resoconto di questa sessione**, tipo
+`· registro completo: logs\sessione-20261207-194809.log (serve a me per capire il perché')`.
 
 ### Aiuto sui controlli (palloncini)
 

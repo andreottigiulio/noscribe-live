@@ -1,4 +1,5 @@
 import numpy as np
+from collections import deque
 
 
 class Segmenter:
@@ -8,6 +9,28 @@ class Segmenter:
     speaker never pauses it is emitted at max_segment_s. The last
     pre_roll_s of pre-speech audio is kept at the start of the next chunk
     so its onset is not clipped; already emitted audio is never repeated.
+
+    Speech gate
+    -----------
+    The threshold is *relative to the material*: the floor is the 10th
+    percentile of the block levels seen so far and the ceiling is the 90th,
+    and the gate opens at `floor + range_fraction * (ceiling - floor)`.
+
+    It used to be `floor * 3`, which tied the gate to the playback volume: on
+    material whose block rms sits under ~0.05 (quiet playback, or a limiter
+    off) three times the floor is above every block, the gate closed for good,
+    and minutes of captured audio were discarded as pre-roll while the engine
+    saw a few seconds.
+
+    min_threshold stays as an absolute floor, otherwise a silent stream (floor
+    == ceiling) would be declared speech.
+
+    Idle safety net
+    ---------------
+    If the gate has been shut for idle_flush_s seconds *and there is real
+    signal* (floor above half of min_threshold) the buffered audio is handed to
+    the engine anyway: its own VAD separates speech from silence better than a
+    level threshold does, and losing the audio for good is the worse failure.
     """
 
     def __init__(
@@ -20,6 +43,9 @@ class Segmenter:
         max_segment_s=4.0,
         min_threshold=0.0035,
         max_threshold=0.05,
+        floor_window_s=30.0,
+        idle_flush_s=20.0,
+        range_fraction=0.35,
         stats=None,
     ):
         self.on_segment = on_segment
@@ -31,8 +57,12 @@ class Segmenter:
         self.max_segment = int(max_segment_s * sample_rate)
         self.min_thr = min_threshold
         self.max_thr = max_threshold
+        self.floor_window = max(10, int(floor_window_s * sample_rate / 100))
+        self.idle_flush = int(idle_flush_s * sample_rate)
+        self.range_fraction = range_fraction
 
         self.noise = 0.0008
+        self.loud = 0.0008
         self.pending = []
         self.pending_n = 0
         self.cur = []
@@ -42,10 +72,37 @@ class Segmenter:
         self.speech_hits = 0
         self.in_speech = False
         self.last_time = 0.0
+        self.idle_flushes = 0
+        self._levels = deque()
+        self._level_tick = 10
 
     def _count(self, key, n=1):
         if self.stats is not None:
             self.stats.add(key, n)
+
+    def _threshold(self, rms):
+        """Soglia del blocco: pavimento + frazione dell'escursione del materiale."""
+        self._levels.append(rms)
+        if len(self._levels) > self.floor_window:
+            self._levels.popleft()
+        self._level_tick += 1
+        if self._level_tick >= 10 or len(self._levels) < 10:
+            # ogni ~1 s: ricalcolare i percentile a ogni blocco costerebbe senza
+            # cambiare niente, la finestra e' di 30 s
+            self._level_tick = 0
+            ordered = sorted(self._levels)
+            self.noise = ordered[max(0, len(ordered) // 10)]
+            self.loud = max(ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))],
+                            self.noise)
+        thr = self.noise + (self.loud - self.noise) * self.range_fraction
+        return min(self.max_thr, max(self.min_thr, thr))
+
+    def _trim_pending(self, keep):
+        """Lascia in pending gli ultimi `keep` campioni; il resto e' pre-roll perso."""
+        while self.pending_n > keep and len(self.pending) > 1:
+            dropped = self.pending.pop(0)
+            self.pending_n -= len(dropped)
+            self._count("seg_drop_pre", len(dropped))
 
     def push(self, block, end_time):
         block = np.asarray(block, dtype=np.float32)
@@ -59,19 +116,16 @@ class Segmenter:
         self.last_time = end_time
 
         rms = float(np.sqrt(np.mean(np.square(block, dtype=np.float64))))
-        thr = min(self.max_thr, max(self.min_thr, self.noise * 3.0))
+        thr = self._threshold(rms)
         voiced = rms > thr
 
         if not self.in_speech:
-            self.noise = 0.97 * self.noise + 0.03 * min(rms, self.max_thr)
             self.pending.append(block)
             self.pending_n += n
-            while self.pending_n > self.pre_roll and len(self.pending) > 1:
-                dropped = self.pending.pop(0)
-                self.pending_n -= len(dropped)
-                self._count("seg_drop_pre", len(dropped))
             self.speech_hits = self.speech_hits + 1 if voiced else 0
             if self.speech_hits >= 2 or rms > 0.2:
+                # la voce e' cominciata qui: dell'attesa teniamo il solo pre-roll
+                self._trim_pending(self.pre_roll)
                 self.in_speech = True
                 self.cur = list(self.pending)
                 self.cur_n = self.pending_n
@@ -80,6 +134,22 @@ class Segmenter:
                 self.voiced_n = n if voiced else 0
                 self.silence_n = 0
                 self.speech_hits = 0
+                return
+            if self.pending_n >= self.idle_flush and self.noise >= self.min_thr * 0.5:
+                # soglia chiusa da troppo tempo su un segnale che comunque c'e':
+                # non sono secondi da buttare, sono secondi da far giudicare al motore
+                audio = np.ascontiguousarray(np.concatenate(self.pending), dtype=np.float32)
+                self.pending = []
+                self.pending_n = 0
+                self.speech_hits = 0
+                self.idle_flushes += 1
+                self._count("seg_out", len(audio))
+                self._count("seg_chunks")
+                self._count("seg_idle_flush")
+                self._count("seg_idle_flush_samples", len(audio))
+                self.on_segment(audio, end_time)
+                return
+            self._trim_pending(self.idle_flush)
             return
 
         self.cur.append(block)
