@@ -1,6 +1,6 @@
 # Handoff — noScribe Live
 
-Ultimo aggiornamento: 2026-12-06 19:27 (v1.0.26 rilasciata)
+Ultimo aggiornamento: 2026-12-07 20:55 (v1.0.27 rilasciata)
 
 Trascrizione realtime e su file locali con UI minimale. Motore = stack di noScribe (Whisper via
 faster-whisper / CTranslate2). Audio da periferica virtuale (VB-Audio CABLE Output,
@@ -165,7 +165,7 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
   invariato, solo documentazione (README: punto 4 dell'uso + bullet *Il testo arriva nella lingua
   sbagliata*). `Auto` rimane l'unico modo per avere il testo nella lingua originale.
 
-**v1.0.27 (NON ancora rilasciata — `APP_VERSION` = `1.0.27` in `app/update.py`, sopra il tag `v1.0.26`)** — **il volume di riproduzione non decide più se l'audio arriva al motore, e ogni sessione ha il suo registro**. Lamentela dell'utente: «ho cercato di trascrivere un pezzo, l'audio è arrivato al motore 10 secondi su 3 minuti. non ha trascritto una ceppa. devi farmi una modalità tipo log con le statistiche da inviarti».
+**v1.0.27 (RILASCIATA 2026-12-07 20:55 — `noscribe-live-20261207-2051.zip`, 770.144 byte, 46 file, tag `v1.0.27` oggetto `70dbbba` su commit `e2f4edc`, sha256 `f07e3ae58ee851c0a51e62b3dc25741f1350445b39efd207b1854c802cb76cd8` riverificato ridownloadando l'asset, release https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.27)** — **il volume di riproduzione non decide più se l'audio arriva al motore, e ogni sessione ha il suo registro**. Lamentela dell'utente: «ho cercato di trascrivere un pezzo, l'audio è arrivato al motore 10 secondi su 3 minuti. non ha trascritto una ceppa. devi farmi una modalità tipo log con le statistiche da inviarti».
 - **Diagnosi dal suo `logs/app.log`** (sessione 19:48:09→19:49:45, large-v3 · cuda, loopback nativo):
   `95.8s catturati 95.6s (956 blocchi) · buchi 0 · persi dal driver 0 · segmenter out 22.8s
   (pre 69.4s) · al motore 22.8s · motore 12 chunk (6 senza testo)`. **La cattura è perfetta**: i
@@ -232,6 +232,12 @@ Release **v1.0.20** pubblicata su GitHub (`noscribe-live-20261203-1539.zip`, tag
 - **Documentato**: README (**Novità v1.0.27** + sezione **Il registro di ogni sessione**, con l'esempio
   del file e la nota che 20 registri restano e che è il file da allegare alle segnalazioni) e
   `timeline.md` v1.0.27.
+- **Rilascio**: HEAD `e2f4edc` (albero pulito, già spinto) → `dist\noscribe-live-20261207-2051.zip`
+  (770.144 byte, **46 file**, `app/session_log.py` presente, `main`/`streaming`/`session_log`/
+  `audio_diag`/`update` nel zip **identici a HEAD**) → `zip_scan` **SCAN OK** → tag `v1.0.27`
+  (`70dbbba`) → release id **472806633** + asset id **847118907** (`--http1.1`, 201, `uploaded`) →
+  ridownload sha256 **identico** e `zip_scan` **SCAN OK** anche sul file scaricato;
+  `GET /releases/latest` senza token → `v1.0.27`.
 - **Caveat da dire all'utente**: la correzione è misurata su materiale **simulato** (stesso livello e
   stesse pause del suo log), non sul suo brano; e ora il motore vede **più** audio, quindi su un PC
   senza GPU la coda può crescere (il `RITARDO` in barra lo dice). Il prossimo passo naturale è il
@@ -1266,6 +1272,19 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Test (ultima esecuzione: tutti OK)
 
+- **2026-12-07 20:55, release v1.0.27**: build da HEAD `e2f4edc` →
+  `dist\noscribe-live-20261207-2051.zip` (**770.144 byte**, 46 file). Gate privacy
+  `./runtime/python/python.exe devtest/zip_scan.py dist/noscribe-live-20261207-2051.zip` →
+  `elementi vietati: nessuno`, `occorrenze sporche: nessuna`, **SCAN OK**. Contenuto confrontato col
+  git: `app/main.py`, `app/streaming.py`, `app/session_log.py`, `app/audio_diag.py`, `app/update.py`
+  **byte-identici a HEAD**. Tag `v1.0.27` (oggetto `70dbbba` → commit `e2f4edc`) spinto. Release via
+  REST (token da `git credential fill`, mai stampato; id **472806633**), asset con `--http1.1` al
+  primo colpo → `201`, stato `uploaded`, id **847118907**, `size` 770144 = file locale.
+  **Riverifica**: ridownload → sha256 `f07e3ae58ee851c0a51e62b3dc25741f1350445b39efd207b1854c802cb76cd8`
+  **identico** alla build, `zip_scan` sul file scaricato = **SCAN OK** (46 file),
+  `GET /releases/latest` **senza token** → `v1.0.27`, `draft False`, asset `uploaded`. Suite verde la
+  stessa sera (25/25 rc=0, voce qui sotto).
+
 - **2026-12-07 20:39-20:49, soglia del segmenter + registro per sessione (v1.0.27)**: suite
   **25/25 rc=0** (le 24 della v1.0.26 + il nuovo `session_log_test`) eseguita **in fila** con
   `./runtime/python/python.exe -u` (`OMP_NUM_THREADS=4`), log in `devtest/out/`. Sensibili al
@@ -1662,6 +1681,18 @@ con wget/curl silenziosi. `ffmpeg.download_ffmpeg` usa l'helper (errori come `FF
 
 ## Prossimi passi suggeriti
 
+- **v1.0.27 (RILASCIATA 2026-12-07 20:55) — verificare la soglia sul suo brano**: è il fix del «10 s su
+  3 minuti». Dopo l'installazione, la stessa prova di prima (riproduci lo stesso pezzo, **Ferma**) e
+  guardare **l'ultimo `logs\sessione-*.log`**: nel pie' di pagina i campi da confrontare sono
+  `secondi al segmenter` vs `scartati come pre-roll` vs `dati al motore` — prima era
+  `42.0 / 31.0 / 11.0`, adesso il pre-roll deve restare sotto ~15% e i secondi al motore vicini a
+  quelli catturati. Attesa secondaria: più audio al motore = più coda su CPU (il `RITARDO` in barra);
+  se compare, non è un regresso del fix. Da chiedere se il testo ora arriva.
+- **prossimo modulo concordato: pulsante Diagnostica…**: apre il fascicolo (versione, hardware,
+  sorgente, config senza chiavi, **scala dei secondi per stadio**, contatori, guai aperti, tempi per
+  stadio, coda di `app.log`) con **Copia** / **Salva** / **Segnala su GitHub** — copia negli appunti e
+  apre la pagina «nuova issue» già titolata, senza mettere token nell'app (l'utente non ha risposto al
+  secondo punto: conferma la scelta dell'invio prima di scrivere codice).
 - **v1.0.26 (RILASCIATA 2026-12-06 19:27) — prova a occhio dei palloncini sul suo PC**: `app/tooltip.py`
   + 39 agganci + `devtest/tooltip_test.py`, suite **24/24 rc=0** 18:38-18:52, zip `20261206-1926`
   (762.719 byte, 45 file, sha256 `57f78c7c…1301` riverificato dal ridownload, `zip_scan` **SCAN OK**
@@ -1901,6 +1932,18 @@ Resta pubblicata anche la v1.0.0 (senza exe): https://github.com/andreottigiulio
   `releases/latest`. Da provare su un altro PC: la tabella prima/dopo è misura su toni, non
   su una sessione reale con periferica a 48 kHz.
 ## Cronologia modifiche
+
+- 2026-12-07 20:55: **rilasciata la v1.0.27** — `noscribe-live-20261207-2051.zip` (770.144 byte,
+  46 file, sha256 `f07e3ae5…b76cd8` riverificato dal ridownload), tag `v1.0.27` (`70dbbba` su
+  `e2f4edc`), release <https://github.com/andreottigiulio/noscribe-live/releases/tag/v1.0.27>.
+  Dentro: la **soglia del segmenter relativa al materiale** (il volume di riproduzione non chiude più
+  la porta: 25% → 98-99% di audio al motore sui livelli bassi) con la **rete di sicurezza** che manda
+  al motore i secondi non capiti invece di cancellarli, il **registro `logs\sessione-<timbro>.log`**
+  uno per sessione (intestazione PC/scelte, ogni chunk, pie' di pagina coi conteggi e i tempi per
+  stadio, percorsi e chiavi mascherati, ultimi 20), e i **tempi per stadio sempre raccolti**.
+  `zip_scan` **SCAN OK** su zip di build e sul ridownload; suite **25/25 rc=0** (nuovo
+  `session_log_test` 11 casi, `segmenter_test` +4). Caveat scritti nella release: correzione misurata
+  su materiale simulato, e su PC senza GPU ora il motore vede più audio (`RITARDO` in barra).
 
 - 2026-12-06 19:27: **rilasciata la v1.0.26** — `noscribe-live-20261206-1926.zip` (762.719 byte,
   45 file, sha256 `57f78c7c…1301` riverificato dal ridownload), tag `v1.0.26` (`c10f611` su
